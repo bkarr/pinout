@@ -20,7 +20,8 @@ it says so; the choices still open are listed in §18.
 
 ```
 pinout/
-├── Cargo.toml                  # workspace; rust-version declared (NF-2)
+├── Cargo.toml                  # workspace; rust-version declared (NF-2);
+│                               #   license = "MIT OR Apache-2.0"
 ├── crates/
 │   ├── libshr-sys/             # raw FFI to libshr; build.rs links it statically (NF-2a)
 │   ├── shr/                    # safe wrapper: Queue, Map, (Skiplist), ObjectKind, kind registry

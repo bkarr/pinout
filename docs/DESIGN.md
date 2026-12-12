@@ -54,7 +54,8 @@ can be brought into line.
 
 ```
 pinout/
-├── Cargo.toml              # workspace; edition 2024; rust-version = "1.85"
+├── Cargo.toml              # workspace; edition 2024; rust-version = "1.85";
+│                           #   license = "MIT OR Apache-2.0"
 ├── crates/
 │   ├── libshr-sys/         # raw FFI, build.rs (static link, version stamp)
 │   ├── shr/                # safe wrapper: Queue, Map, ObjectKind, registry

@@ -156,3 +156,25 @@ mutation checks that show the invariants are not vacuous.
 | M5 | Maps, reload, status, notifications, systemd, blackboard features |
 | M6 | Managed processes, taps, tool groups: **1.0** (all P2) |
 | M7 | MCP server, overlays, and other P3 items |
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or
+  <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+pinout binaries link [libshr](https://github.com/bkarr/libshr) statically.
+libshr is MIT-licensed, and its copyright notice is included in binary
+distributions.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally
+submitted for inclusion in the work by you, as defined in the Apache-2.0
+license, shall be dual licensed as above, without any additional terms or
+conditions.
