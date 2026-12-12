@@ -1950,6 +1950,10 @@ app id before validating. Without it, `run` only warns about them.
 
 ## 16. Testing (NF-8)
 
+This section summarises the layers. The full plan, including
+traceability, fuzzing, model conformance, soak and chaos testing, and the
+CI pipelines, is [TESTING.md](TESTING.md).
+
 | Layer | Coverage |
 |---|---|
 | `shr` | Create, open, add, addv, remove, destroy, metrics on real `/dev/shm`, with unique names per test; map put, get, remove; timeouts. |
