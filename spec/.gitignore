@@ -1,0 +1,5 @@
+_apalache-out/
+tmp/
+*.tla
+*.cfg
+states/
