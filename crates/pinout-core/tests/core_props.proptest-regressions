@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0fabfcb152238c3375e0d4f9a41aaaea8d2269913a3f8967cf8a39c587c6da0b # shrinks to config = 1, early = [], steps = [StopDetaches(true), Advance(35000), Crash { group: 0, index: 0, clean: false }]
+cc 79d270d2f75bafb471630ea39e144a4476ba5a22e57f4510d8d7feb4aff45fc9 # shrinks to config = 1, early = [ReadyDelay(19000)], steps = [Advance(35000)]
+cc 46b74dac940183600189540956c5bc2b1bb13fcd0959b97d1a2573d092868b87 # shrinks to config = 1, early = [], steps = [ReadyDelay(8637), Advance(0), Advance(45637), Crash { group: 0, index: 2, clean: false }, Crash { group: 0, index: 3, clean: false }]
+cc b91a0d2f69c077b387fdfb00334065fea1169c6569d9f1caa9a9100afe1fa24e # shrinks to config = 1, early = [StopDetaches(true), ReadyDelay(19000)], steps = [Advance(35000)]
+cc c0d765d71e50e933b464d66e715cd1654b453301a826a70f1cefb758a6a77b75 # shrinks to config = 2, early = [], steps = [StopDelay(1000), Advance(1000), Crash { group: 0, index: 0, clean: false }, Panic]
+cc 4be78a5582a0cb3a7d979490f166012c5ce0c9abdf30c25a6aea411860a37369 # shrinks to config = 1, early = [], steps = [Advance(1000), Crash { group: 1, index: 0, clean: false }]

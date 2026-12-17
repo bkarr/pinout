@@ -1,0 +1,43 @@
+name: ci
+on:
+  push: { branches: [master] }
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  gate:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native runners on both architectures (NF-8c): no emulation.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+        rust: [stable, "1.85"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.rust }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Build libshr at the pinned revision
+        run: |
+          cargo xtask libshr
+          echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
+      - name: Gate
+        run: cargo xtask ci
+
+  musl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: x86_64-unknown-linux-musl }
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Build libshr for musl
+        run: |
+          CC=musl-gcc cargo xtask libshr
+          echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
+      - run: cargo build --release -p pinout --target x86_64-unknown-linux-musl

@@ -642,9 +642,9 @@ From 1.0, the public interfaces of X-1 are frozen within a major version.
 |---|---|
 | M1 | `shr` tests on both architectures; layout tests; sanitizers job; bindgen diff |
 | M2 | Spec-table suites for §3 and §4; diagnostics coverage; template and expression properties; `config`, `template`, `expr` fuzz targets; doc-example check |
-| M3 | Core harness; lifecycle conformance (invariants, replay, mutant parity); exit decision table; integration IT-01 to IT-16 |
-| M4 | Scheduler properties; control fuzz target; IT-17 to IT-21; performance tests for NF-3 to NF-5; trace matrix with no P1 gaps. **First usable version.** |
-| M5 | Reload conformance; reload and board properties; seed, snapshot and HTTP fuzz targets; IT-22, IT-23, IT-27 to IT-33; quotes and board examples end to end |
+| M3 | Core harness; lifecycle conformance (invariants, replay, mutant parity); exit decision table; integration IT-01 to IT-03, IT-06 to IT-08, IT-10 to IT-16, IT-34 |
+| M4 | Scheduler properties; control fuzz target; IT-04, IT-09, IT-17 to IT-20, IT-35; performance tests for NF-3 to NF-5; trace matrix with no P1 gaps. **First usable version.** |
+| M5 | Reload conformance; reload and board properties; seed, snapshot and HTTP fuzz targets; IT-05, IT-21 to IT-23, IT-27 to IT-33; quotes and board examples end to end |
 | M6 | Tap conformance; managed protocol fuzz target; IT-24 to IT-26; soak and chaos; compatibility corpus started; trace matrix with no P2 gaps. **1.0.** |
 
 ## 16. Defect policy

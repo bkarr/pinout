@@ -1,0 +1,51 @@
+[package]
+name = "pinout-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# Not a member of the main workspace: fuzzing needs a nightly toolchain
+# and its own lock file.
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+pinout-core = { path = "../crates/pinout-core", features = ["testing"] }
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "template"
+path = "fuzz_targets/template.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "expr"
+path = "fuzz_targets/expr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_line"
+path = "fuzz_targets/control_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "core_events"
+path = "fuzz_targets/core_events.rs"
+test = false
+doc = false
+bench = false

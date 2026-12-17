@@ -1,0 +1,7 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# Default location of libshr for local builds; CI and packagers set
+# LIBSHR_DIR themselves. `cargo xtask libshr` builds the pinned revision.
+[env]
+LIBSHR_DIR = { value = "../libshr", relative = true, force = false }

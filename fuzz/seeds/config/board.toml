@@ -1,0 +1,254 @@
+# A blackboard application that uses every section of the config format
+# (specification §3). Agents collaborate through a shared map, the board.
+#
+#   pinout check examples/board.toml problem="triage the logs"
+
+format = 1
+
+[app]
+id             = "board_${run}"
+title          = "agent blackboard"
+description    = "planner, workers and a critic around one shared map"
+shell          = "/bin/sh"
+notify         = "notes_q"
+pid_file       = "${base}/board.pid"
+shm_warn_free  = "64MiB"
+finish         = { groups = ["worker", "planner"], when = "all-exited" }
+
+[app.logging]
+level    = "info"
+output   = "file"
+path     = "${base}/log/pinout.log"
+max_size = "10MiB"
+keep     = 3
+facility = "local0"
+ident    = "board"
+format   = "json"
+
+[app.health]
+address         = "0.0.0.0"
+port            = 4410
+detail_address  = "127.0.0.1"
+degraded_status = 503
+
+[app.limits]
+core   = "unlimited"
+stack  = "8MiB"
+nofile = 4096
+
+[app.env]
+BOARD_HOME = "${base}"
+
+[app.hooks]
+at_start = ["mkdir -p ${base}/runs", { command = "test -d ${base}", required = true, timeout = "2m" }]
+at_ready = ["echo ready on ${pinout.host}"]
+at_exit  = ["echo done"]
+
+[app.supervise]
+backoff_initial = "1s"
+backoff_max     = "60s"
+backoff_reset   = "5m"
+give_up_after   = 5
+give_up_window  = "5m"
+grace_min       = "5s"
+
+[app.control]
+depth              = 1024
+parallel           = 8
+stage_stop_timeout = "10m"
+sample_interval    = "10s"
+
+[app.lock]
+dir  = "${base}/lock"
+name = "board"
+
+[[app.on_event]]
+events  = ["failed", "degraded"]
+command = "logger 'board: ${event.name} ${event.group}#${event.index} ${event.detail} (+${event.coalesced})'"
+timeout = "30s"
+
+[vars]
+run     = "r1"
+base    = "/var/lib/board"
+problem = "unset"
+workers = 3
+api_key = { file = "${base}/api_key" }
+model   = { map = "${tier}", pairs = { small = "fast-1", large = "deep-2" }, default = "fast-1" }
+tier    = "small"
+half    = { expr = "max(1, ${workers} / 2)" }
+
+[objects.board]
+kind      = "map"
+max_size  = "64MiB"
+when_full = "fail"
+seed      = { problem = "${problem}", roster = ["planner", "critic"], "task/1" = { status = "open", budget = 20 } }
+seed_file = "${base}/board_seed.toml"
+snapshot  = "${base}/runs/board_${pinout.pid}.json"
+
+[objects.facts]
+kind      = "map"
+ownership = "exported"
+persist   = true
+name      = "board_facts"
+
+[objects.events_q]
+max_depth    = 4096
+discard      = true
+limit_lifo   = false
+target_delay = "50ms"
+time_limit   = "5s"
+level        = 1000
+
+[objects.ev_planner]
+max_depth = 256
+
+[objects.ev_workers]
+max_depth = 256
+
+[objects.notes_q]
+max_depth = 1024
+
+[objects.upstream]
+ownership = "imported"
+name      = "feed_in"
+
+[fanout.board_events]
+from     = "events_q"
+to       = ["ev_planner", "ev_workers"]
+blocking = ["ev_planner"]
+
+[[stage]]
+name   = "core"
+groups = ["planner"]
+vars   = { log_dir = "${base}/log/core" }
+
+[[stage]]
+name   = "agents"
+groups = ["worker", "critic"]
+vars   = { log_dir = "${base}/log/agents" }
+
+[process.planner]
+instances   = 1
+working_dir = "${base}"
+exec        = "/usr/bin/planner"
+args        = "--board ${board} --events ${ev_planner} --log ${log_dir}"
+restart     = "on-failure"
+critical    = true
+env         = { API_KEY = "${api_key}", MODEL = "${model}" }
+inherit_env = ["LANG", "LC_*"]
+reads       = ["board", "ev_planner", "facts"]
+writes      = ["board", "events_q"]
+read_only   = ["facts"]
+max_runtime = "2h"
+
+[process.worker]
+instances         = "${workers}"
+max_instances     = 16
+working_dir       = "${base}"
+exec              = "/usr/bin/worker"
+args              = "--id ${id} --board ${board}"
+prefix            = "nice -n 5"
+shell             = false
+restart           = "never"
+critical          = { min_ready = "${half}" }
+managed           = true
+settings          = { board = "${board}", events = "${ev_workers}", model = "${model}" }
+env               = { API_KEY = "${api_key}" }
+inherit_env       = "none"
+allow_secret_args = false
+nice              = 5
+limits            = { stack = "16MiB", core = 0, nofile = 1024 }
+stdin             = "null"
+signal_group      = true
+death_signal      = "SIGTERM"
+max_runtime       = "30m"
+settle            = "2s"
+stdout_level      = "info"
+stderr_level      = "warning"
+output            = "${log_dir}/worker-${id}.log"
+reads             = ["board", "ev_workers"]
+writes            = ["board", "events_q"]
+stop = [
+  { action = "request" },
+  { action = "queue", queue = "${events_q}", command = "worker ${id} leaving" },
+  { action = "signal", signal = "SIGUSR1", wait = "5s" },
+  { action = "shell", command = "kill -TERM ${pinout.instance_pid}", timeout = "10s", wait = 5 },
+  { action = "terminate", wait = 30 },
+  { action = "kill", wait = 60 },
+]
+
+[process.worker.vars]
+id = { counter = { start = 1, step = 1 } }
+
+[process.worker.pre_check]
+command     = "test -r ${base}/api_key"
+expect_exit = 0
+retries     = 2
+interval    = "2s"
+timeout     = "30s"
+
+[process.worker.ready]
+command        = "test -e /proc/${pinout.instance_pid}"
+expect_exit    = 0
+retries        = 20
+interval       = "5s"
+timeout        = "30s"
+notify         = true
+notify_timeout = "60s"
+
+[[process.worker.on_ready]]
+queue    = "${events_q}"
+fields   = ["joined", "worker${id}"]
+required = false
+
+[[process.worker.on_ready]]
+map      = "${board}"
+key      = "agent/worker${id}"
+value    = "${pinout.host}:${pinout.instance_pid}"
+required = true
+
+[[process.worker.on_stop]]
+map    = "${board}"
+remove = "agent/worker${id}"
+
+[process.worker.restart_seq]
+steps = [{ action = "request" }, { action = "terminate", wait = 30 }]
+batch = "${half}"
+
+[process.worker.supervise]
+backoff_initial = "2s"
+give_up_after   = 3
+
+[process.worker.liveness]
+interval = "10s"
+timeout  = "5s"
+
+[process.critic]
+instances   = 0
+working_dir = "${base}"
+exec        = "/usr/bin/critic"
+shell       = true
+args        = "--board ${board} >> ${log_dir}/critic.log 2>&1"
+output      = "null"
+restart     = "always"
+
+[process.console]
+tool        = true
+instances   = 0
+working_dir = "${base}"
+exec        = "/usr/bin/board-console"
+args        = "--app ${pinout.app_id} --control ${pinout.control_q}"
+output      = "inherit"
+control     = { allow = ["status", "describe", "snapshot"], approve = false, maps = { board = "rw", facts = "r" } }
+
+[job.checkpoint]
+interval    = "5m"
+working_dir = "${base}"
+command     = "pinout ctl ${pinout.app_id}:${pinout.pid} snapshot board"
+timeout     = "30s"
+
+[watch.roster]
+path   = "${base}/roster"
+action = "restart worker"
+settle = "5s"
+poll   = "2s"

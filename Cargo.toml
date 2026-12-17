@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = ["crates/libshr-sys", "crates/shr", "crates/pinout-core", "crates/pinout", "xtask", "tests/testproc"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/bkarr/pinout"
+
+[workspace.dependencies]
+libshr-sys = { path = "crates/libshr-sys", version = "0.1.0" }
+shr = { path = "crates/shr", version = "0.1.0" }
+pinout-core = { path = "crates/pinout-core", version = "0.1.0" }
+libc = "0.2"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+serde_spanned = "0.6"
+indexmap = { version = "2", features = ["serde"] }
+proptest = "1"
+insta = "1"
+tempfile = "3"
+
+# NF-2, DESIGN 14.3. Crates that need `unsafe` (libshr-sys, shr, and
+# pinout's `os` module) allow it locally, with SAFETY comments.
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = [
+    'cfg(mutant, values(any()))',
+    'cfg(libshr_key_scan)', 'cfg(libshr_notify)', 'cfg(libshr_when_full)',
+    'cfg(libshr_ro_open)', 'cfg(libshr_q_head)', 'cfg(libshr_skiplist)',
+] }
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+arithmetic_side_effects = "deny"
+todo = "deny"
+dbg_macro = "deny"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+panic = "unwind"   # the panic boundary (spec 15.2) needs unwinding

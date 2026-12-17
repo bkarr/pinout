@@ -1,0 +1,123 @@
+---
+source: crates/pinout-core/tests/diagnostics.rs
+expression: out
+---
+## toml::syntax
+app.toml:1:5: invalid table header; expected `.`, `]`
+## config::unknown_key
+app.toml:4:1: app.bogus: unknown key `bogus`
+## config::type
+app.toml:14:9: process.a.shell: expected boolean, found string
+## config::missing_key
+app.toml:16:1: process.b.working_dir: missing required key `working_dir`
+## config::value
+app.toml:14:11: process.a.restart: "sometimes" is not one of: always, on-failure, never
+## config::format
+app.toml:1:10: format: format 2 is not supported (this version reads format 1)
+## template::syntax
+app.toml:14:8: process.a.args: `${` without a closing `}` (at offset 0)
+## template::default
+app.toml:14:8: process.a.args: `${x|…}`: a default is only allowed for pinout.env
+## expr::syntax
+app.toml:17:14: vars.x.expr: unexpected end of expression (at offset 3)
+## units::duration
+app.toml:14:10: process.a.settle: "5 parsecs" is not a duration (expected e.g. 500ms, 5s, 2m, 1h)
+## units::size
+app.toml:4:17: app.shm_warn_free: "12 furlongs" is not a size (expected e.g. 4096, 64KiB, 16MiB, 1GiB)
+## names::invalid
+app.toml:17:1: vars.bad-name: variable name "bad-name" must match [A-Za-z_][A-Za-z0-9_]*
+## names::duplicate
+app.toml:17:8: stage[1].name: stage `main` is defined twice
+## names::clash
+app.toml:17:5: vars.q: variable `q` has the name of a shared object
+## names::reserved
+app.toml:17:1: vars.pinout: `pinout` is reserved for built-in variables
+## stage::none
+app.toml:1:1: stage: a config needs at least one [[stage]]
+## stage::unknown_group
+app.toml:18:11: stage[1].groups[0]: `nope` is not a defined group
+## stage::group_twice
+app.toml:18:11: stage[1].groups[0]: group `a` is already in a stage
+## stage::group_unstaged
+app.toml:16:10: process.b: group `b` is in no stage (every group but a tool group must be in exactly one)
+## stage::tool_in_stage
+app.toml:8:11: stage[0].groups[0]: `a` is a tool group and cannot be in a stage
+## cli::bad_var
+<command line>:1:1: `nonsense` is neither name=value nor an existing variable file
+## varfile::missing
+app.toml:4:19: app.variable_files[0]: cannot read variable file `/nope.toml`: no such file
+## varfile::syntax
+/bad.toml:1:1: invalid TOML: invalid key
+## varfile::path
+app.toml:4:19: app.variable_files[0]: `where` is defined in [vars]; a variable file path may only use command-line values and earlier variable files
+## vars::kind
+app.toml:17:5: vars.x: a variable has one kind, found shell, expr (write a table literal as { literal = { … } })
+## vars::undefined
+app.toml:14:8: process.a.args: undefined variable `missing`
+## vars::cycle
+app.toml:17:5: vars.x: dependency cycle: x -> y -> x
+## vars::per
+app.toml:18:5: vars.x: per = "global" is less specific than what `x` depends on (instance)
+## vars::level
+app.toml:4:9: app.title: `c` is evaluated per instance; it cannot be used in a value of global level
+## vars::builtin
+app.toml:14:8: process.a.args: `pinout.instance_pid` is not available here: it exists only after the process has been spawned: in ready checks, on-ready and on-stop actions, and stop and restart steps
+## vars::eval
+app.toml:14:8: process.a.args: a table cannot be substituted into a string
+## vars::shell
+app.toml:17:5: vars.x: shell command `false` failed: no fake result for "false"
+## vars::env
+app.toml:14:13: process.a.env.X: environment variable `NOPE` is not set, and no default is given
+## value::not_number
+app.toml:14:8: process.a.nice: expected an integer: "abc" is not an integer
+## value::range
+app.toml:14:8: process.a.nice: 99 is out of range (-20 to 19)
+## app::id
+app.toml:3:6: app.id: application id "Bad Id" must match [a-z0-9_-]+
+## app::notify
+app.toml:4:10: app.notify: `nope` is not a defined queue
+## path::working_dir
+app.toml:12:15: process.a.working_dir: working directory `/srv` does not exist
+## path::exec
+app.toml:13:8: process.a.exec: `/bin/true` does not exist
+## command::words
+app.toml:14:8: process.a.args: unterminated quote
+## objects::kind
+app.toml:17:8: objects.q.kind: "stack" is not an object kind (one of: queue, map, skiplist)
+## objects::option
+app.toml:17:12: objects.q.max_size: `max_size` applies to kind `map`, not `queue`
+## objects::name
+app.toml:17:8: objects.q.name: physical name `pinout_x` starts with the reserved prefix `pinout_`
+## objects::exists
+app.toml:16:10: objects.q: `q` already exists (another instance holds it, or a crashed one left it behind)
+## objects::missing
+app.toml:18:8: objects.q.name: imported queue `ext_q` does not exist
+## objects::wrong_kind
+app.toml:18:8: objects.q.name: `ext_q` exists but is a map, not a queue
+## objects::unknown
+app.toml:14:10: process.a.reads[0]: `nope` is not a defined object
+## objects::use_kind
+app.toml:19:8: fanout.f.from: `m` is not a queue
+## managed::required
+app.toml:10:10: process.a: `liveness` needs `managed = true` on group `a`
+## group::option
+app.toml:16:1: process.a.on_ready[0]: `x` is not the physical name of a defined map (use e.g. "${name}" of an object)
+app.toml:18:10: process.a.on_ready[0].remove: `remove` is only allowed in on_stop
+## control::command
+app.toml:14:22: process.a.control.allow[0]: `dance` is not a control command
+## seed::entry
+app.toml:18:14: objects.m.seed.k: a raw seed value has exactly the keys `base64` and `type`, both strings
+## finish::group
+app.toml:4:22: app.finish.groups[0]: group `a` has restart = "always" and never finishes
+## fanout::wiring
+app.toml:17:9: fanout.f: queue `q` is both the source and an output
+## watch::action
+app.toml:18:10: watch.w.action: "explode" is not `shutdown`, `restart <selector>` or `reload [<group>]`
+## secret::args
+app.toml:14:8: warning: process.a.args: a secret is substituted into the command line of group `a`, where `ps` and /proc show it (pass it in `env` instead, or set allow_secret_args = true)
+## shm::space
+app.toml:2:1: warning: app.shm_warn_free: /dev/shm has 4KiB free, less than shm_warn_free (256MiB)
+## map::eviction
+app.toml:16:10: warning: objects.m: max_size set; when full, the map evicts entries silently (set when_full = "fail" to refuse writes instead)
+## fanout::writer
+app.toml:18:9: warning: fanout.f: group `a` also writes to output `o`; its items will mix with the fan-out's

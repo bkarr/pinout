@@ -1,0 +1,22 @@
+[package]
+name = "pinout-testproc"
+description = "Helper process for pinout's tests: plays every kind of component"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "pinout-testproc"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+# Only for --send-command.
+shr = { path = "../../crates/shr", version = "0.1.0" }
+
+[dev-dependencies]
+shr = { path = "../../crates/shr", version = "0.1.0", features = ["testing"] }
+tempfile = "3"

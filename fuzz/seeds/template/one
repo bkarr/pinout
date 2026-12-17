@@ -1,0 +1,1 @@
+a $$ $HOME ${a.b[2].length} ${pinout.env.X|dflt} ${t.inner.deep[1]}

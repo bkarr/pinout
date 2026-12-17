@@ -1,0 +1,18 @@
+[package]
+name = "libshr-sys"
+description = "Raw FFI declarations for libshr (shared-memory queues and maps); part of pinout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+build = "build.rs"
+# Lets dependent crates' build scripts read `DEP_SHR_*` (version, optional
+# features found in the library).
+links = "shr"
+
+[dependencies]
+libc = "0.2"
+
+[lints]
+workspace = true
