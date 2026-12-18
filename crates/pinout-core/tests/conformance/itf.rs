@@ -57,7 +57,8 @@ pub fn parse(name: &str, text: &str) -> Trace {
         .expect("vars")
         .iter()
         .filter_map(Value::as_str)
-        .find(|v| v.ends_with("::v"))
+        // `v` in lifecycle.qnt and reload.qnt, `s` in tap.qnt.
+        .find(|v| v.ends_with("::v") || v.ends_with("::s"))
         .expect("the model's state variable")
         .to_owned();
     let states = doc["states"]

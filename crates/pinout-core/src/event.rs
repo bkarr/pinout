@@ -20,7 +20,10 @@ use crate::model::LogLevel;
 use crate::plan::{
     ActionPlan, HookPlan, JobPlan, LatePlan, LaunchPlan, ObjectPlan, StepPlan, WatchPlan,
 };
+use crate::reload::{LoadFailure, LoadJob, Loaded};
 use crate::slot::eval::{EvalDone, EvalJob};
+use crate::status::{DocKind, RuntimeInput};
+use crate::vars::value::Rendered;
 
 /// A point on the runtime's monotonic clock, as an offset from an origin
 /// the runtime chooses (normally its own start). The core never reads a
@@ -105,6 +108,26 @@ pub enum TimerKey {
     Escalate,
     /// A job is due (H-5).
     Job(u32),
+    /// A watch has seen no further change for its settle time (H-6a); the
+    /// index is into the watch list.
+    WatchSettle(u32),
+    /// A managed process has had its 10 s to send `hello` (spec §10.2).
+    ManagedHello(SlotId),
+    /// A managed process has had `ready.notify_timeout` to send `ready`
+    /// (MP-5).
+    ManagedReady(SlotId),
+    /// The managed message with this id (`set`, `hold`, `release`) has had
+    /// its 10 s to be answered (spec §10.3).
+    ManagedAck(u64),
+    /// The next liveness `ping` of a slot is due (MP-8).
+    ManagedPing(SlotId),
+    /// The `pong` of a slot's last `ping` is overdue (MP-8).
+    ManagedPong(SlotId),
+    /// The tap with this id has waited
+    /// [`crate::managed::tap::TAP_STOP_TIMEOUT`] for
+    /// [`Event::TapStopped`]: the core gives it up (see
+    /// [`Effect::StopTap`]).
+    TapStop(u64),
 }
 
 /// How a process ended (S-1).
@@ -269,10 +292,136 @@ pub enum Event {
         /// How it ended.
         outcome: JobOutcome,
     },
-    /// A watch saw a settled change (H-6); the index is into the watch list.
+    /// A watch saw a change that the runtime has already found stable
+    /// (H-6); the index is into the watch list. The action runs at once.
+    /// A runtime that leaves settling to the core sends
+    /// [`Event::WatchChanged`] instead.
     WatchFired(u32),
     /// A runtime task panicked (DESIGN §14.3). Leads to an orderly abort.
     TaskPanicked(String),
+    /// A watch observed a change of its path: inode, mtime, size or
+    /// symlink target differ from the previous poll (spec §13.4). The
+    /// index is into the list of [`Effect::StartWatches`]. Send one for
+    /// every poll that sees a difference. The core waits for the watch's
+    /// settle time without a further change, then runs its action (H-6a).
+    WatchChanged(u32),
+    /// Answer to [`Effect::LoadConfig`]: the new configuration, validated
+    /// and evaluated, or the errors. `reload` echoes the effect's number;
+    /// an answer with another number is ignored.
+    ConfigLoaded {
+        /// The reload it belongs to.
+        reload: u64,
+        /// The configuration, or why there is none.
+        result: Result<Box<Loaded>, LoadFailure>,
+    },
+    /// Answer to [`Effect::AddObjects`]. On failure the runtime has
+    /// already destroyed what that effect had created.
+    ObjectsAdded {
+        /// The reload it belongs to.
+        reload: u64,
+        /// What happened.
+        result: Result<(), ObjectFailure>,
+    },
+    /// Answer to [`Effect::RunEventHook`]: the command has ended, however
+    /// it ended (the runtime logs a failure or a timeout).
+    EventHookDone {
+        /// The hook, by its index in `[[app.on_event]]`.
+        hook: u32,
+    },
+    /// Answer to [`Effect::GatherStatus`].
+    StatusInput {
+        /// Echoes the effect's number.
+        request: u64,
+        /// What only the runtime knows.
+        input: Box<RuntimeInput>,
+    },
+    /// Answer to [`Effect::Snapshot`].
+    SnapshotDone {
+        /// Echoes the effect's number.
+        request: u64,
+        /// The number of entries written, or what went wrong.
+        result: Result<u64, String>,
+    },
+    /// One line arrived on the managed channel of this launch (spec
+    /// §10.1), given without its newline. The runtime sends every line,
+    /// in order, and interprets none: the grammar, the handshake and the
+    /// rate limit are the core's ([`crate::managed`]). The length limit
+    /// is the reader's: a line longer than
+    /// [`crate::managed::proto::MAX_LINE`] bytes is skipped up to its
+    /// newline and logged, not sent (the core ignores one all the same).
+    /// Bytes that are not UTF-8 are replaced, lossily.
+    ManagedLine(SlotRef, String),
+    /// The managed channel of this launch reached end-of-file or failed.
+    /// Send it once, whether or not the process has exited; the core
+    /// ignores it for a launch that is over. If the process lives on, it
+    /// is treated as unmanaged until its next launch (spec §10.2); if a
+    /// queue tap re-points its group, the core restarts it, since it
+    /// could not be pointed back otherwise.
+    ManagedClosed(SlotRef),
+    /// Answer to [`Effect::StartTap`]: both queues exist and the tee has
+    /// been spawned; or the reason there is no tap (everything the effect
+    /// created has been destroyed again).
+    TapStarted {
+        /// The tap.
+        tap: u64,
+        /// What happened.
+        result: Result<(), String>,
+    },
+    /// Answer to [`Effect::AwaitTapDrained`]: the tap queue is empty and
+    /// the tee has nothing in hand, both observed after the effect was
+    /// received.
+    TapDrained {
+        /// The tap.
+        tap: u64,
+    },
+    /// Answer to [`Effect::StopTap`]: the tee is gone and both queues
+    /// have been destroyed.
+    TapStopped {
+        /// The tap.
+        tap: u64,
+    },
+    /// The tee of a tap reported its count of dropped copies (a `drops`
+    /// line, spec §10.8). `dropped` is the total so far.
+    TeeDrops {
+        /// The tap.
+        tap: u64,
+        /// Copies not written because the copy queue was full.
+        dropped: u64,
+    },
+    /// Answer to [`Effect::StartOutputTap`]: the queue exists and lines
+    /// are being copied; or the reason there is no tap.
+    OutputTapStarted {
+        /// The tap.
+        tap: u64,
+        /// What happened.
+        result: Result<(), String>,
+    },
+}
+
+/// A queue pinout creates while the application runs, for a tap (SO-5,
+/// spec §5.4). The runtime records it in the manifest before creating it
+/// and removes it from the manifest after destroying it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuntimeQueue {
+    /// Physical name.
+    pub physical: String,
+    /// Maximum depth; 0 = unlimited.
+    pub max_depth: u32,
+    /// Drop items when full, so that a slow observer never blocks.
+    pub discard: bool,
+}
+
+/// One instance whose output an output tap copies (I-4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputTapSlot {
+    /// The slot. The tap follows it across restarts.
+    pub slot: SlotId,
+    /// Stage name; `None` for a tool group.
+    pub stage: Option<String>,
+    /// Group name.
+    pub group: String,
+    /// Slot index.
+    pub index: u32,
 }
 
 /// The objects to create, in order (spec §5.3).
@@ -327,6 +476,40 @@ pub struct Notification {
     pub stage: Option<String>,
     /// Free text: an exit status, a state name, a reason.
     pub detail: String,
+}
+
+/// The format version that leads every notification message (X-4).
+pub const NOTIFICATION_VERSION: &str = "1";
+
+impl Notification {
+    /// The stage the event is about: the stage itself for a stage event,
+    /// the instance's stage for an instance event, else empty.
+    #[must_use]
+    pub fn stage_name(&self) -> &str {
+        self.stage
+            .as_deref()
+            .or_else(|| self.slot.as_ref().and_then(|s| s.stage.as_deref()))
+            .unwrap_or_default()
+    }
+
+    /// The message as written to the notification queue (O-7, spec
+    /// §12.7): the vector `["1", event, stage, group, index, pid,
+    /// detail]`. Fields that do not apply are empty strings.
+    #[must_use]
+    pub fn fields(&self) -> [String; 7] {
+        let slot = self.slot.as_ref();
+        [
+            NOTIFICATION_VERSION.to_owned(),
+            self.name.to_owned(),
+            self.stage_name().to_owned(),
+            slot.map(|s| s.group.clone()).unwrap_or_default(),
+            slot.map(|s| s.index.to_string()).unwrap_or_default(),
+            slot.and_then(|s| s.pid)
+                .map(|p| p.to_string())
+                .unwrap_or_default(),
+            self.detail.clone(),
+        ]
+    }
 }
 
 /// The application state as shown to the outside (health, systemd,
@@ -509,12 +692,189 @@ pub enum Effect {
     },
     /// Stop every running job: SIGTERM, then SIGKILL after 5 s (H-5).
     StopJobs,
-    /// Start watching (H-6). Each settled change is an
-    /// [`Event::WatchFired`].
+    /// Start watching (H-6): every `poll`, record inode, mtime, size and
+    /// symlink target of each path, and send [`Event::WatchChanged`] when
+    /// they differ from the previous poll. The settle time is the core's
+    /// business (H-6a). After a reload the list may be sent again; it
+    /// replaces the earlier one.
     StartWatches(Arc<[WatchPlan]>),
     /// Stop watching.
     StopWatches,
     /// Leave the supervisor loop and exit with this code (spec §15.1).
     /// Always the last effect.
     Exit(u8),
+    /// Load the configuration again for a reload (spec §9 step 1, C-7):
+    /// re-read the config file and the variable files, re-apply the
+    /// original command-line values, validate the whole result, and run
+    /// `job` on the validated application, all off the supervisor
+    /// ([`LoadJob::load`] does the last two). Nothing is changed by this.
+    /// Send [`Event::ConfigLoaded`] with the same `reload` number: the
+    /// [`Loaded`] configuration, or the diagnostics as text.
+    LoadConfig {
+        /// Echoed in the event.
+        reload: u64,
+        /// The evaluation to run on the validated application.
+        job: Box<LoadJob>,
+    },
+    /// A reload adds objects (C-7d): create them in order, exactly as
+    /// [`Effect::CreateObjects`] does for the first set (seeding included),
+    /// and add them to the manifest. On a failure destroy what this
+    /// effect created. Send [`Event::ObjectsAdded`] with the same number.
+    /// The objects are part of the application from then on, so
+    /// [`Effect::DestroyObjects`] destroys them with the rest.
+    AddObjects {
+        /// Echoed in the event.
+        reload: u64,
+        /// What to create.
+        objects: Arc<ObjectSet>,
+    },
+    /// A reload removes objects that nothing uses any more (C-7d):
+    /// destroy them, attempting each and logging failures (SO-4b), and
+    /// take them out of the manifest. There is no answer. Objects whose
+    /// ownership is `imported`, or exported with `persist`, are only
+    /// closed, as at shutdown.
+    RemoveObjects(Arc<ObjectSet>),
+    /// Run an event hook (O-7b): `command` through the shell, killed
+    /// after `timeout`. Send [`Event::EventHookDone`] when it has ended.
+    /// The core never asks for a second run of a hook before the first
+    /// has been answered.
+    RunEventHook {
+        /// The hook, by its index in `[[app.on_event]]`.
+        hook: u32,
+        /// The command, with the `${event.*}` values filled in.
+        command: Rendered,
+        /// Time allowed.
+        timeout: Duration,
+    },
+    /// Change the log level while running (O-1f): of pinout's log, or,
+    /// with a group, of that group's output lines only.
+    SetLogLevel {
+        /// The level.
+        level: LogLevel,
+        /// Only this group.
+        group: Option<String>,
+    },
+    /// A `status` or `describe` command needs what only the runtime
+    /// knows (object metrics, wall-clock uptime, dropped notifications,
+    /// managed status). Fill in a [`RuntimeInput`] and send
+    /// [`Event::StatusInput`] with the same number; the core then builds
+    /// the document and replies. For HTTP the runtime needs no effect: it
+    /// calls [`crate::Core::status`] or [`crate::Core::describe`] itself.
+    GatherStatus {
+        /// Echoed in the event.
+        request: u64,
+        /// Which document.
+        kind: DocKind,
+    },
+    /// Write a snapshot of a map (BB-2, spec §11.2) to `path`: scan the
+    /// map, build the document with [`crate::board::snapshot::write`],
+    /// write it to a temporary file in the target directory and rename
+    /// it. Send [`Event::SnapshotDone`] with the same number.
+    Snapshot {
+        /// Echoed in the event.
+        request: u64,
+        /// The application id, for the document's header.
+        app: String,
+        /// Logical object name.
+        object: String,
+        /// Physical object name.
+        physical: String,
+        /// Where to write it.
+        path: String,
+    },
+    /// Write `line` and a newline on the managed channel of this launch
+    /// (spec §10.1). The line may hold a secret setting in clear: never
+    /// log it. If the channel is closed or the launch is over, drop the
+    /// line silently. There is no answer.
+    ///
+    /// The channel itself is the runtime's: for a [`Effect::Launch`]
+    /// whose plan has `settings` (the group is managed), create a stream
+    /// socket pair, give the child one end as fd 3 (the plan's
+    /// environment already has `PINOUT_FD=3`), keep the other, and from
+    /// the moment [`Event::Spawned`] has been sent forward every line
+    /// read as [`Event::ManagedLine`], and end-of-file as
+    /// [`Event::ManagedClosed`]. The runtime sends nothing on the channel
+    /// by itself, with one exception: a `request` step of a
+    /// [`Effect::Stop`] writes the line `stop` (MP-7). The core leaves
+    /// `request` steps out of the steps it hands over when the process
+    /// did not declare the `stop` capability or its channel is closed.
+    ManagedSend {
+        /// The launch.
+        slot: SlotRef,
+        /// The line, without a newline.
+        line: String,
+    },
+    /// Begin a queue tap (spec §10.7 steps 2 and 3): record both queues
+    /// in the manifest and create them, then run the tee, `pinout tee
+    /// --from <tap_queue> --to <to> --copy <copy_queue>`, as a supervised
+    /// child of pinout: restarted whenever it exits (it is not an
+    /// instance and has no slot), its output logged. Send
+    /// [`Event::TapStarted`] when the tee has been spawned for the first
+    /// time, or with the reason if a queue could not be created or the
+    /// tee could not be spawned (destroy what was created). While the tee
+    /// runs, send [`Event::TeeDrops`] for its `drops` lines.
+    StartTap {
+        /// Echoed in every event about the tap.
+        tap: u64,
+        /// T: the queue the writers are switched to. `discard` is false.
+        tap_queue: RuntimeQueue,
+        /// C: the observer's queue. `discard` is true.
+        copy_queue: RuntimeQueue,
+        /// Physical name of the tapped queue.
+        to: String,
+    },
+    /// Tell the core when the tap queue has drained (spec §10.7, untap):
+    /// send [`Event::TapDrained`] once the tap queue is empty **and** the
+    /// tee has nothing in hand, both as of some moment after this effect
+    /// arrived. When the core emits this, no writer writes to the tap
+    /// queue any more, so the queue stays empty once it is. An `idle`
+    /// line the tee wrote earlier proves nothing (it may have taken an
+    /// item since): wait for one written after the queue was seen empty,
+    /// or stop the tee with SIGTERM once the queue is empty (it forwards
+    /// the item in hand before it exits) and count its exit.
+    AwaitTapDrained {
+        /// The tap.
+        tap: u64,
+    },
+    /// End a queue tap (spec §10.7, last step): stop the tee (SIGTERM,
+    /// SIGKILL after 10 s) and do not restart it, destroy both queues and
+    /// take them out of the manifest, then send [`Event::TapStopped`].
+    /// At shutdown the core emits this for every tap that is left and
+    /// waits for the answers before [`Effect::DestroyObjects`].
+    ///
+    /// The wait is bounded: if [`Event::TapStopped`] has not come within
+    /// [`crate::managed::tap::TAP_STOP_TIMEOUT`] (20 s), the core logs an
+    /// error, forgets the tap and goes on (an `untap` is answered as
+    /// failed; a shutdown proceeds to [`Effect::DestroyObjects`]). A
+    /// `TapStopped` or `TapStarted` that arrives later is ignored. So
+    /// [`Effect::DestroyObjects`] must itself end whatever is left of a
+    /// tap: kill a tee that still runs and destroy every run-time queue
+    /// still recorded (SO-5). At shutdown the same bound covers a tap
+    /// whose [`Effect::StartTap`] is still unanswered.
+    StopTap {
+        /// The tap.
+        tap: u64,
+    },
+    /// Begin an output tap (I-4, spec §12.6): record the queue in the
+    /// manifest and create it, then add every line read from the stdout
+    /// and stderr of the listed slots' processes (present and future
+    /// launches) to it with a non-blocking write, as the vector `[stage,
+    /// group, index, pid, "out"|"err", line]`. Send
+    /// [`Event::OutputTapStarted`].
+    StartOutputTap {
+        /// Echoed in the event, and named by [`Effect::StopOutputTap`].
+        tap: u64,
+        /// The queue. `discard` is true.
+        queue: RuntimeQueue,
+        /// Whose output.
+        slots: Vec<OutputTapSlot>,
+    },
+    /// End an output tap: stop copying, destroy its queue and take it out
+    /// of the manifest. There is no answer. At shutdown the core emits
+    /// this for every output tap that is left, before
+    /// [`Effect::DestroyObjects`].
+    StopOutputTap {
+        /// The tap.
+        tap: u64,
+    },
 }

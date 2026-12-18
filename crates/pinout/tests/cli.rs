@@ -115,6 +115,57 @@ fn warnings_fail_only_with_strict() {
     assert!(!text(&out.stderr).contains("tok-4f9a8c2e"));
 }
 
+/// verifies: SO-6b, CLI-2; spec: §3.4, §14.3
+///
+/// A map size libshr would refuse at creation is found by `check`, with
+/// its place in the file, and `run` starts nothing.
+#[test]
+fn check_reports_a_map_size_that_is_not_whole_pages() {
+    let bad = GOOD.replace(
+        "[objects]\n",
+        "[objects]\nboard = { kind = \"map\", max_size = 5000 }\n",
+    );
+    assert_ne!(bad, GOOD);
+    let dir = dir_with(&bad);
+    for command in ["check", "run"] {
+        let out = pinout(dir.path(), &[command, "app.toml"]);
+        assert_eq!(out.status.code(), Some(1), "{command}");
+        let err = text(&out.stderr);
+        assert!(
+            err.contains("app.toml:")
+                && err.contains("objects.board")
+                && err.contains("must be 0 (no limit) or a multiple of 4096 bytes"),
+            "{command}: {err}"
+        );
+    }
+    let good = bad.replace("max_size = 5000", "max_size = 8192");
+    let dir = dir_with(&good);
+    let out = pinout(dir.path(), &["check", "app.toml"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+}
+
+/// verifies: CLI-2, CLI-2d; spec: §14.3, §17
+///
+/// A key that is accepted and not implemented yet is a warning of
+/// `check`, and fails it with `--strict`.
+#[test]
+fn check_warns_about_a_key_that_is_not_implemented() {
+    let locked = GOOD.replace("[vars]\n", "[app.lock]\ndir = \"/tmp\"\n\n[vars]\n");
+    assert_ne!(locked, GOOD);
+    let dir = dir_with(&locked);
+    let out = pinout(dir.path(), &["check", "app.toml"]);
+    assert_eq!(out.status.code(), Some(0));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains(
+            "warning: app.lock: `[app.lock]` is accepted but not implemented in this version"
+        ),
+        "{err}"
+    );
+    let out = pinout(dir.path(), &["check", "app.toml", "--strict"]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
 /// verifies: CLI-2c, CLI-2a, P-11e, CFG-6, CFG-7a, CFG-7b, NS-5; spec: §14.3
 #[test]
 fn show_prints_the_resolved_application_with_secrets_redacted() {
@@ -230,39 +281,119 @@ fn usage_errors_exit_64() {
 
 /// verifies: CLI-1, CLI-1b, CLI-1e, CLI-1f; spec: §14.1
 ///
-/// `check`, `list` and `clean` are built; see their own tests.
+/// Every subcommand of the synopsis parses its arguments and fails for
+/// its own reasons; only `mcp` (P3) is declared and not built.
 #[test]
 fn every_subcommand_of_the_synopsis_is_declared() {
     let dir = dir_with(GOOD);
-    let cases: &[&[&str]] = &[
-        &["run", "app.toml", "region=eu1", "--daemon", "--clean-stale"],
+    let out = pinout(dir.path(), &["mcp", "demo"]);
+    assert_eq!(out.status.code(), Some(64));
+    assert_eq!(text(&out.stderr), "pinout mcp: not implemented yet\n");
+    #[cfg(feature = "p2")]
+    {
+        // No such application: exit 4, from each of them.
+        let cases: &[&[&str]] = &[
+            &["status", "no_such_app_anywhere", "--json"],
+            &["describe", "no_such_app_anywhere", "--json", "--history"],
+            &[
+                "map",
+                "no_such_app_anywhere",
+                "board",
+                "get",
+                "key",
+                "--json",
+            ],
+            &[
+                "map",
+                "no_such_app_anywhere",
+                "board",
+                "put",
+                "key",
+                "--no-guard",
+                "--stdin",
+            ],
+        ];
+        for args in cases {
+            let out = pinout(dir.path(), args);
+            assert_eq!(
+                out.status.code(),
+                Some(4),
+                "{args:?}: {}",
+                text(&out.stderr)
+            );
+            assert!(
+                text(&out.stderr).starts_with(&format!("pinout {}: ", args[0])),
+                "{args:?}: {}",
+                text(&out.stderr)
+            );
+        }
+        let out = pinout(dir.path(), &["map", "demo", "board", "frobnicate"]);
+        assert_eq!(out.status.code(), Some(64), "{}", text(&out.stderr));
+        // The tee: its queues do not exist.
+        let out = pinout(
+            dir.path(),
+            &[
+                "tee",
+                "--from",
+                "pinout_no_such_a",
+                "--to",
+                "pinout_no_such_b",
+                "--copy",
+                "pinout_no_such_c",
+                "--drain",
+                "5s",
+            ],
+        );
+        assert_eq!(out.status.code(), Some(2), "{}", text(&out.stderr));
+        let out = pinout(dir.path(), &["tee", "--from", "pinout_no_such_a"]);
+        assert_eq!(out.status.code(), Some(64), "{}", text(&out.stderr));
+    }
+    #[cfg(not(feature = "p2"))]
+    {
+        // A build without the P2 features says so (DESIGN §2).
+        let cases: &[&[&str]] = &[
+            &["status", "demo"],
+            &["describe", "demo"],
+            &["schema"],
+            &["map", "demo", "board", "get", "key"],
+        ];
+        for args in cases {
+            let out = pinout(dir.path(), args);
+            assert_eq!(out.status.code(), Some(64), "{args:?}");
+            assert!(
+                text(&out.stderr).contains("without the P2 features"),
+                "{args:?}"
+            );
+        }
+    }
+    // Built: their arguments parse, and they fail for their own reasons.
+    let run = pinout(
+        dir.path(),
+        &[
+            "run",
+            "missing.toml",
+            "region=eu1",
+            "--daemon",
+            "--clean-stale",
+        ],
+    );
+    assert_eq!(run.status.code(), Some(1), "{}", text(&run.stderr));
+    assert!(text(&run.stderr).contains("cannot read config"));
+    let ctl = pinout(
+        dir.path(),
         &[
             "ctl",
-            "demo",
+            "no_such_app_anywhere",
             "restart",
             "sleeper",
             "--no-wait",
             "--timeout",
             "30s",
         ],
-        &["status", "demo", "--json"],
-        &["describe", "demo", "--json", "--history"],
-        &["schema"],
-        &["map", "demo", "board", "get", "key", "--json"],
-        &[
-            "tee", "--from", "a", "--to", "b", "--to", "c", "--copy", "d",
-        ],
-        &["mcp", "demo"],
-    ];
-    for args in cases {
-        let out = pinout(dir.path(), args);
-        // Parsed, but not built yet.
-        assert_eq!(out.status.code(), Some(64), "{args:?}");
-        assert_eq!(
-            text(&out.stderr),
-            format!("pinout {}: not implemented yet\n", args[0])
-        );
-    }
+    );
+    assert_eq!(ctl.status.code(), Some(4), "{}", text(&ctl.stderr));
+    let ctl = pinout(dir.path(), &["ctl", "demo", "frobnicate"]);
+    assert_eq!(ctl.status.code(), Some(64), "{}", text(&ctl.stderr));
     let help = text(&pinout(dir.path(), &["--help"]).stdout);
     for name in [
         "run", "check", "ctl", "list", "clean", "status", "describe", "schema", "map", "mcp",
@@ -272,4 +403,217 @@ fn every_subcommand_of_the_synopsis_is_declared() {
             "{name} missing from help:\n{help}"
         );
     }
+}
+
+/// verifies: CFG-8, CLI-1f; spec: §14.1
+///
+/// `pinout schema` prints a JSON Schema of the config format.
+#[cfg(feature = "p2")]
+#[test]
+fn schema_prints_a_json_schema() {
+    let dir = dir_with(GOOD);
+    let out = pinout(dir.path(), &["schema"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let schema: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        schema["$schema"]
+            .as_str()
+            .is_some_and(|s| s.contains("json-schema.org"))
+    );
+    assert_eq!(schema["type"], "object");
+    for table in [
+        "app", "objects", "stage", "process", "job", "watch", "fanout", "vars",
+    ] {
+        assert!(
+            schema["properties"].get(table).is_some(),
+            "`{table}` missing from the schema"
+        );
+    }
+}
+
+/// verifies: CLI-2b; spec: §14.3
+///
+/// `check --preflight` runs every startup instance's pre-check and
+/// reports each result; the exit code stays validation's.
+#[test]
+fn check_preflight_runs_the_pre_checks_and_reports() {
+    let dir = dir_with(
+        r#"
+[app]
+id = "demo"
+
+[[stage]]
+name = "main"
+groups = ["good", "bad", "plain"]
+
+[process.good]
+instances = 2
+working_dir = "."
+exec = "/bin/sleep"
+args = "1"
+pre_check = { command = "test -d . && touch checked.${pinout.instance}" }
+
+[process.bad]
+instances = 1
+working_dir = "."
+exec = "/bin/sleep"
+args = "1"
+pre_check = { command = "exit 3", timeout = "5s" }
+
+[process.plain]
+instances = 1
+working_dir = "."
+exec = "/bin/sleep"
+args = "1"
+"#,
+    );
+    let out = pinout(dir.path(), &["check", "app.toml", "--preflight"]);
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("preflight: good#0: pre-check passed"),
+        "{said}"
+    );
+    assert!(
+        said.contains("preflight: good#1: pre-check passed"),
+        "{said}"
+    );
+    assert!(
+        said.contains("preflight: bad#0: pre-check FAILED"),
+        "{said}"
+    );
+    assert!(!said.contains("plain#0"), "{said}");
+    assert!(
+        said.contains("preflight: 2 passed, 1 failed, 0 not run"),
+        "{said}"
+    );
+    assert!(dir.path().join("checked.0").exists() && dir.path().join("checked.1").exists());
+    // Without the flag nothing is run.
+    std::fs::remove_file(dir.path().join("checked.0")).unwrap();
+    let out = pinout(dir.path(), &["check", "app.toml"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!dir.path().join("checked.0").exists());
+    assert!(!text(&out.stderr).contains("preflight"));
+}
+
+/// verifies: X-3; spec: §3.1
+///
+/// A config in a newer format than this build reads is refused.
+#[test]
+fn a_newer_config_format_is_refused() {
+    let dir = dir_with(&GOOD.replace("format = 1", "format = 2"));
+    let out = pinout(dir.path(), &["check", "app.toml"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("format 2 is not supported (this version reads format 1)"),
+        "{}",
+        text(&out.stderr)
+    );
+}
+
+/// verifies: NF-1; spec: §1.1
+///
+/// The platforms pinout is built for: Linux on x86_64 and aarch64, with
+/// a kernel that has pidfds (5.3 or later).
+#[test]
+fn the_platform_is_a_supported_one() {
+    assert!(cfg!(target_os = "linux"));
+    assert!(cfg!(any(target_arch = "x86_64", target_arch = "aarch64")));
+    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
+    let mut parts = release
+        .split(|c: char| !c.is_ascii_digit())
+        .filter_map(|n| n.parse::<u32>().ok());
+    let version = (parts.next().unwrap(), parts.next().unwrap());
+    assert!(version >= (5, 3), "kernel {release}");
+}
+
+/// verifies: NF-2a; spec: §1.4, §14.1
+///
+/// `--version` names pinout's version and the libshr version the binary
+/// was built against: the one the repository pins.
+#[test]
+fn version_prints_pinout_and_the_libshr_it_was_built_against() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = pinout(dir.path(), &["--version"]);
+    assert_eq!(out.status.code(), Some(0));
+    let pin =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libshr.rev"))
+            .unwrap();
+    let pinned = pin.lines().next().unwrap().trim_start_matches('v');
+    assert_eq!(
+        text(&out.stdout),
+        format!("pinout {} (libshr {pinned})\n", env!("CARGO_PKG_VERSION"))
+    );
+    // A subcommand says the same.
+    let sub = pinout(dir.path(), &["check", "--version"]);
+    assert!(
+        text(&sub.stdout).ends_with(&format!("(libshr {pinned})\n")),
+        "{}",
+        text(&sub.stdout)
+    );
+}
+
+/// verifies: NF-2a; spec: §1.4
+///
+/// libshr is linked statically, at the version the repository pins: the
+/// binary has no dynamic dependency on it.
+#[test]
+fn libshr_is_linked_statically_at_a_pinned_version() {
+    let binary = std::fs::read(env!("CARGO_BIN_EXE_pinout")).unwrap();
+    let needle = b"libshr.so";
+    assert!(
+        !binary.windows(needle.len()).any(|w| w == needle),
+        "the binary names libshr.so: it is linked dynamically"
+    );
+    // Its functions are in the binary itself.
+    let symbol = b"shr_q_create";
+    assert!(binary.windows(symbol.len()).any(|w| w == symbol));
+    let pin =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../libshr.rev"))
+            .unwrap();
+    let mut lines = pin.lines();
+    assert!(lines.next().is_some_and(|v| v.starts_with('v')), "{pin}");
+    assert!(
+        lines
+            .next()
+            .is_some_and(|rev| rev.len() >= 7 && rev.chars().all(|c| c.is_ascii_hexdigit())),
+        "{pin}"
+    );
+}
+
+/// verifies: NF-1a; spec: §1.1
+///
+/// The sources compile for the static target, `x86_64-unknown-linux-musl`
+/// (no glibc-only item is used). This is the part of the static build
+/// that needs no musl C toolchain; linking a binary also needs libshr
+/// built for musl, which the release build provides. Skipped where the
+/// Rust target is not installed.
+#[test]
+#[ignore = "compiles the workspace for another target"]
+fn the_sources_compile_for_the_static_musl_target() {
+    const TARGET: &str = "x86_64-unknown-linux-musl";
+    if !cfg!(target_arch = "x86_64") {
+        return;
+    }
+    let installed = Command::new("rustup")
+        .args(["target", "list", "--installed"])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    if !installed.lines().any(|l| l.trim() == TARGET) {
+        eprintln!("skipped: the Rust target {TARGET} is not installed");
+        return;
+    }
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let out = Command::new(cargo)
+        .args(["check", "--quiet", "-p", "pinout", "--target", TARGET])
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

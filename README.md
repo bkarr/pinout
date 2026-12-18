@@ -8,9 +8,15 @@ file describes the whole application: the shared objects it needs, the
 processes that use them, how many instances of each to run, and how to
 start, check, stop and restart them.
 
-> **Status: design.** The requirements, specification and formal models are
-> written; the Rust implementation has not started. Nothing below is runnable
-> yet. See [Roadmap](#roadmap).
+> **Status: in development, not released.** Everything needed for a first
+> usable version is built (all P1 requirements), and so is what 1.0 needs
+> (P2): maps, reload, status, notifications, the blackboard features,
+> managed processes and taps, all tested end to end. Still missing for
+> 1.0: a user guide, and a second machine. So
+> far pinout has been built and tested on one x86_64 Linux machine only:
+> aarch64, the musl build and CI have not run yet. See [Roadmap](#roadmap),
+> and the list of known deviations and open items in
+> [docs/PLAN.md](docs/PLAN.md).
 
 ## The idea
 
@@ -34,7 +40,7 @@ and without losing what's in its queues.
 
 ## What it does
 
-- **Shared objects:** creates queues (and later maps and skiplists) before
+- **Shared objects:** creates queues and maps (skiplists later) before
   anything starts, and destroys them after everything has stopped. Names are
   unique per pinout instance, so many instances of one application can run on
   one host.
@@ -111,7 +117,60 @@ pinout ctl   quotes_eu1 restart server               # rolling restart
 pinout list                                          # running instances
 ```
 
-A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md).
+A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md), and
+`examples/` has applications that run as they are.
+
+## Build and try
+
+pinout needs Linux (kernel 5.3 or later), a stable Rust toolchain (1.85 or
+later) and a built libshr 0.20.0. The build looks for libshr in `../libshr`,
+next to this repository, or wherever `LIBSHR_DIR` points; `cargo xtask
+libshr` fetches and builds the pinned revision (`libshr.rev`) under
+`target/libshr` and prints the `LIBSHR_DIR` to use.
+
+```sh
+cargo build --release          # builds pinout and pinout-testproc
+bin=$PWD/target/release
+```
+
+`examples/quotes/app.toml` is a small pipeline: a reader feeds a queue, two
+servers answer, a writer stores the answers. Its processes are played by
+`pinout-testproc`, the helper the tests use, so it runs without anything
+else installed. The config takes the paths of the two binaries and a work
+directory as variables:
+
+```sh
+mkdir -p /tmp/quotes
+vars="base=/tmp/quotes pinout_bin=$bin/pinout testproc_bin=$bin/pinout-testproc"
+
+$bin/pinout check examples/quotes/app.toml $vars     # validate, start nothing
+$bin/pinout run   examples/quotes/app.toml $vars     # runs until shut down
+```
+
+From a second terminal, with `bin` set as above:
+
+```sh
+$bin/pinout list                            # instances on this host
+$bin/pinout status quotes                   # stages, groups, instances, objects
+$bin/pinout ctl quotes scale server 4       # two more servers
+$bin/pinout map quotes registry dump        # the map the servers register in
+$bin/pinout ctl quotes restart server       # rolling restart
+$bin/pinout ctl quotes shutdown             # stop in reverse order, exit 0
+```
+
+The answers are in `/tmp/quotes/quotes.out`. If pinout itself is killed
+with `kill -9`, `pinout clean quotes` stops what it left running and
+removes its shared objects. `examples/board/` is a blackboard application
+with a seeded map and shell-script agents, and `examples/systemd/` has
+unit files. `pinout --help` and `pinout <command> --help` describe every
+command, and `pinout schema` prints the JSON Schema of the config.
+
+To run the tests: `cargo test --workspace` (they use real processes and
+`/dev/shm`, and need `quint` only for regenerating model traces).
+`cargo xtask ci` is the whole gate: format, clippy, documentation, the
+tests, the replay of the model traces, the P1-only build, the
+performance measurements and the requirement trace. `cargo xtask soak
+[seconds]` runs the soak and chaos tests.
 
 ## Documents
 
@@ -127,8 +186,8 @@ A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md).
 
 ### Formal models
 
-The protocols where bugs hide in rare interleavings are modelled and checked
-exhaustively before any code is written:
+The protocols where bugs hide in rare interleavings were modelled and
+checked exhaustively before the code was written:
 
 - [`tap.qnt`](spec/tap.qnt): tapping and untapping a queue with live
   writers, a tee, and restarts. No loss, no duplicates, per-writer order.
@@ -139,25 +198,35 @@ exhaustively before any code is written:
 
 Each found at least one gap in the design, since fixed in the
 specification; [spec/README.md](spec/README.md) lists them along with the
-mutation checks that show the invariants are not vacuous.
+mutation checks that show the invariants are not vacuous. The code is held
+to the models: their invariants are checked after every step of the core's
+tests, and traces drawn from the models are replayed against it.
 
 ## Requirements
 
-- Linux on x86_64 or aarch64, kernel 5.3 or later.
-- libshr, linked statically.
-- Rust (stable, 2024 edition) to build.
+- Linux on x86_64 or aarch64, kernel 5.3 or later. (aarch64 is a target;
+  it has not been built or tested yet.)
+- libshr 0.20.0, linked statically (`pinout --version` prints the
+  version it was built against). A fully static musl binary is not
+  offered yet.
+- Rust 1.85 or later (stable, 2024 edition) to build.
 
 ## Roadmap
 
-| Milestone | Content |
-|---|---|
-| M1 | libshr bindings |
-| M2 | Config, variables, `check` |
-| M3 | Objects, stages, supervision |
-| M4 | Control, CLI, jobs, hooks: **first usable version** (all P1) |
-| M5 | Maps, reload, status, notifications, systemd, blackboard features |
-| M6 | Managed processes, taps, tool groups: **1.0** (all P2) |
-| M7 | MCP server, overlays, and other P3 items |
+| Milestone | Content | Status |
+|---|---|---|
+| M1 | libshr bindings | Built (queue and map; skiplist not bound) |
+| M2 | Config, variables, `check` | Built |
+| M3 | Objects, stages, supervision | Built |
+| M4 | Control, CLI, jobs, hooks: **first usable version** (all P1) | Built |
+| M5 | Maps, reload, status, notifications, systemd, blackboard features | Built |
+| M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs; no user guide yet |
+| M7 | MCP server, overlays, and other P3 items | Not built; the P3 config keys that are already read give a warning that they have no effect |
+
+Every P1 and P2 requirement has a tagged test, and the gate passes, on
+one x86_64 machine: CI has never run, and aarch64 has never been built.
+No version has been released. [docs/PLAN.md](docs/PLAN.md) has the status
+of every work package and, in its §16, what is still open.
 
 ## License
 

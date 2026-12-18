@@ -17,6 +17,9 @@
     reason = "the invariants carry the names they have in spec/lifecycle.qnt"
 )]
 
+pub mod reload;
+pub mod tap;
+
 use crate::app::{AppState, Core};
 use crate::event::{Gen, SlotId};
 use crate::plan::CriticalPlan;
@@ -301,7 +304,9 @@ fn pending(core: &Core, s: &Slot) -> bool {
     match s.state {
         SlotState::Queued => s.queued,
         SlotState::Evaluating | SlotState::Launching => s.task != Task::None,
-        SlotState::Starting | SlotState::OnReady => s.task != Task::None,
+        // A managed instance may be waiting for `hello` or `ready`, with a
+        // timer armed.
+        SlotState::Starting | SlotState::OnReady => s.task != Task::None || s.managed.waiting(),
         SlotState::Stopping => {
             (s.pid.is_some() && (s.stop_issued || s.queued))
                 || s.task == Task::Launch
@@ -446,6 +451,7 @@ pub fn violations(core: &Core) -> Vec<&'static str> {
     MODEL_INVARIANTS
         .iter()
         .chain(CODE_INVARIANTS)
+        .chain(reload::INVARIANTS)
         .filter(|(_, f)| !f(core))
         .map(|(n, _)| *n)
         .collect()

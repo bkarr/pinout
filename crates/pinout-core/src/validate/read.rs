@@ -257,9 +257,26 @@ fn read_steps(v: Option<Val<'_, '_, '_>>) -> Option<Vec<Step>> {
     Some(v?.array()?.iter().filter_map(read_step).collect())
 }
 
+/// Reports a key of a later version: read, checked, and without effect.
+fn not_implemented(cx: &Cx<'_>, at: &Origin, what: &str, instead: &str) {
+    cx.report(
+        "config::not_implemented",
+        at,
+        format!("{what} is accepted but not implemented in this version: {instead}"),
+    );
+}
+
 fn read_action(v: &Val<'_, '_, '_>, on_stop: bool) -> Option<Action> {
     let mut t = v.table()?;
     let required = t.bool_or("required", false);
+    if on_stop && required {
+        v.cx.report(
+            "group::on_stop_required",
+            &t.key_origin("required"),
+            "`required` has no effect in on_stop: a failed on-stop action is logged and never \
+             fails the stop (only an on_ready action can be required)",
+        );
+    }
     let kind = if t.has("map") {
         let map = t.req_text("map");
         if t.has("remove") {
@@ -500,7 +517,20 @@ fn read_group(
     let mut t = v.table()?;
     let tool = t.bool_or("tool", false);
     let managed = t.bool_or("managed", false);
-    let instances = t.req("instances").and_then(|i| i.int_field(0, COUNT));
+    // I-5: a tool group has no instances unless it says so.
+    let instances = if tool {
+        match t.get("instances") {
+            Some(i) => i.int_field(0, COUNT),
+            None => Some(crate::model::IntField {
+                spec: Num::Lit(0),
+                min: 0,
+                max: COUNT,
+                at: key_at.clone(),
+            }),
+        }
+    } else {
+        t.req("instances").and_then(|i| i.int_field(0, COUNT))
+    };
     let working_dir = t.req_text("working_dir");
     let exec = t.req_text("exec");
     let inherit_env = match t.get("inherit_env") {
@@ -517,6 +547,13 @@ fn read_group(
     };
     let critical = match t.get("critical") {
         None => Critical::No,
+        Some(c) if tool => {
+            // I-5: a tool group is never critical.
+            if !matches!(&c.node.kind, NodeKind::Bool(false)) {
+                cx.report("config::value", &c.at, "a tool group cannot be critical");
+            }
+            Critical::No
+        }
         Some(c) => match &c.node.kind {
             NodeKind::Bool(b) => {
                 if *b {
@@ -568,6 +605,14 @@ fn read_group(
             })
             .collect();
         let approve = ct.bool_or("approve", false);
+        if approve {
+            not_implemented(
+                cx,
+                &ct.key_origin("approve"),
+                "`approve`",
+                "commands from this queue are run at once, not held for approval",
+            );
+        }
         let mut maps = Vec::new();
         if let Some(mut mt) = ct.table("maps") {
             for (mname, kat, mv) in mt.all() {
@@ -657,6 +702,15 @@ fn read_group(
         lt.finish();
         l
     });
+    if !t.strings("read_only").is_empty() {
+        not_implemented(
+            cx,
+            &t.key_origin("read_only"),
+            "`read_only`",
+            "the instances are only told, in PINOUT_READ_ONLY; nothing opens or checks a map \
+             read-only on their behalf",
+        );
+    }
     let group = Group {
         id,
         name: name.to_owned(),
@@ -679,7 +733,12 @@ fn read_group(
         death_signal: t.get("death_signal").and_then(|s| read_signal(&s)),
         restart: t.choice_or(
             "restart",
-            RestartPolicy::Always,
+            // I-5: a tool is started on demand and not brought back.
+            if tool {
+                RestartPolicy::Never
+            } else {
+                RestartPolicy::Always
+            },
             &[
                 ("always", RestartPolicy::Always),
                 ("on-failure", RestartPolicy::OnFailure),
@@ -835,6 +894,14 @@ pub(super) fn read_config(cx: &Cx<'_>, root: &Node) -> Option<Draft> {
         hooks = read_hooks(a.table("hooks"));
         supervise_t = a.table("supervise");
         control_t = a.table("control");
+        if a.has("lock") {
+            not_implemented(
+                cx,
+                &a.key_origin("lock"),
+                "`[app.lock]`",
+                "no lock is taken, and a second copy of the application starts normally",
+            );
+        }
         lock = a.table("lock").and_then(|mut lt| {
             let l = Lock {
                 dir: lt.req_text("dir")?,
@@ -1138,6 +1205,14 @@ pub(super) fn read_config(cx: &Cx<'_>, root: &Node) -> Option<Draft> {
             check_name(cx, "job", name, &key_at);
             let Some(mut t) = v.table() else { continue };
             let interval = t.dur("interval");
+            if t.has("schedule") {
+                not_implemented(
+                    cx,
+                    &t.key_origin("schedule"),
+                    "`schedule`",
+                    "the job never runs; use `interval`",
+                );
+            }
             let schedule = t.text("schedule");
             if t.has("interval") == t.has("schedule") {
                 cx.report(

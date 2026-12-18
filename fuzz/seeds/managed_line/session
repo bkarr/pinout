@@ -1,0 +1,4 @@
+hello 1 ready hold ping stop
+status warming up
+metric items=10 rate=2.5
+frobnicate 1 2 3

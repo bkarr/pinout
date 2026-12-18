@@ -2,6 +2,8 @@
 //! (spec §12).
 
 pub mod log;
+pub mod metrics;
+pub mod notify;
 pub mod output;
 pub mod rotate;
 pub mod time;

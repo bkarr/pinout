@@ -1,0 +1,99 @@
+# Compatibility corpus, release 1.0: a small application that uses the
+# parts of the config format the examples leave out, and is the subject
+# of the stored documents, notifications and managed transcript.
+#
+# Do not edit: later versions must go on accepting this file as it is.
+
+format = 1
+
+[app]
+id     = "compat"
+title  = "compatibility corpus"
+notify = "notes"
+
+[app.supervise]
+give_up_after = 2
+
+[vars]
+token     = { literal = "hunter2-very-secret", secret = true }
+base_port = 29000
+
+[objects.work_q]
+max_depth = 64
+
+[objects.out_q]
+
+[objects.sub_a]
+max_depth = 16
+
+[objects.sub_b]
+max_depth = 16
+
+[objects.notes]
+discard   = true
+max_depth = 100
+
+[objects.board]
+kind      = "map"
+max_size  = "1MiB"
+when_full = "fail"
+
+[fanout.spread]
+from     = "out_q"
+to       = ["sub_a", "sub_b"]
+blocking = ["sub_a"]
+
+[[stage]]
+name   = "sink"
+groups = ["reader"]
+
+[[stage]]
+name   = "work"
+groups = ["worker", "plain"]
+
+[process.reader]
+instances   = 1
+working_dir = "/srv"
+exec        = "/bin/reader"
+args        = "${sub_a} ${sub_b}"
+reads       = ["sub_a", "sub_b"]
+
+[process.worker]
+instances   = 2
+working_dir = "/srv/worker"
+exec        = "/bin/worker"
+managed     = true
+settings    = { input = "${work_q}", output = "${out_q}", level = "info", batch = "50" }
+reads       = ["work_q", "board"]
+writes      = ["out_q", "board"]
+critical    = { min_ready = 1 }
+stop        = [{ action = "request", wait = "5s" }, { action = "terminate", wait = "10s" }]
+
+[process.worker.env]
+API_TOKEN = "${token}"
+
+[process.worker.vars]
+port = { counter = { start = "${base_port}" } }
+
+[process.worker.ready]
+notify         = true
+notify_timeout = "30s"
+
+[process.worker.liveness]
+interval = "10s"
+timeout  = "5s"
+
+[process.plain]
+instances   = 1
+working_dir = "/srv"
+exec        = "/bin/plain"
+args        = "--to ${work_q}"
+writes      = ["work_q"]
+restart     = "on-failure"
+
+[process.probe]
+tool        = true
+working_dir = "/srv"
+exec        = "/bin/probe"
+args        = "${pinout.control_q}"
+control     = { allow = ["status", "describe", "tap-output", "untap-output"] }

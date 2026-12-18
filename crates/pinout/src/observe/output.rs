@@ -15,10 +15,12 @@
 //! - [`write_lines`] is the receiving end for output that goes to pinout's
 //!   log. It blocks on the log, so it runs on a thread of its own.
 
+use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError, RwLock};
 
+use pinout_core::event::SlotId;
 use pinout_core::model::LogLevel;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::sync::mpsc;
@@ -29,6 +31,9 @@ use super::rotate::RotatingFile;
 
 /// Longest line passed on whole, and the size of the read buffer: 64 KiB.
 pub const MAX_LINE: usize = 64 * 1024;
+
+/// How much is read from a child's stream at a time.
+const READ_CHUNK: usize = 8 * 1024;
 /// Lines the channel between the readers and the log writer holds.
 pub const CHANNEL_LINES: usize = 4096;
 /// Appended to each piece of an over-long line except the last.
@@ -53,6 +58,7 @@ impl LineAssembler {
 
     /// Bytes of an unfinished line being held.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn pending(&self) -> usize {
         self.buf.len()
     }
@@ -137,6 +143,109 @@ pub struct Source {
     /// Level of stderr lines; `error` by default.
     pub stderr_level: LogLevel,
     dropped: AtomicU64,
+    /// The slot and the output taps that may want its lines (I-4).
+    tap: Option<(SlotId, Arc<OutputTaps>)>,
+}
+
+/// One line on its way to an output tap's queue, as the fields of spec
+/// §12.6: stage, group, index, pid, `out` or `err`, line.
+pub type TapLine = [String; 6];
+
+/// Lines that may wait for an output tap's writer.
+pub const TAP_LINES: usize = 1024;
+
+/// Where one output tap takes its lines.
+#[derive(Debug, Clone)]
+struct TapSink {
+    tap: u64,
+    tx: mpsc::Sender<TapLine>,
+    dropped: Arc<AtomicU64>,
+}
+
+/// The output taps (I-4, spec §12.6): which slots' lines go to which
+/// tap. The readers of every instance ask it for each line; with no tap
+/// that is one atomic load.
+#[derive(Debug, Default)]
+pub struct OutputTaps {
+    active: AtomicUsize,
+    sinks: RwLock<HashMap<SlotId, Vec<TapSink>>>,
+}
+
+impl OutputTaps {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, HashMap<SlotId, Vec<TapSink>>> {
+        self.sinks.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, HashMap<SlotId, Vec<TapSink>>> {
+        self.sinks.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts copying the lines of `slots` to `tx`. A line that finds
+    /// the channel full is dropped and counted in `dropped`.
+    pub fn add(
+        &self,
+        tap: u64,
+        slots: &[SlotId],
+        tx: &mpsc::Sender<TapLine>,
+        dropped: &Arc<AtomicU64>,
+    ) {
+        let mut sinks = self.write();
+        for slot in slots {
+            sinks.entry(*slot).or_default().push(TapSink {
+                tap,
+                tx: tx.clone(),
+                dropped: Arc::clone(dropped),
+            });
+        }
+        self.active
+            .store(sinks.values().map(Vec::len).sum(), Ordering::Release);
+    }
+
+    /// Stops copying for a tap. Its channel closes once the last sender
+    /// is dropped here.
+    pub fn remove(&self, tap: u64) {
+        let mut sinks = self.write();
+        sinks.retain(|_, v| {
+            v.retain(|s| s.tap != tap);
+            !v.is_empty()
+        });
+        self.active
+            .store(sinks.values().map(Vec::len).sum(), Ordering::Release);
+    }
+
+    /// Stops every tap.
+    pub fn clear(&self) {
+        self.write().clear();
+        self.active.store(0, Ordering::Release);
+    }
+
+    /// Offers one line of a slot to the taps on it. Never waits.
+    fn offer(&self, slot: SlotId, labels: &Labels, stream: Stream, text: &str) {
+        if self.active.load(Ordering::Acquire) == 0 {
+            return;
+        }
+        let sinks = self.read();
+        let Some(list) = sinks.get(&slot) else {
+            return;
+        };
+        for sink in list {
+            let line: TapLine = [
+                labels.stage.clone().unwrap_or_default(),
+                labels.group.clone(),
+                labels.index.to_string(),
+                labels.pid.map(|p| p.to_string()).unwrap_or_default(),
+                match stream {
+                    Stream::Stdout => "out",
+                    Stream::Stderr => "err",
+                }
+                .to_owned(),
+                text.to_owned(),
+            ];
+            if sink.tx.try_send(line).is_err() {
+                sink.dropped.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 impl Source {
@@ -158,11 +267,20 @@ impl Source {
             stdout_level,
             stderr_level,
             dropped: AtomicU64::new(0),
+            tap: None,
         }
+    }
+
+    /// The same source, whose lines output taps on `slot` get too (I-4).
+    #[must_use]
+    pub fn tapped(mut self, slot: SlotId, taps: Arc<OutputTaps>) -> Self {
+        self.tap = Some((slot, taps));
+        self
     }
 
     /// Lines dropped from this source so far, over its whole life.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Ordering::Relaxed)
     }
@@ -229,10 +347,17 @@ where
 {
     let mut stats = PumpStats::default();
     let mut lines = LineAssembler::new(max_line);
-    let mut buf = vec![0u8; max_line.clamp(4096, MAX_LINE)];
+    // A small chunk per stream: with hundreds of instances a buffer of a
+    // whole line for each would dominate pinout's memory (NF-5a).
+    let mut buf = vec![0u8; READ_CHUNK];
     // Dropped lines not yet reported downstream.
     let mut unreported: u64 = 0;
     let offer = |text: String, stats: &mut PumpStats, unreported: &mut u64| {
+        // An output tap gets every line read, whatever becomes of it on
+        // its way to the log (I-4).
+        if let Some((slot, taps)) = &source.tap {
+            taps.offer(*slot, &source.labels, stream, &text);
+        }
         if *unreported > 0 {
             let summary = Output::Dropped {
                 source: Arc::clone(&source),

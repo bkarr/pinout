@@ -47,7 +47,24 @@ fn board_host() -> FakeHost {
 fn every_section_and_key_of_the_format_is_read() {
     let h = board_host();
     let o = check(BOARD, &["problem=triage the logs"], &h);
-    assert_eq!(o.diags.all(), &[], "{}", render(&o));
+    // Nothing but the notes on the two P3 keys the example shows, which
+    // are read and have no effect yet.
+    assert!(!o.diags.has_errors(), "{}", render(&o));
+    let notes: Vec<(&str, &str)> = o
+        .diags
+        .all()
+        .iter()
+        .map(|d| (d.code, d.path.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("config::not_implemented", "app.lock"),
+            ("config::not_implemented", "process.planner.read_only"),
+        ],
+        "{}",
+        render(&o)
+    );
     let app = o.app.unwrap();
     let r = o.resolved.unwrap();
 
@@ -353,6 +370,127 @@ fn an_option_of_another_kind_is_an_error_for_every_kind_and_key() {
                 );
             }
         }
+    }
+}
+
+/// verifies: SO-6b, CLI-2; spec: §3.4
+///
+/// libshr sizes a map in pages: any other limit is found by validation,
+/// whether written as a number or reached through a variable.
+#[test]
+fn a_map_size_that_is_not_whole_pages_is_a_validation_error() {
+    for bad in ["max_size = 5000", "max_size = \"${limit}\"", "max_size = 1"] {
+        let config = cfg(&[(
+            "REST",
+            &format!("[vars]\nlimit = 6000\n[objects.m]\nkind = \"map\"\n{bad}"),
+        )]);
+        let o = check(&config, &[], &host());
+        let found = common::messages(&o, "objects::option");
+        assert!(
+            found.iter().any(|m| m.contains("multiple of 4096")),
+            "{bad}:\n{}",
+            render(&o)
+        );
+        assert!(o.diags.has_errors());
+    }
+    for good in ["max_size = 0", "max_size = 4096", "max_size = \"1MiB\"", ""] {
+        let config = cfg(&[("REST", &format!("[objects.m]\nkind = \"map\"\n{good}"))]);
+        ok(&config, &[], &host());
+    }
+}
+
+/// verifies: CLI-2, CLI-2d; spec: §3.2, §14.3, §17
+///
+/// A key of a later version that is read and then has no effect is
+/// reported, so that nobody relies on it: a warning, which `--strict`
+/// turns into a failure. Without the key there is no warning.
+#[test]
+fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
+    let job = "[job.nightly]\nworking_dir = \"/srv\"\ncommand = \"true\"\n";
+    for (parts, path, says) in [
+        (
+            vec![("APP", "[app.lock]\ndir = \"/var/lock\"")],
+            "app.lock",
+            "no lock is taken",
+        ),
+        (
+            vec![("REST", &*format!("{job}schedule = \"02:00 daily\""))],
+            "job.nightly.schedule",
+            "the job never runs",
+        ),
+        (
+            vec![
+                ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
+                ("REST", "[objects.m]\nkind = \"map\""),
+            ],
+            "process.a.read_only",
+            "PINOUT_READ_ONLY",
+        ),
+        (
+            vec![("A", "control = { allow = [\"status\"], approve = true }")],
+            "process.a.control.approve",
+            "not held for approval",
+        ),
+    ] {
+        let o = check(&cfg(&parts), &[], &host());
+        assert!(!o.diags.has_errors(), "{path}:\n{}", render(&o));
+        let found: Vec<_> = o
+            .diags
+            .all()
+            .iter()
+            .filter(|d| d.code == "config::not_implemented")
+            .collect();
+        assert_eq!(found.len(), 1, "{path}:\n{}", render(&o));
+        assert_eq!(found[0].path, path);
+        assert!(
+            found[0]
+                .message
+                .contains("is accepted but not implemented in this version")
+                && found[0].message.contains(says),
+            "{}",
+            found[0].message
+        );
+    }
+    for parts in [
+        vec![("REST", &*format!("{job}interval = \"1h\""))],
+        vec![("A", "control = { allow = [\"status\"], approve = false }")],
+        vec![("A", "read_only = []")],
+    ] {
+        let o = check(&cfg(&parts), &[], &host());
+        assert_eq!(o.diags.all(), &[], "{}", render(&o));
+    }
+}
+
+/// verifies: P-7b, P-7c, P-7d; spec: §3.6, §7.4
+///
+/// Only an on_ready action can be required: on an on_stop action the key
+/// is reported, since a failed on-stop action never fails the stop.
+#[test]
+fn required_on_an_on_stop_action_is_warned_about() {
+    let action = |table: &str, required: &str| {
+        cfg(&[(
+            "REST",
+            &format!(
+                "[objects.q]\n[[process.a.{table}]]\nqueue = \"${{q}}\"\nfields = [\"x\"]\n{required}"
+            ),
+        )])
+    };
+    let o = check(&action("on_stop", "required = true"), &[], &host());
+    assert!(!o.diags.has_errors(), "{}", render(&o));
+    let found = common::messages(&o, "group::on_stop_required");
+    assert_eq!(found.len(), 1, "{}", render(&o));
+    assert!(
+        found[0].contains("has no effect in on_stop"),
+        "{}",
+        found[0]
+    );
+    for quiet in [
+        action("on_stop", "required = false"),
+        action("on_stop", ""),
+        action("on_ready", "required = true"),
+    ] {
+        let o = check(&quiet, &[], &host());
+        assert_eq!(o.diags.all(), &[], "{}", render(&o));
     }
 }
 

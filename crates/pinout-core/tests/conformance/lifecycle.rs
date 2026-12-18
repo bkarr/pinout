@@ -546,7 +546,9 @@ fn fixed_traces_replay_step_for_step() {
 #[test]
 #[ignore = "needs PINOUT_ITF_DIR; run by `cargo xtask replay --fresh <n>`"]
 fn fresh_traces_replay_step_for_step() {
-    let dir = std::env::var("PINOUT_ITF_DIR").expect("PINOUT_ITF_DIR");
+    let Some(dir) = crate::trace_dir("PINOUT_ITF_DIR") else {
+        return;
+    };
     let traces = itf::load_dir(Path::new(&dir));
     assert!(!traces.is_empty(), "no traces in {dir}");
     replay_all(&traces);
@@ -559,7 +561,9 @@ fn fresh_traces_replay_step_for_step() {
 #[test]
 #[ignore = "needs PINOUT_ITF_DIR; run by `cargo xtask replay --regen`"]
 fn regenerate_fixed_traces() {
-    let dir = std::env::var("PINOUT_ITF_DIR").expect("PINOUT_ITF_DIR");
+    let Some(dir) = crate::trace_dir("PINOUT_ITF_DIR") else {
+        return;
+    };
     let keep: usize = std::env::var("PINOUT_ITF_KEEP")
         .ok()
         .and_then(|k| k.parse().ok())

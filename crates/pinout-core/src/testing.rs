@@ -37,7 +37,9 @@ use crate::event::{
 };
 use crate::host::FakeHost;
 use crate::model::App;
+use crate::reload::{LoadFailure, LoadJob, Loaded};
 use crate::slot::SlotState;
+use crate::status::RuntimeInput;
 use crate::{Input, Options, validate};
 
 /// How the harness answers a [`Effect::Launch`].
@@ -84,6 +86,50 @@ pub struct Responders {
     pub on_stop: Option<Duration>,
     /// [`Effect::RunJob`].
     pub job: Option<(Duration, JobOutcome)>,
+    /// [`Effect::LoadConfig`]: validate [`Harness::config`] and run the job.
+    pub load: Option<Duration>,
+    /// [`Effect::AddObjects`].
+    pub add_objects: Option<(Duration, Result<(), ObjectFailure>)>,
+    /// [`Effect::GatherStatus`].
+    pub status: Option<(Duration, RuntimeInput)>,
+    /// [`Effect::Snapshot`].
+    pub snapshot: Option<(Duration, Result<u64, String>)>,
+    /// [`Effect::RunEventHook`].
+    pub event_hook: Option<Duration>,
+    /// The managed channel: what a managed process says.
+    pub managed: ManagedAnswers,
+    /// [`Effect::StartTap`], [`Effect::AwaitTapDrained`],
+    /// [`Effect::StopTap`] and [`Effect::StartOutputTap`]: answered with
+    /// success after this time.
+    pub tap: Option<Duration>,
+}
+
+/// How the harness plays a managed process (spec §10.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedAnswers {
+    /// The time each answer takes.
+    pub delay: Duration,
+    /// The first line, sent once the process is spawned. `None`: silence.
+    pub hello: Option<String>,
+    /// Send `ready` after `settings-end`.
+    pub ready: bool,
+    /// Answer `set`, `hold` and `release` with `ack`.
+    pub ack: bool,
+    /// Answer `ping` with `pong`.
+    pub pong: bool,
+}
+
+impl Default for ManagedAnswers {
+    /// A process with every capability that answers everything at once.
+    fn default() -> Self {
+        Self {
+            delay: Duration::ZERO,
+            hello: Some("hello 1 ready hold ping stop".to_owned()),
+            ready: true,
+            ack: true,
+            pong: true,
+        }
+    }
 }
 
 impl Default for Responders {
@@ -114,6 +160,13 @@ impl Default for Responders {
             )),
             on_stop: Some(now),
             job: Some((now, JobOutcome::Exited(ExitStatus::Code(0)))),
+            load: Some(now),
+            add_objects: Some((now, Ok(()))),
+            status: Some((now, RuntimeInput::default())),
+            snapshot: Some((now, Ok(0))),
+            event_hook: Some(now),
+            managed: ManagedAnswers::default(),
+            tap: Some(now),
         }
     }
 }
@@ -161,6 +214,8 @@ pub struct Harness {
     pub host: FakeHost,
     /// The automatic answers.
     pub respond: Responders,
+    /// The text of the config file: what the next reload loads.
+    pub config: String,
     custom: Option<Custom>,
     now: Time,
     seq: u64,
@@ -171,6 +226,14 @@ pub struct Harness {
     exit: Option<u8>,
     /// Check the invariants after every event (on by default).
     pub check_invariants: bool,
+    /// The simulated environment of the first queue tap of the run
+    /// (`spec/tap.qnt`): writers, tee, consumer and queues. It exists
+    /// from that tap's [`Effect::StartTap`] on; the tap invariants are
+    /// checked against it after every event.
+    pub tap_env: Option<conform::tap::Env>,
+    /// Let a little traffic flow through the tap environment before
+    /// every event (on by default).
+    pub tap_traffic: bool,
 }
 
 impl std::fmt::Debug for Harness {
@@ -189,7 +252,47 @@ impl Harness {
     pub fn new(config: &str) -> Self {
         let host = host();
         let app = app(config, &host);
-        Self::with_app(app, host)
+        let mut h = Self::with_app(app, host);
+        config.clone_into(&mut h.config);
+        h
+    }
+
+    /// Replaces the config file and sends `reload`, as the CLI would.
+    pub fn reload(&mut self, config: &str) {
+        config.clone_into(&mut self.config);
+        self.command("@reply=r reload");
+    }
+
+    /// The outcome of the last finished command: `ok` and the message.
+    #[must_use]
+    pub fn last_done(&self) -> Option<(bool, String)> {
+        self.replies().into_iter().rev().find_map(|(_, r)| match r {
+            Reply::Done { ok, message } => Some((ok, message)),
+            Reply::Document { message, .. } => Some((true, message)),
+            _ => None,
+        })
+    }
+
+    /// The image of a config text, loaded as a reload would load it.
+    #[must_use]
+    pub fn load_image(&self, config: &str) -> crate::reload::diff::ConfigImage {
+        let host = host();
+        Core::new(app(config, &host), &host)
+            .unwrap_or_else(|e| panic!("{:?}", e.iter().map(|x| &x.message).collect::<Vec<_>>()))
+            .image()
+    }
+
+    /// What a runtime does on [`Effect::LoadConfig`].
+    pub fn load(&self, job: &LoadJob) -> Result<Box<Loaded>, LoadFailure> {
+        job.clone().load(
+            &Input {
+                config_name: "test.toml",
+                config_text: &self.config,
+                cli_vars: &[],
+                options: Options::default(),
+            },
+            &self.host,
+        )
     }
 
     /// A harness around a validated application and a host.
@@ -205,6 +308,7 @@ impl Harness {
             core,
             host,
             respond: Responders::default(),
+            config: String::new(),
             custom: None,
             now: Time::ZERO,
             seq: 0,
@@ -214,6 +318,8 @@ impl Harness {
             next_pid: 1000,
             exit: None,
             check_invariants: true,
+            tap_env: None,
+            tap_traffic: true,
         }
     }
 
@@ -301,7 +407,20 @@ impl Harness {
 
     fn deliver(&mut self, event: Event) {
         let shown = format!("{event:?}");
+        self.tap_world_before(&event);
         let fx = self.core.handle(self.now, event, &self.host);
+        for e in &fx {
+            self.tap_world_effect(e);
+        }
+        if let Some(env) = self.tap_env.as_mut() {
+            if self
+                .core
+                .abstract_tap(&env.object)
+                .is_some_and(|t| t.reorder)
+            {
+                env.reorder_allowed = true;
+            }
+        }
         if self.check_invariants {
             let bad = conform::violations(&self.core);
             assert!(
@@ -309,10 +428,135 @@ impl Harness {
                 "invariant(s) {bad:?} violated after {shown}\nstate: {:#?}",
                 self.core.abstract_state()
             );
+            if let Some(env) = &self.tap_env {
+                let bad = conform::tap::violations(&self.core, env);
+                assert!(
+                    bad.is_empty(),
+                    "tap invariant(s) {bad:?} violated after {shown}\ntap: {:#?}\nenvironment: {env:#?}",
+                    self.core.abstract_tap(&env.object)
+                );
+            }
         }
         for e in fx {
             self.answer(&e);
             self.effects.push(e);
+        }
+    }
+
+    /// The name of a slot in the tap environment.
+    fn writer_of(&self, slot: crate::event::SlotId) -> Option<String> {
+        self.core
+            .slots()
+            .into_iter()
+            .find(|v| v.slot.slot == slot)
+            .map(|v| conform::tap::writer_name(&v.group, v.index))
+    }
+
+    /// The tap environment moves before an event reaches the core: some
+    /// traffic flows; a writer applies a message at the moment its `ack`
+    /// is delivered (the model's `handle`); a writer whose process exits
+    /// loses its mailbox; the tee empties T before `TapDrained`.
+    fn tap_world_before(&mut self, event: &Event) {
+        if self.tap_env.is_none() {
+            return;
+        }
+        let writer = match event {
+            Event::ManagedLine(r, _) | Event::Exited(r, _) => self
+                .core
+                .slots()
+                .into_iter()
+                .find(|v| v.slot == *r)
+                .map(|v| conform::tap::writer_name(&v.group, v.index)),
+            _ => None,
+        };
+        let traffic = self.tap_traffic;
+        let Some(env) = self.tap_env.as_mut() else {
+            return;
+        };
+        if traffic {
+            env.tick();
+        }
+        match (event, writer) {
+            (Event::ManagedLine(_, line), Some(w)) => {
+                match crate::managed::proto::In::parse(line) {
+                    crate::managed::proto::In::Ack(id) => env.answer(&w, id, true),
+                    crate::managed::proto::In::Nack { id, .. } => env.answer(&w, id, false),
+                    _ => {}
+                }
+            }
+            (Event::Exited(..), Some(w)) => env.down(&w),
+            // A message pinout gives up on is one the writer never
+            // applies (spec §10.3 treats silence as a refusal).
+            (Event::Timer(crate::event::TimerKey::ManagedAck(id), _), _) => {
+                let names: Vec<String> = env.writers.keys().cloned().collect();
+                for w in names {
+                    env.answer(&w, *id, false);
+                }
+            }
+            (Event::TapDrained { .. }, _) => env.drain(),
+            _ => {}
+        }
+    }
+
+    /// The tap environment sees what the core asks of the world.
+    fn tap_world_effect(&mut self, e: &Effect) {
+        match e {
+            Effect::StartTap { tap_queue, to, .. } if self.tap_env.is_none() => {
+                // The first queue tap of the run gets an environment.
+                let object = self
+                    .core
+                    .objects()
+                    .objects
+                    .iter()
+                    .find(|o| o.physical.text == *to)
+                    .map(|o| o.name.clone())
+                    .unwrap_or_default();
+                let mut env = conform::tap::Env::new(&object);
+                for w in self.core.tap_writers(&object) {
+                    let name = conform::tap::writer_name(&w.group, w.index);
+                    env.add_writer(&name, w.settings.clone());
+                    let live = self
+                        .core
+                        .slot_view(&w.group, w.index)
+                        .is_some_and(|v| v.pid.is_some());
+                    if !live {
+                        env.down(&name);
+                    }
+                }
+                env.tap_started(&tap_queue.physical);
+                self.tap_env = Some(env);
+            }
+            Effect::StopTap { tap } => {
+                let ours = self.tap_env.as_ref().is_some_and(|env| {
+                    self.core
+                        .abstract_tap(&env.object)
+                        .is_some_and(|t| t.id == *tap)
+                });
+                if let (true, Some(env)) = (ours, self.tap_env.as_mut()) {
+                    env.tap_stopped();
+                }
+            }
+            Effect::ManagedSend { slot, line } => {
+                let Some(name) = self.writer_of(slot.slot) else {
+                    return;
+                };
+                let writers = match &self.tap_env {
+                    Some(env) => self.core.tap_writers(&env.object),
+                    None => return,
+                };
+                let Some(env) = self.tap_env.as_mut() else {
+                    return;
+                };
+                // A slot the writer group has gained since the tap began.
+                if let Some(w) = writers.iter().find(|w| w.slot.slot == slot.slot) {
+                    if !env.writers.contains_key(&name) {
+                        env.add_writer(&name, w.settings.clone());
+                        env.down(&name);
+                    }
+                }
+                env.on_line(&name, line);
+            }
+            _ => {}
         }
     }
 
@@ -368,10 +612,17 @@ impl Harness {
                     self.schedule(d, Event::SlotEvaluated(*slot, Box::new(done)));
                 }
             }
-            Effect::Launch { slot, .. } => match r.launch {
+            Effect::Launch { slot, plan } => match r.launch {
                 Some((d, LaunchAnswer::Spawn)) => {
                     self.next_pid += 1;
                     self.schedule(d, Event::Spawned(*slot, self.next_pid));
+                    // A managed process says `hello` first (MP-2).
+                    if let (true, Some(hello)) = (plan.settings.is_some(), &r.managed.hello) {
+                        self.schedule(
+                            d + r.managed.delay,
+                            Event::ManagedLine(*slot, hello.clone()),
+                        );
+                    }
                 }
                 Some((d, LaunchAnswer::Fail(f))) => {
                     self.schedule(d, Event::LaunchFailed(*slot, f));
@@ -398,6 +649,103 @@ impl Harness {
             Effect::RunJob { job, .. } => {
                 if let Some((d, outcome)) = r.job {
                     self.schedule(d, Event::JobFinished { job: *job, outcome });
+                }
+            }
+            Effect::LoadConfig { reload, job } => {
+                if let Some(d) = r.load {
+                    let result = self.load(job);
+                    self.schedule(
+                        d,
+                        Event::ConfigLoaded {
+                            reload: *reload,
+                            result,
+                        },
+                    );
+                }
+            }
+            Effect::AddObjects { reload, .. } => {
+                if let Some((d, result)) = r.add_objects {
+                    self.schedule(
+                        d,
+                        Event::ObjectsAdded {
+                            reload: *reload,
+                            result,
+                        },
+                    );
+                }
+            }
+            Effect::GatherStatus { request, .. } => {
+                if let Some((d, input)) = r.status {
+                    self.schedule(
+                        d,
+                        Event::StatusInput {
+                            request: *request,
+                            input: Box::new(input),
+                        },
+                    );
+                }
+            }
+            Effect::Snapshot { request, .. } => {
+                if let Some((d, result)) = r.snapshot {
+                    self.schedule(
+                        d,
+                        Event::SnapshotDone {
+                            request: *request,
+                            result,
+                        },
+                    );
+                }
+            }
+            Effect::RunEventHook { hook, .. } => {
+                if let Some(d) = r.event_hook {
+                    self.schedule(d, Event::EventHookDone { hook: *hook });
+                }
+            }
+            Effect::ManagedSend { slot, line } => {
+                use crate::managed::proto::Out;
+                let m = &r.managed;
+                let answer = match Out::parse(line) {
+                    Out::SettingsEnd if m.ready => Some("ready".to_owned()),
+                    Out::Set { id, .. } | Out::Hold(id) | Out::Release(id) if m.ack && id != 0 => {
+                        Some(format!("ack {id}"))
+                    }
+                    Out::Ping(id) if m.pong => Some(format!("pong {id}")),
+                    _ => None,
+                };
+                if let Some(line) = answer {
+                    self.schedule(m.delay, Event::ManagedLine(*slot, line));
+                }
+            }
+            Effect::StartTap { tap, .. } => {
+                if let Some(d) = r.tap {
+                    self.schedule(
+                        d,
+                        Event::TapStarted {
+                            tap: *tap,
+                            result: Ok(()),
+                        },
+                    );
+                }
+            }
+            Effect::AwaitTapDrained { tap } => {
+                if let Some(d) = r.tap {
+                    self.schedule(d, Event::TapDrained { tap: *tap });
+                }
+            }
+            Effect::StopTap { tap } => {
+                if let Some(d) = r.tap {
+                    self.schedule(d, Event::TapStopped { tap: *tap });
+                }
+            }
+            Effect::StartOutputTap { tap, .. } => {
+                if let Some(d) = r.tap {
+                    self.schedule(
+                        d,
+                        Event::OutputTapStarted {
+                            tap: *tap,
+                            result: Ok(()),
+                        },
+                    );
                 }
             }
             _ => {}

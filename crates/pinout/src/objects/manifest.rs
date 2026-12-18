@@ -7,7 +7,7 @@
 //! queue pinout_ctl_demo_eu1_4242 control control
 //! queue work_q_4242 owned work_q              <kind> <physical name> <ownership> <logical name>
 //! map registry exported registry
-//! access workers registry rw                  access <group> <map> r|rw
+//! access workers registry rw                  access <group> <map> r|rw|w
 //! proc server 3 48211                         proc <group> <index> <pid>
 //! ```
 //!
@@ -99,6 +99,8 @@ pub struct AccessLine {
     pub group: String,
     /// Logical name of the map.
     pub map: String,
+    /// May it read? (`get`, `dump`)
+    pub read: bool,
     /// May it write?
     pub write: bool,
 }
@@ -240,7 +242,11 @@ impl Manifest {
         }
         for a in &self.access {
             if word_ok(&a.group) && word_ok(&a.map) {
-                let mode = if a.write { "rw" } else { "r" };
+                let mode = match (a.read, a.write) {
+                    (true, true) => "rw",
+                    (false, true) => "w",
+                    _ => "r",
+                };
                 let _ = writeln!(out, "access {} {} {mode}", a.group, a.map);
             }
         }
@@ -289,12 +295,13 @@ impl Manifest {
                         });
                     }
                 }
-                ("access", Some(mode @ ("r" | "rw"))) => {
+                ("access", Some(mode @ ("r" | "rw" | "w"))) => {
                     if words.next().is_none() {
                         m.access.push(AccessLine {
                             group: second.to_owned(),
                             map: third.to_owned(),
-                            write: mode == "rw",
+                            read: mode != "w",
+                            write: mode != "r",
                         });
                     }
                 }
@@ -409,11 +416,13 @@ mod tests {
         m.access.push(AccessLine {
             group: "workers".into(),
             map: "registry".into(),
+            read: true,
             write: true,
         });
         m.access.push(AccessLine {
             group: "viewer".into(),
             map: "registry".into(),
+            read: true,
             write: false,
         });
         m.set_proc("server", 3, 48211);

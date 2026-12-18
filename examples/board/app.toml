@@ -1,0 +1,117 @@
+# A blackboard: agents that work together through one shared map, the
+# board. The agents here are shell scripts; real ones would call a model.
+#
+#   mkdir -p /tmp/board
+#   pinout run examples/board/app.toml here=$PWD/examples/board base=/tmp/board \
+#       pinout_bin=$(command -v pinout) testproc_bin=$(command -v pinout-testproc)
+#
+# In another terminal:
+#
+#   pinout status board                    # the workers wait for the word
+#   pinout map board board dump task/      # the open tasks
+#   pinout map board board put go 1        # ... which this gives
+#
+# The planner adds tasks to the seeded ones. Each worker claims an open
+# task by compare-and-swap (`pinout map … update <key> <token> …`), so no
+# task is done twice, writes a result, and exits when none is left. When
+# every worker has exited the application shuts down and writes the board
+# to ${base}/board.json. Give that file as `resume=` to start from it.
+
+format = 1
+
+[app]
+id     = "board${run}"
+title  = "agent blackboard"
+finish = { groups = ["worker"], when = "all-exited" }
+
+[app.supervise]
+grace_min = "1s"
+
+[vars]
+run      = ""
+here     = "."
+base     = "."
+pinout_bin = "pinout"
+testproc_bin = "pinout-testproc"
+workers  = 3
+resume   = "${here}/seed.toml"
+target   = "${pinout.app_id}:${pinout.pid}"
+
+[objects.board]
+kind      = "map"
+seed_file = "${resume}"
+seed      = { problem = "sort the backlog" }
+snapshot  = "${base}/board.json"
+
+[objects.events_q]
+max_depth = 256
+
+[objects.ev_audit]
+max_depth = 256
+
+[objects.ev_live]
+max_depth = 4
+
+# Every event goes to the auditor, which must not miss one, and to a
+# small queue for whoever wants to watch, which may.
+[fanout.events]
+from     = "events_q"
+to       = ["ev_audit", "ev_live"]
+blocking = ["ev_audit"]
+
+[[stage]]
+name   = "support"
+groups = ["auditor"]
+
+[[stage]]
+name   = "agents"
+groups = ["worker"]
+
+# The planner does its work and exits. An exit while the application is
+# still starting aborts the startup, so it has the last stage to itself:
+# with `settle = "0s"` it is ready as soon as it is started, and with it
+# the application is running.
+[[stage]]
+name   = "plan"
+groups = ["planner"]
+
+[process.auditor]
+instances   = 1
+working_dir = "${base}"
+exec        = "${testproc_bin}"
+args        = "--sink ${ev_audit} ${base}/audit.log"
+reads       = ["ev_audit"]
+settle      = "100ms"
+
+[process.planner]
+instances   = 1
+restart     = "never"
+working_dir = "${base}"
+exec        = "/bin/sh"
+args        = "${here}/planner.sh ${pinout_bin} ${target}"
+reads       = ["board"]
+writes      = ["board"]
+settle      = "0s"
+
+[process.worker]
+instances     = "${workers}"
+max_instances = 8
+restart       = "never"
+working_dir   = "${base}"
+exec          = "/bin/sh"
+args          = "${here}/worker.sh ${pinout_bin} ${target} ${name} ${base}/claims.log"
+reads         = ["board"]
+writes        = ["board", "events_q"]
+settle        = "0s"
+
+[process.worker.vars]
+name = "w${pinout.instance}"
+
+[[process.worker.on_ready]]
+queue  = "${events_q}"
+fields = ["joined", "${name}"]
+
+[[process.worker.on_ready]]
+map   = "${board}"
+key   = "agent/${name}"
+value = "pid ${pinout.instance_pid}"

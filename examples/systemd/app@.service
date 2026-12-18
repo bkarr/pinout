@@ -1,0 +1,45 @@
+# A template unit: several instances of one application, one per region.
+#
+# Install as /etc/systemd/system/demo@.service (the part before `@` is
+# yours to choose), then start one instance per region:
+#
+#   systemctl enable --now demo@eu1 demo@us2
+#
+# %i, the text after `@`, is passed to the config as the variable
+# `region`. The config must make its application id differ per instance,
+# e.g. `id = "demo_${region}"`: the id names the control queue, and with
+# it everything `pinout ctl`, `status`, `list` and `clean` address:
+#
+#   pinout status demo_eu1
+#   pinout ctl demo_us2 restart server
+#
+# For applications that share nothing but pinout, use one config per
+# instance instead: `pinout run /etc/pinout/%i.toml`.
+#
+# See app.service for what each directive is for.
+
+[Unit]
+Description=pinout application (%i)
+Documentation=https://github.com/bkarr/pinout
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStartPre=/usr/local/bin/pinout check /etc/pinout/app.toml region=%i
+ExecStart=/usr/local/bin/pinout run /etc/pinout/app.toml region=%i --clean-stale
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=120
+TimeoutStopSec=120
+WatchdogSec=30
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=1 3
+LimitNOFILE=65536
+LimitCORE=infinity
+
+[Install]
+WantedBy=multi-user.target

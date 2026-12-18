@@ -9,7 +9,7 @@
 //! functions that implement them carry the model's names in their
 //! comments.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -20,20 +20,23 @@ use crate::event::{
     Sig, SlotId, SlotLabel, SlotRef, Time, TimerKey,
 };
 use crate::host::Host;
-use crate::model::{App, GroupId, InstanceEval, LogLevel};
+use crate::model::{App, Group, GroupId, InstanceEval, LogLevel};
 use crate::objects::{control_queue_name, group_control_queue_name};
 use crate::plan::{
-    AppPlan, Collector, CriticalPlan, GroupPlan, HookPlan, JobPlan, ObjectPlan, StepPlan,
-    StepPlanAction, WatchAction, WatchPlan, app_plan, group_plan, object_plans, pin_scope,
+    AppPlan, CriticalPlan, GroupPlan, HookPlan, JobPlan, StepPlan, StepPlanAction, WatchAction,
+    WatchPlan,
 };
+use crate::reload::fingerprint::GroupImage;
+use crate::reload::machine::ReloadRt;
+use crate::reload::{Loaded, load};
 use crate::slot::eval::{EvalDone, EvalJob, EvalKind, EvalResult, evaluate};
 use crate::slot::restart::{
     AppPhase, ExitDecision, ExitFrom, ExitInput, FailureDecision, count_failure, decide_exit,
 };
 use crate::slot::{After, Intent, Slot, SlotState, SlotView, Task};
 use crate::vars::draws::Draws;
-use crate::vars::eval::{Evaluator, FieldError, Mode};
-use crate::vars::scope::Scopes;
+use crate::vars::eval::FieldError;
+use crate::vars::scope::{ScopeId, Scopes};
 
 /// Time a process gets to die after SIGKILL before it counts as
 /// unkillable (spec §7.5).
@@ -87,6 +90,12 @@ pub(crate) struct Ghost {
     pub(crate) launch_against_intent: bool,
     pub(crate) launch_while_stopping: bool,
     pub(crate) unexpected_exit: bool,
+    /// `spec/reload.qnt`: a slot the new configuration keeps was deleted.
+    pub(crate) deleted_kept: bool,
+    /// `spec/reload.qnt`: crashes and failed starts so far.
+    pub(crate) faults: u64,
+    /// `spec/reload.qnt`: operator commands on slots so far.
+    pub(crate) cmds: u64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -98,6 +107,12 @@ pub(crate) struct StageRt {
     pub(crate) stopped: u32,
 }
 
+/// A group at run time. The core's group table is indexed by the
+/// [`GroupId`] of the configuration the application started with; groups
+/// added by a reload are appended, and a removed group keeps its place.
+/// Each group carries the configuration its definition comes from, so a
+/// reload can replace one group's definition and leave the others alone
+/// (C-7a, C-7b).
 #[derive(Debug, Clone)]
 pub(crate) struct GroupRt {
     pub(crate) plan: GroupPlan,
@@ -108,6 +123,85 @@ pub(crate) struct GroupRt {
     pub(crate) next_index: u32,
     pub(crate) ready: u32,
     pub(crate) failed: u32,
+    /// The configuration the installed definition comes from.
+    pub(crate) app: Arc<App>,
+    /// The group's id in that configuration.
+    pub(crate) gid: GroupId,
+    /// That configuration's global scope, the group's stage and group
+    /// scopes, and the instance scopes of the group's slots.
+    pub(crate) scopes: Scopes,
+    pub(crate) draws: Draws,
+    /// False once a reload has removed the group, and for a group a
+    /// reload is about to add (`instGroups` of `spec/reload.qnt`).
+    pub(crate) installed: bool,
+    /// Counts the definitions installed for the group (`inst.ver`).
+    pub(crate) def_ver: u64,
+    pub(crate) image: GroupImage,
+    pub(crate) uses: Arc<BTreeSet<String>>,
+}
+
+impl GroupRt {
+    /// The installed definition.
+    pub(crate) fn def(&self) -> Option<&Group> {
+        self.app.group(self.gid)
+    }
+
+    /// A group of a loaded configuration, with no slots.
+    pub(crate) fn of(l: &Loaded, gid: GroupId, stage: usize) -> Option<Self> {
+        let g = l.app.group(gid)?;
+        let plan = l.plans.get(&gid).cloned().unwrap_or(GroupPlan {
+            group: gid,
+            instances: 0,
+            instances_known: true,
+            max_instances: None,
+            critical: CriticalPlan::No,
+            batch: None,
+            restart: g.restart,
+            supervise: crate::plan::SupervisePlan {
+                backoff_initial: Duration::from_secs(1),
+                backoff_max: Duration::from_secs(60),
+                backoff_reset: Duration::from_secs(300),
+                give_up_after: 5,
+                give_up_window: Duration::from_secs(300),
+                grace_min: KILL_WAIT,
+            },
+            liveness: None,
+        });
+        let image = l
+            .images
+            .get(usize::try_from(gid.0).ok()?)
+            .cloned()
+            .unwrap_or_else(|| GroupImage {
+                name: g.name.clone(),
+                stage: None,
+                fingerprint: crate::reload::fingerprint::Fingerprint(0),
+                uses: BTreeSet::new(),
+                reads: Vec::new(),
+                writes: Vec::new(),
+            });
+        let scopes = match l.scopes.group(gid) {
+            Some(at) => l.scopes.chain_copy(at),
+            None => l.scopes.clone(),
+        };
+        Some(Self {
+            plan,
+            name: g.name.clone(),
+            stage,
+            tool: g.stage.is_none(),
+            slots: Vec::new(),
+            next_index: 0,
+            ready: 0,
+            failed: 0,
+            app: Arc::clone(&l.app),
+            gid,
+            scopes,
+            draws: l.draws.clone(),
+            installed: true,
+            def_ver: 0,
+            uses: Arc::new(image.uses.clone()),
+            image,
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +217,19 @@ struct JobRt {
 pub(crate) struct Proc {
     pub(crate) pid: u32,
     pub(crate) launch: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WatchRt {
+    /// Epoch of the settle timer; 0 when the watch is not armed.
+    pub(crate) epoch: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct HookRt {
+    pub(crate) busy: bool,
+    /// Events that arrived while the hook was running (O-7b).
+    pub(crate) coalesced: u64,
 }
 
 /// What one call works with: the time, the host, and the effects so far.
@@ -148,8 +255,9 @@ impl Cx<'_> {
 pub struct Core {
     pub(crate) app: Arc<App>,
     pub(crate) app_plan: AppPlan,
-    objects: Arc<ObjectSet>,
-    pub(crate) scopes: Scopes,
+    pub(crate) objects: Arc<ObjectSet>,
+    /// The global, stage and group scopes of `app`, as loaded.
+    pub(crate) base: Scopes,
     pub(crate) draws: Draws,
     pub(crate) state: AppState,
     pub(crate) degraded: bool,
@@ -160,6 +268,17 @@ pub struct Core {
     pub(crate) objects_exist: bool,
     pub(crate) escalated: bool,
     early_stop: bool,
+    pub(crate) reload: ReloadRt,
+    /// Uses of the processes in `procs`, by the same key.
+    pub(crate) proc_uses: BTreeMap<(SlotId, Gen), Arc<BTreeSet<String>>>,
+    pub(crate) watch_rt: Vec<WatchRt>,
+    pub(crate) hook_rt: Vec<HookRt>,
+    pub(crate) next_request: u64,
+    pub(crate) pending_docs: BTreeMap<u64, (crate::status::DocKind, crate::control::ReplyTo)>,
+    pub(crate) pending_snapshots: BTreeMap<u64, (String, String, Option<crate::control::ReplyTo>)>,
+    /// When the application became Running, for status.
+    pub(crate) running_since: Option<Time>,
+    pub(crate) started_at: Option<Time>,
     pub(crate) stages: Vec<StageRt>,
     pub(crate) groups: Vec<GroupRt>,
     pub(crate) slots: BTreeMap<SlotId, Slot>,
@@ -168,7 +287,7 @@ pub struct Core {
     next_epoch: u64,
     pub(crate) procs: BTreeMap<(SlotId, Gen), Proc>,
     pub(crate) sched: Scheduler,
-    parallel: u32,
+    pub(crate) parallel: u32,
     inflight: u32,
     waitq: VecDeque<SlotId>,
     pump_needed: bool,
@@ -177,12 +296,14 @@ pub struct Core {
     stage_kill_epoch: u64,
     escalate_epoch: u64,
     jobs: Vec<JobRt>,
-    watches: Arc<[WatchPlan]>,
+    pub(crate) watches: Arc<[WatchPlan]>,
     at_start: Arc<[HookPlan]>,
     at_ready: Arc<[HookPlan]>,
     at_exit: Arc<[HookPlan]>,
     pub(crate) ghost: Ghost,
     pub(crate) dirty: Vec<SlotId>,
+    /// Managed messages, `set` commands and taps (spec §10).
+    pub(crate) mg: crate::managed::ManagedState,
 }
 
 fn default_steps() -> Arc<[StepPlan]> {
@@ -206,64 +327,44 @@ impl Core {
     ///
     /// Nothing is started; send [`Event::Start`] to begin.
     pub fn new(app: Arc<App>, host: &dyn Host) -> Result<Self, Vec<FieldError>> {
-        let mut scopes = Scopes::new(&app);
-        let draws = Draws::new();
-        let (app_p, objects, group_plans) = {
-            let mut ev = Evaluator::new(&app, &mut scopes, &draws, host, Mode::Real);
-            let mut c = Collector::new(&mut ev);
-            let global = c.ev.scopes().global();
-            pin_scope(&mut c, global);
-            for s in &app.stages {
-                if let Some(id) = c.ev.scopes().stage(s.id) {
-                    pin_scope(&mut c, id);
-                }
-            }
-            let app_p = app_plan(&mut c);
-            let objects = object_plans(&mut c);
-            // Startup order, tool groups last, as in validation, so
-            // counters are drawn in the same order.
-            let mut order: Vec<GroupId> = app
-                .stages
-                .iter()
-                .flat_map(|s| s.groups.iter().copied())
-                .collect();
-            order.extend(
-                app.groups
-                    .iter()
-                    .filter(|g| g.stage.is_none())
-                    .map(|g| g.id),
-            );
-            let mut plans: BTreeMap<GroupId, GroupPlan> = BTreeMap::new();
-            for gid in order {
-                if let Some(id) = c.ev.scopes().group(gid) {
-                    pin_scope(&mut c, id);
-                }
-                if let Some(p) = group_plan(&mut c, gid) {
-                    plans.insert(gid, p);
-                }
-            }
-            c.finish((app_p, objects, plans))?
-        };
-        Ok(Self::assemble(
-            app,
-            scopes,
-            draws,
-            app_p,
-            objects,
-            group_plans,
-            host,
-        ))
+        let loaded = load(app, host, &Draws::new(), &[])?;
+        Ok(Self::assemble(loaded, host))
     }
 
-    fn assemble(
-        app: Arc<App>,
-        scopes: Scopes,
-        draws: Draws,
-        app_p: AppPlan,
-        objects: Vec<ObjectPlan>,
-        mut group_plans: BTreeMap<GroupId, GroupPlan>,
-        host: &dyn Host,
-    ) -> Self {
+    pub(crate) fn object_set(l: &Loaded, pid: u32) -> ObjectSet {
+        ObjectSet {
+            control: control_queue_name(&l.app_plan.id.text, pid),
+            control_depth: l.app_plan.control_depth,
+            group_controls: l
+                .app
+                .groups
+                .iter()
+                .filter(|g| g.control.is_some())
+                .map(|g| {
+                    (
+                        g.name.clone(),
+                        group_control_queue_name(&l.app_plan.id.text, pid, &g.name),
+                    )
+                })
+                .collect(),
+            objects: l.objects.clone(),
+        }
+    }
+
+    fn job_table(plan: &AppPlan) -> Vec<JobRt> {
+        plan.jobs
+            .iter()
+            .map(|j| JobRt {
+                plan: Arc::new(j.clone()),
+                running: false,
+                epoch: 0,
+                due: Time::ZERO,
+            })
+            .collect()
+    }
+
+    fn assemble(loaded: Loaded, host: &dyn Host) -> Self {
+        let app = Arc::clone(&loaded.app);
         let nstages = app.stages.len();
         let mut stages: Vec<StageRt> = app
             .stages
@@ -277,80 +378,31 @@ impl Core {
         let groups: Vec<GroupRt> = app
             .groups
             .iter()
-            .map(|g| {
-                let plan = group_plans.remove(&g.id).unwrap_or(GroupPlan {
-                    group: g.id,
-                    instances: 0,
-                    instances_known: true,
-                    max_instances: None,
-                    critical: CriticalPlan::No,
-                    batch: None,
-                    restart: g.restart,
-                    supervise: crate::plan::SupervisePlan {
-                        backoff_initial: Duration::from_secs(1),
-                        backoff_max: Duration::from_secs(60),
-                        backoff_reset: Duration::from_secs(300),
-                        give_up_after: 5,
-                        give_up_window: Duration::from_secs(300),
-                        grace_min: KILL_WAIT,
-                    },
-                    liveness: None,
-                });
-                GroupRt {
-                    plan,
-                    name: g.name.clone(),
-                    stage: g
-                        .stage
-                        .and_then(|s| usize::try_from(s.0).ok())
-                        .filter(|s| *s < nstages)
-                        .unwrap_or(nstages),
-                    tool: g.stage.is_none(),
-                    slots: Vec::new(),
-                    next_index: 0,
-                    ready: 0,
-                    failed: 0,
-                }
+            .filter_map(|g| {
+                let stage = g
+                    .stage
+                    .and_then(|s| usize::try_from(s.0).ok())
+                    .filter(|s| *s < nstages)
+                    .unwrap_or(nstages);
+                GroupRt::of(&loaded, g.id, stage)
             })
             .collect();
-        let pid = host.pid();
-        let object_set = ObjectSet {
-            control: control_queue_name(&app_p.id.text, pid),
-            control_depth: app_p.control_depth,
-            group_controls: app
-                .groups
-                .iter()
-                .filter(|g| g.control.is_some())
-                .map(|g| {
-                    (
-                        g.name.clone(),
-                        group_control_queue_name(&app_p.id.text, pid, &g.name),
-                    )
-                })
-                .collect(),
-            objects,
-        };
-        let jobs = app_p
-            .jobs
-            .iter()
-            .map(|j| JobRt {
-                plan: Arc::new(j.clone()),
-                running: false,
-                epoch: 0,
-                due: Time::ZERO,
-            })
-            .collect();
+        let object_set = Self::object_set(&loaded, host.pid());
+        let app_p = loaded.app_plan;
         Self {
             parallel: app_p.parallel.max(1),
             watches: Arc::from(app_p.watches.clone()),
+            watch_rt: vec![WatchRt::default(); app_p.watches.len()],
+            hook_rt: vec![HookRt::default(); app.on_event.len()],
             at_start: Arc::from(app_p.at_start.clone()),
             at_ready: Arc::from(app_p.at_ready.clone()),
             at_exit: Arc::from(app_p.at_exit.clone()),
-            jobs,
+            jobs: Self::job_table(&app_p),
             app,
             app_plan: app_p,
             objects: Arc::new(object_set),
-            scopes,
-            draws,
+            base: loaded.scopes,
+            draws: loaded.draws,
             state: AppState::Init,
             degraded: false,
             exit_code: 0,
@@ -359,6 +411,13 @@ impl Core {
             objects_exist: false,
             escalated: false,
             early_stop: false,
+            reload: ReloadRt::default(),
+            proc_uses: BTreeMap::new(),
+            next_request: 0,
+            pending_docs: BTreeMap::new(),
+            pending_snapshots: BTreeMap::new(),
+            running_since: None,
+            started_at: None,
             stages,
             groups,
             slots: BTreeMap::new(),
@@ -376,6 +435,7 @@ impl Core {
             escalate_epoch: 0,
             ghost: Ghost::default(),
             dirty: Vec::new(),
+            mg: crate::managed::ManagedState::default(),
         }
     }
 
@@ -493,6 +553,12 @@ impl Core {
                 if self.advance_rolling(cx) {
                     progressed = true;
                 }
+                if self.advance_reload(cx) {
+                    progressed = true;
+                }
+                if self.advance_taps(cx) {
+                    progressed = true;
+                }
             }
             self.post_step(cx);
             budget = budget.saturating_sub(1);
@@ -513,7 +579,7 @@ impl Core {
     /// Bookkeeping after every step: hand out places under the
     /// parallelism limit, then re-evaluate criticality, degradation and
     /// the finish condition.
-    fn post_step(&mut self, cx: &mut Cx<'_>) {
+    pub(crate) fn post_step(&mut self, cx: &mut Cx<'_>) {
         while self.pump_needed {
             self.pump_needed = false;
             self.pump(cx);
@@ -580,10 +646,46 @@ impl Core {
         &self.objects
     }
 
-    /// A group's settings, rendered.
+    /// A group's settings, rendered. `group` is the group's id in the
+    /// configuration the application started with; after a reload, use
+    /// [`Core::group_plan_by_name`].
     #[must_use]
     pub fn group_plan(&self, group: GroupId) -> Option<&GroupPlan> {
-        self.group_rt(group).map(|g| &g.plan)
+        self.group_rt(group)
+            .filter(|g| g.installed)
+            .map(|g| &g.plan)
+    }
+
+    /// The settings of the group with this name, as installed.
+    #[must_use]
+    pub fn group_plan_by_name(&self, name: &str) -> Option<&GroupPlan> {
+        self.group_by_name(name)
+            .and_then(|id| self.group_rt(id))
+            .map(|g| &g.plan)
+    }
+
+    /// The installed group with this name, as an index into the core's
+    /// group table.
+    pub(crate) fn group_by_name(&self, name: &str) -> Option<GroupId> {
+        self.groups
+            .iter()
+            .position(|g| g.installed && g.name == name)
+            .and_then(|i| u32::try_from(i).ok())
+            .map(GroupId)
+    }
+
+    /// The definition of a slot's group.
+    pub(crate) fn def_of(&self, id: SlotId) -> Option<&Group> {
+        self.slots
+            .get(&id)
+            .and_then(|s| self.group_rt(s.group))
+            .and_then(GroupRt::def)
+    }
+
+    /// The values pinned for a slot, and its overrides (O-5).
+    pub(crate) fn slot_scope(&self, s: &Slot) -> Option<(&Scopes, ScopeId)> {
+        let g = self.group_rt(s.group)?;
+        Some((&g.scopes, s.scope?))
     }
 
     /// Every slot, in creation order.
@@ -646,7 +748,7 @@ impl Core {
         self.groups.get(usize::try_from(id.0).ok()?)
     }
 
-    fn group_rt_mut(&mut self, id: GroupId) -> Option<&mut GroupRt> {
+    pub(crate) fn group_rt_mut(&mut self, id: GroupId) -> Option<&mut GroupRt> {
         self.groups.get_mut(usize::try_from(id.0).ok()?)
     }
 
@@ -680,32 +782,51 @@ impl Core {
         }
     }
 
-    fn epoch(&mut self) -> u64 {
+    pub(crate) fn epoch(&mut self) -> u64 {
         self.next_epoch = self.next_epoch.saturating_add(1);
         self.next_epoch
     }
 
-    fn notify(&self, cx: &mut Cx<'_>, name: &'static str, slot: Option<SlotId>, detail: String) {
-        cx.fx.push(Effect::Notify(Notification {
-            name,
-            slot: slot.and_then(|s| self.label(s)),
-            stage: None,
-            detail,
-        }));
+    fn notify(
+        &mut self,
+        cx: &mut Cx<'_>,
+        name: &'static str,
+        slot: Option<SlotId>,
+        detail: String,
+    ) {
+        let mut label = slot.and_then(|s| self.label(s));
+        if let (Some(l), Some(id)) = (label.as_mut(), slot) {
+            // An event about a process that has ended names that process.
+            if l.pid.is_none() && matches!(name, "exited" | "backoff" | "failed" | "stopped") {
+                l.pid = self.slots.get(&id).and_then(|s| s.last_pid);
+            }
+        }
+        self.publish(
+            Notification {
+                name,
+                slot: label,
+                stage: None,
+                detail,
+            },
+            cx,
+        );
     }
 
-    fn notify_stage(&self, cx: &mut Cx<'_>, name: &'static str, stage: usize) {
+    fn notify_stage(&mut self, cx: &mut Cx<'_>, name: &'static str, stage: usize) {
         if let Some(n) = self.stages.get(stage).and_then(|s| s.name.clone()) {
-            cx.fx.push(Effect::Notify(Notification {
-                name,
-                slot: None,
-                stage: Some(n),
-                detail: String::new(),
-            }));
+            self.publish(
+                Notification {
+                    name,
+                    slot: None,
+                    stage: Some(n),
+                    detail: String::new(),
+                },
+                cx,
+            );
         }
     }
 
-    fn app_state_changed(&self, cx: &mut Cx<'_>) {
+    fn app_state_changed(&mut self, cx: &mut Cx<'_>) {
         let d = self.display();
         cx.fx.push(Effect::AppState(d));
         self.notify(cx, "app-state", None, d.as_str().to_owned());
@@ -738,6 +859,21 @@ impl Core {
             Event::TaskPanicked(name) => {
                 self.request_shutdown(2, format!("internal error: task `{name}` panicked"), cx);
             }
+            Event::WatchChanged(i) => self.on_watch_changed(i, cx),
+            Event::ConfigLoaded { reload, result } => self.on_config_loaded(reload, result, cx),
+            Event::ObjectsAdded { reload, result } => self.on_objects_added(reload, result, cx),
+            Event::EventHookDone { hook } => self.on_hook_done(hook),
+            Event::StatusInput { request, input } => self.on_status_input(request, &input, cx),
+            Event::SnapshotDone { request, result } => self.on_snapshot_done(request, result, cx),
+            Event::ManagedLine(r, line) => self.on_managed_line(r, &line, cx),
+            Event::ManagedClosed(r) => self.on_managed_closed(r, cx),
+            Event::TapStarted { tap, result } => self.on_tap_started(tap, result, cx),
+            Event::TapDrained { tap } => self.on_tap_drained(tap, cx),
+            Event::TapStopped { tap } => self.on_tap_stopped(tap, cx),
+            Event::TeeDrops { tap, dropped } => self.on_tee_drops(tap, dropped),
+            Event::OutputTapStarted { tap, result } => {
+                self.on_output_tap_started(tap, result, cx);
+            }
         }
     }
 
@@ -746,6 +882,7 @@ impl Core {
             return;
         }
         cx.fx.push(Effect::AppState(AppDisplay::Starting));
+        self.started_at = Some(cx.now);
         if self.at_start.is_empty() {
             self.create_objects(cx);
         } else {
@@ -815,7 +952,10 @@ impl Core {
                     let Some(g) = self.groups.get(gi) else {
                         continue;
                     };
-                    let (gid, n) = (g.plan.group, g.plan.instances);
+                    let (gid, n) = (
+                        GroupId(u32::try_from(gi).unwrap_or(u32::MAX)),
+                        g.plan.instances,
+                    );
                     for _ in 0..n {
                         if let Some(id) = self.create_slot(gid) {
                             if let Some(s) = self.slots.get_mut(&id) {
@@ -847,9 +987,14 @@ impl Core {
 
     fn on_signal(&mut self, sig: Sig, cx: &mut Cx<'_>) {
         match (sig, self.state) {
+            // C-6b.
+            (Sig::Hup, AppState::Running) => {
+                cx.log(LogLevel::Info, "SIGHUP: reloading".to_owned(), None);
+                self.request_reload(None, None, "signal", cx);
+            }
             (Sig::Hup, _) => cx.log(
                 LogLevel::Info,
-                "SIGHUP ignored: reload is not supported yet".to_owned(),
+                "SIGHUP ignored: the application is not running".to_owned(),
                 None,
             ),
             (_, AppState::Stopping | AppState::ExitHooks) => self.escalate(cx),
@@ -911,6 +1056,14 @@ impl Core {
             self.nstages.saturating_sub(1)
         };
         self.shutdown_scheduler(cx);
+        self.managed_shutdown(cx);
+        // Spec §9 item 5: shutdown abandons a reload and drops a queued one.
+        if !cfg!(mutant = "shutdown_keeps_reload") {
+            self.abandon_reload(cx);
+        }
+        for w in &mut self.watch_rt {
+            w.epoch = 0;
+        }
         for s in self.slots.values_mut() {
             s.rolling = false;
             // A stop in progress becomes final: no relaunch (§8.6).
@@ -1001,10 +1154,7 @@ impl Core {
     }
 
     fn signal_group(&self, id: SlotId) -> bool {
-        self.slots
-            .get(&id)
-            .and_then(|s| self.app.group(s.group))
-            .is_some_and(|g| g.signal_group)
+        self.def_of(id).is_some_and(|g| g.signal_group)
     }
 
     // ------------------------------------------------------------------ stages
@@ -1041,6 +1191,7 @@ impl Core {
 
     fn enter_running(&mut self, cx: &mut Cx<'_>) {
         self.state = AppState::Running;
+        self.running_since = Some(cx.now);
         cx.log(LogLevel::Info, "application is running".to_owned(), None);
         self.app_state_changed(cx);
         if !self.at_ready.is_empty() {
@@ -1049,6 +1200,16 @@ impl Core {
                 hooks: Arc::clone(&self.at_ready),
             });
         }
+        self.arm_jobs(cx);
+        if !self.watches.is_empty() {
+            cx.fx.push(Effect::StartWatches(Arc::clone(&self.watches)));
+        }
+        // Tool groups (I-5) are outside the stages: start them now.
+        self.launch_stage(self.nstages, cx);
+        self.review_needed = true;
+    }
+
+    fn arm_jobs(&mut self, cx: &mut Cx<'_>) {
         for i in 0..self.jobs.len() {
             let e = self.epoch();
             let Some(j) = self.jobs.get_mut(i) else {
@@ -1065,12 +1226,24 @@ impl Core {
                 at: j.due,
             });
         }
-        if !self.watches.is_empty() {
-            cx.fx.push(Effect::StartWatches(Arc::clone(&self.watches)));
+    }
+
+    /// A reload changed the jobs: the new table replaces the old one and
+    /// intervals count from now. A run still going is waited for.
+    pub(crate) fn replace_jobs(&mut self, cx: &mut Cx<'_>) {
+        let mut jobs = Self::job_table(&self.app_plan);
+        for (new, old) in jobs.iter_mut().zip(&self.jobs) {
+            new.running = old.running;
         }
-        // Tool groups (I-5) are outside the stages: start them now.
-        self.launch_stage(self.nstages, cx);
-        self.review_needed = true;
+        self.jobs = jobs;
+        self.arm_jobs(cx);
+    }
+
+    /// A reload changed the hooks.
+    pub(crate) fn install_hooks(&mut self) {
+        self.at_start = Arc::from(self.app_plan.at_start.clone());
+        self.at_ready = Arc::from(self.app_plan.at_ready.clone());
+        self.at_exit = Arc::from(self.app_plan.at_exit.clone());
     }
 
     fn launch_stage(&mut self, stage: usize, cx: &mut Cx<'_>) {
@@ -1118,7 +1291,7 @@ impl Core {
     }
 
     /// The model's `stopSlot`.
-    fn stop_slot(&mut self, id: SlotId, cx: &mut Cx<'_>) {
+    pub(crate) fn stop_slot(&mut self, id: SlotId, cx: &mut Cx<'_>) {
         let Some(s) = self.slots.get_mut(&id) else {
             return;
         };
@@ -1170,8 +1343,15 @@ impl Core {
 
     fn destroy(&mut self, cx: &mut Cx<'_>) {
         self.state = AppState::Destroying;
+        self.running_since = None;
         self.objects_exist = false;
-        cx.fx.push(Effect::DestroyObjects);
+        // Run-time objects go first (SO-5); a tee must have stopped
+        // before its queues do.
+        if self.taps_end(cx) {
+            self.mg.destroy_wait = true;
+        } else {
+            cx.fx.push(Effect::DestroyObjects);
+        }
     }
 
     // ------------------------------------------------------------------- slots
@@ -1195,11 +1375,13 @@ impl Core {
     /// with it; its index and counter values are not handed out again.
     pub(crate) fn delete_slot(&mut self, id: SlotId, cx: &mut Cx<'_>) {
         self.set_state(id, SlotState::Idle, cx);
+        self.managed_gen_ended(id, cx);
+        self.out_tap_slot_gone(id);
         let Some(s) = self.slots.remove(&id) else {
             return;
         };
-        if let Some(scope) = s.scope {
-            self.scopes.remove_instance(scope);
+        if let (Some(scope), Some(g)) = (s.scope, self.group_rt_mut(s.group)) {
+            g.scopes.remove_instance(scope);
         }
         if s.permit {
             self.inflight = self.inflight.saturating_sub(1);
@@ -1262,10 +1444,11 @@ impl Core {
         }
         self.dirty.push(id);
         self.review_needed = true;
+        // "exited" is published where the exit is reported, so that it
+        // covers every exit, also one followed by a restart.
         let name = match to {
             SlotState::Starting => Some("started"),
             SlotState::Ready => Some("ready"),
-            SlotState::Exited => Some("exited"),
             SlotState::Backoff { .. } => Some("backoff"),
             SlotState::Failed => Some("failed"),
             SlotState::Stopped => Some("stopped"),
@@ -1276,7 +1459,7 @@ impl Core {
                 .slots
                 .get(&id)
                 .and_then(|s| s.last_exit)
-                .filter(|_| matches!(to, SlotState::Exited | SlotState::Failed))
+                .filter(|_| matches!(to, SlotState::Failed | SlotState::Backoff { .. }))
                 .map(|e| e.to_string())
                 .unwrap_or_default();
             self.notify(cx, name, Some(id), detail);
@@ -1286,6 +1469,9 @@ impl Core {
     /// The model's `launch`: a new generation of the slot (§7.2).
     pub(crate) fn launch(&mut self, id: SlotId, cx: &mut Cx<'_>) {
         let stopping = self.phase() == AppPhase::Stopping;
+        // Whatever was outstanding to the launch before is complete: this
+        // one delivers the desired values (spec §10.3).
+        self.managed_gen_ended(id, cx);
         self.next_gen = self.next_gen.saturating_add(1);
         let generation = Gen(self.next_gen);
         let Some(s) = self.slots.get_mut(&id) else {
@@ -1293,6 +1479,16 @@ impl Core {
         };
         self.ghost.launch_against_intent |= s.intent == Intent::StoppedByCommand;
         self.ghost.launch_while_stopping |= stopping;
+        if s.plan.is_none() || s.replan {
+            // The plan will be rendered from the installed definition.
+            if let Some(g) = usize::try_from(s.group.0)
+                .ok()
+                .and_then(|i| self.groups.get(i))
+            {
+                s.def_ver = g.def_ver;
+                s.uses = Arc::clone(&g.uses);
+            }
+        }
         s.generation = generation;
         s.launches = s.launches.saturating_add(1);
         s.ever_launched = true;
@@ -1382,15 +1578,25 @@ impl Core {
         let Some(s) = self.slots.get_mut(&id) else {
             return;
         };
-        if s.plan.is_some() {
+        if s.plan.is_some() && !s.replan {
             self.emit_launch(id, cx);
             return;
         }
+        if s.replan {
+            // MP-4: a reload of the group replaces what `set` changed.
+            s.managed.overrides.clear();
+        }
+        s.plan = None;
+        s.replan = false;
         let (group, index) = (s.group, s.index);
         let scope = match s.scope {
             Some(sc) => Some(sc),
             None => {
-                let sc = self.scopes.add_instance(group, index, s.overrides.clone());
+                let overrides = s.overrides.clone();
+                let sc = usize::try_from(group.0)
+                    .ok()
+                    .and_then(|i| self.groups.get_mut(i))
+                    .and_then(|g| g.scopes.add_instance(g.gid, index, overrides));
                 s.scope = sc;
                 sc
             }
@@ -1399,31 +1605,31 @@ impl Core {
             self.start_failed_dead(id, "internal error: the group has no scope", cx);
             return;
         };
-        let inline = self
-            .app
-            .group(group)
-            .is_none_or(|g| g.instance_eval == InstanceEval::Inline);
-        if inline {
-            let r = evaluate(
-                &self.app,
-                &mut self.scopes,
-                &self.draws,
-                cx.host,
-                scope,
-                EvalKind::Launch,
-            );
-            match r {
-                EvalResult::Launch(Ok(plan)) => {
+        let (def_ver, uses) = self
+            .group_rt(group)
+            .map(|g| (g.def_ver, Arc::clone(&g.uses)))
+            .unwrap_or_default();
+        if let Some(s) = self.slots.get_mut(&id) {
+            s.def_ver = def_ver;
+            s.uses = uses;
+        }
+        if self.is_inline(group) {
+            match self.eval_slot(group, scope, EvalKind::Launch, cx.host) {
+                Some(EvalResult::Launch(Ok(plan))) => {
                     if let Some(s) = self.slots.get_mut(&id) {
                         s.plan = Some(plan);
                     }
                     self.emit_launch(id, cx);
                 }
-                EvalResult::Launch(Err(m)) => self.start_failed_dead(id, &m, cx),
-                EvalResult::Late(_) => {}
+                Some(EvalResult::Launch(Err(m))) => self.start_failed_dead(id, &m, cx),
+                Some(EvalResult::Late(_)) => {}
+                None => self.start_failed_dead(id, "internal error: the group is gone", cx),
             }
         } else {
-            let job = self.eval_job(scope, EvalKind::Launch);
+            let Some(job) = self.eval_job(group, scope, EvalKind::Launch) else {
+                self.start_failed_dead(id, "internal error: the group is gone", cx);
+                return;
+            };
             if let Some(s) = self.slots.get_mut(&id) {
                 s.task = Task::Eval;
                 let r = s.slot_ref();
@@ -1433,14 +1639,28 @@ impl Core {
         }
     }
 
-    fn eval_job(&self, scope: crate::vars::scope::ScopeId, kind: EvalKind) -> Box<EvalJob> {
-        Box::new(EvalJob {
-            app: Arc::clone(&self.app),
-            scopes: self.scopes.chain_copy(scope),
-            draws: self.draws.clone(),
+    /// Renders against the group's own configuration and scopes.
+    pub(crate) fn eval_slot(
+        &mut self,
+        group: GroupId,
+        scope: ScopeId,
+        kind: EvalKind,
+        host: &dyn Host,
+    ) -> Option<EvalResult> {
+        let g = self.groups.get_mut(usize::try_from(group.0).ok()?)?;
+        Some(evaluate(&g.app, &mut g.scopes, &g.draws, host, scope, kind))
+    }
+
+    fn eval_job(&self, group: GroupId, scope: ScopeId, kind: EvalKind) -> Option<Box<EvalJob>> {
+        let g = self.group_rt(group)?;
+        Some(Box::new(EvalJob {
+            app: Arc::clone(&g.app),
+            scopes: g.scopes.chain_copy(scope),
+            draws: g.draws.clone(),
             scope,
             kind,
-        })
+            def_ver: g.def_ver,
+        }))
     }
 
     fn emit_launch(&mut self, id: SlotId, cx: &mut Cx<'_>) {
@@ -1471,12 +1691,13 @@ impl Core {
 
     /// The model's `failStart`: a failed start is stopped first and
     /// counted afterwards (P-10c). During startup it aborts (S-6).
-    fn fail_start(&mut self, id: SlotId, cx: &mut Cx<'_>) {
+    pub(crate) fn fail_start(&mut self, id: SlotId, cx: &mut Cx<'_>) {
         let Some(s) = self.slots.get_mut(&id) else {
             return;
         };
         s.after = After::Backoff;
         s.restart_seq = false;
+        self.ghost.faults = self.ghost.faults.saturating_add(1);
         self.set_state(id, SlotState::Stopping, cx);
         match self.phase() {
             AppPhase::Starting => {
@@ -1524,7 +1745,7 @@ impl Core {
             .get(&id)
             .and_then(|s| self.group_rt(s.group))
             .map_or(KILL_WAIT, |g| g.plan.supervise.grace_min);
-        let Some(s) = self.slots.get_mut(&id) else {
+        let Some(s) = self.slots.get(&id) else {
             return;
         };
         let Some(pid) = s.pid else { return };
@@ -1535,8 +1756,15 @@ impl Core {
             },
             None => default_steps(),
         };
+        let steps = match self.managed_stop_steps(id, &steps, cx) {
+            Some(without) => Arc::from(without),
+            None => steps,
+        };
         let longest = steps.iter().map(|x| x.wait).max().unwrap_or_default();
         let grace = longest.saturating_mul(2).max(grace_min);
+        let Some(s) = self.slots.get_mut(&id) else {
+            return;
+        };
         s.stop_issued = true;
         cx.fx.push(Effect::Stop {
             slot: s.slot_ref(),
@@ -1684,8 +1912,20 @@ impl Core {
             return;
         }
         s.task = Task::None;
-        if s.scope == Some(done.scope) {
-            self.scopes.adopt(done.scope, &done.scopes);
+        let (group, scope, state) = (s.group, s.scope, s.state);
+        let current = self
+            .group_rt(group)
+            .is_some_and(|g| g.def_ver == done.def_ver);
+        if !current {
+            // A reload installed a new definition while the job ran.
+            if state == SlotState::Evaluating {
+                self.begin_start(id, cx);
+                return;
+            }
+        } else if scope == Some(done.scope) {
+            if let Some(g) = self.group_rt_mut(group) {
+                g.scopes.adopt(done.scope, &done.scopes);
+            }
         }
         let Some(s) = self.slots.get_mut(&id) else {
             return;
@@ -1730,6 +1970,8 @@ impl Core {
                 launch: s.launches,
             },
         );
+        self.proc_uses
+            .insert((id, r.generation), Arc::clone(&s.uses));
         let (group, index) = (s.group, s.index);
         if let Some(g) = self.group_rt(group) {
             cx.fx.push(Effect::Manifest(ManifestChange::ProcAdded {
@@ -1752,6 +1994,7 @@ impl Core {
             return;
         }
         s.pid = Some(pid);
+        s.spawned_at = Some(cx.now);
         s.task = Task::None;
         let (state, scope) = (s.state, s.scope);
         let max_runtime = s.plan.as_ref().and_then(|p| p.max_runtime);
@@ -1768,20 +2011,16 @@ impl Core {
                         at: cx.now.plus(d),
                     });
                 }
+                self.managed_spawned(id, cx);
                 self.set_state(id, SlotState::Starting, cx);
                 self.render_late(id, pid, cx);
             }
             SlotState::Stopping => {
                 // The launch was cancelled too late: stop what it made.
                 if let (Some(scope), true) = (scope, self.is_inline(group)) {
-                    if let EvalResult::Late(Ok(late)) = evaluate(
-                        &self.app,
-                        &mut self.scopes,
-                        &self.draws,
-                        cx.host,
-                        scope,
-                        EvalKind::Late { pid },
-                    ) {
+                    if let Some(EvalResult::Late(Ok(late))) =
+                        self.eval_slot(group, scope, EvalKind::Late { pid }, cx.host)
+                    {
                         if let Some(s) = self.slots.get_mut(&id) {
                             s.late = Some(late);
                         }
@@ -1793,9 +2032,9 @@ impl Core {
         }
     }
 
-    fn is_inline(&self, group: GroupId) -> bool {
-        self.app
-            .group(group)
+    pub(crate) fn is_inline(&self, group: GroupId) -> bool {
+        self.group_rt(group)
+            .and_then(GroupRt::def)
             .is_none_or(|g| g.instance_eval == InstanceEval::Inline)
     }
 
@@ -1803,33 +2042,30 @@ impl Core {
     fn render_late(&mut self, id: SlotId, pid: u32, cx: &mut Cx<'_>) {
         let Some(s) = self.slots.get(&id) else { return };
         let Some(scope) = s.scope else { return };
-        if self.is_inline(s.group) {
-            let r = evaluate(
-                &self.app,
-                &mut self.scopes,
-                &self.draws,
-                cx.host,
-                scope,
-                EvalKind::Late { pid },
-            );
-            match r {
-                EvalResult::Late(Ok(late)) => {
+        let group = s.group;
+        if self.is_inline(group) {
+            match self.eval_slot(group, scope, EvalKind::Late { pid }, cx.host) {
+                Some(EvalResult::Late(Ok(late))) => {
                     if let Some(s) = self.slots.get_mut(&id) {
                         s.late = Some(late);
                     }
                     self.emit_await_ready(id, cx);
                 }
-                EvalResult::Late(Err(m)) => {
+                Some(EvalResult::Late(Err(m))) => {
                     let label = self.label(id);
                     cx.log(LogLevel::Error, format!("start failed: {m}"), label);
                     self.fail_start(id, cx);
                     self.drive_stop(id, cx);
                 }
-                EvalResult::Launch(_) => {}
+                Some(EvalResult::Launch(_)) | None => {}
             }
         } else {
-            self.scopes.bind_pid(scope, Some(pid));
-            let job = self.eval_job(scope, EvalKind::Late { pid });
+            if let Some(g) = self.group_rt_mut(group) {
+                g.scopes.bind_pid(scope, Some(pid));
+            }
+            let Some(job) = self.eval_job(group, scope, EvalKind::Late { pid }) else {
+                return;
+            };
             if let Some(s) = self.slots.get_mut(&id) {
                 s.task = Task::Eval;
                 cx.fx.push(Effect::EvalInstance {
@@ -1840,7 +2076,12 @@ impl Core {
         }
     }
 
-    fn emit_await_ready(&mut self, id: SlotId, cx: &mut Cx<'_>) {
+    pub(crate) fn emit_await_ready(&mut self, id: SlotId, cx: &mut Cx<'_>) {
+        // A managed instance says `hello` first, and `ready` if it
+        // reports its own readiness (MP-5).
+        if !self.managed_gate(id, cx) {
+            return;
+        }
         let Some(s) = self.slots.get_mut(&id) else {
             return;
         };
@@ -1942,6 +2183,7 @@ impl Core {
     /// The model's `onExit`.
     fn on_exited(&mut self, r: SlotRef, status: ExitStatus, cx: &mut Cx<'_>) {
         let id = r.slot;
+        self.proc_uses.remove(&(id, r.generation));
         if let Some(p) = self.procs.remove(&(id, r.generation)) {
             if let Some(l) = self.label(id) {
                 cx.fx.push(Effect::Manifest(ManifestChange::ProcRemoved {
@@ -1954,12 +2196,18 @@ impl Core {
         if !self.current(r) {
             return; // stale: ignore
         }
+        self.managed_gen_ended(id, cx);
         let label = self.label(id);
         let Some(s) = self.slots.get_mut(&id) else {
             return;
         };
         let unplanned = s.state == SlotState::Ready || s.state.is_start_path();
+        if unplanned {
+            self.ghost.faults = self.ghost.faults.saturating_add(1);
+        }
+        s.last_pid = s.pid;
         s.pid = None;
+        s.spawned_at = None;
         s.last_exit = Some(status);
         s.stop_issued = false;
         s.runtime_epoch = 0;
@@ -1971,15 +2219,15 @@ impl Core {
         if s.task != Task::Launch {
             s.task = Task::None;
         }
-        let scope = s.scope;
+        let (scope, group) = (s.scope, s.group);
         let expected = unplanned || matches!(s.state, SlotState::Stopping | SlotState::Detached);
         let on_stop: Option<Arc<[crate::plan::ActionPlan]>> = s
             .late
             .as_ref()
             .filter(|l| !l.on_stop.is_empty())
             .map(|l| Arc::from(l.on_stop.clone()));
-        if let Some(scope) = scope {
-            self.scopes.bind_pid(scope, None);
+        if let (Some(scope), Some(g)) = (scope, self.group_rt_mut(group)) {
+            g.scopes.bind_pid(scope, None);
         }
         cx.log(
             if unplanned {
@@ -1990,6 +2238,7 @@ impl Core {
             format!("exited: {status}"),
             label,
         );
+        self.notify(cx, "exited", Some(id), status.to_string());
         if !expected {
             self.ghost.unexpected_exit = true;
             return;
@@ -2059,8 +2308,13 @@ impl Core {
                     s.backoff_epoch == epoch.0 && matches!(s.state, SlotState::Backoff { .. })
                 }) && (self.state == AppState::Running
                     || cfg!(mutant = "backoff_fires_in_shutdown"));
-                if fire {
+                // A slot whose group a reload has removed is not started
+                // again (`backoffFire` of `spec/reload.qnt`).
+                let belongs = cfg!(mutant = "backoff_ignores_config") || self.slot_belongs(id);
+                if fire && belongs {
                     self.launch(id, cx);
+                } else if fire {
+                    self.delete_slot(id, cx);
                 }
             }
             TimerKey::ReadyReset(id) => {
@@ -2084,6 +2338,7 @@ impl Core {
                 }
                 s.after = After::Expired;
                 s.restart_seq = false;
+                self.ghost.faults = self.ghost.faults.saturating_add(1);
                 let d = s
                     .plan
                     .as_ref()
@@ -2144,6 +2399,24 @@ impl Core {
                 self.detach_survivors(&ids, cx);
             }
             TimerKey::Job(i) => self.on_job_timer(i, epoch, cx),
+            TimerKey::ManagedHello(_)
+            | TimerKey::ManagedReady(_)
+            | TimerKey::ManagedAck(_)
+            | TimerKey::ManagedPing(_)
+            | TimerKey::ManagedPong(_) => self.on_managed_timer(key, epoch, cx),
+            TimerKey::TapStop(id) => self.on_tap_stop_timer(id, epoch, cx),
+            TimerKey::WatchSettle(i) => {
+                let armed = usize::try_from(i)
+                    .ok()
+                    .and_then(|u| self.watch_rt.get_mut(u))
+                    .filter(|w| w.epoch == epoch.0);
+                if let Some(w) = armed {
+                    w.epoch = 0;
+                    if self.state == AppState::Running {
+                        self.on_watch(i, cx);
+                    }
+                }
+            }
         }
     }
 
@@ -2220,6 +2493,34 @@ impl Core {
             JobOutcome::Failed(m) => {
                 cx.log(LogLevel::Warning, format!("job `{name}` failed: {m}"), None);
             }
+        }
+    }
+
+    /// A raw change: (re)arm the watch. Its action runs when no further
+    /// change has come for the settle time (H-6a), so a deploy that
+    /// writes several files triggers one action.
+    fn on_watch_changed(&mut self, i: u32, cx: &mut Cx<'_>) {
+        if self.state != AppState::Running {
+            return;
+        }
+        let Some(settle) = usize::try_from(i)
+            .ok()
+            .and_then(|u| self.watches.get(u))
+            .map(|w| w.settle)
+        else {
+            return;
+        };
+        let epoch = self.epoch();
+        if let Some(w) = usize::try_from(i)
+            .ok()
+            .and_then(|u| self.watch_rt.get_mut(u))
+        {
+            w.epoch = epoch;
+            cx.fx.push(Effect::SetTimer {
+                key: TimerKey::WatchSettle(i),
+                epoch: Epoch(epoch),
+                at: cx.now.plus(settle),
+            });
         }
     }
 

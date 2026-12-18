@@ -224,13 +224,26 @@ impl Map {
         unsafe { sys::shr_map_count(self.raw.as_ptr()) }
     }
 
-    /// The entry count, as metrics.
+    /// The shared memory the map occupies, in bytes: the length of its
+    /// file in `/dev/shm`, which libshr extends as the map grows. libshr
+    /// 0.20.0 has no call for a map's size or for the bytes in use, so
+    /// this is the extent, not the sum of the entries. `None` if the file
+    /// cannot be examined.
+    #[must_use]
+    pub fn size(&self) -> Option<u64> {
+        std::fs::metadata(std::path::Path::new(crate::SHM_DIR).join(&self.name))
+            .ok()
+            .map(|m| m.len())
+    }
+
+    /// The entry count and the size, as metrics.
     #[must_use]
     pub fn metrics(&self) -> Metrics {
         Metrics {
             count: self.count(),
             idle: None,
             head_age: None,
+            size: self.size(),
         }
     }
 

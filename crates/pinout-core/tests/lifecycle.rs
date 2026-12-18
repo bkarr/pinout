@@ -191,6 +191,22 @@ fn a_lower_stage_exit_during_shutdown_is_not_restarted() {
     expect_none!(h, Effect::Launch { .. });
 }
 
+/// verifies: ST-3, C-3c, S-4; spec: §6.3, §7.6
+#[test]
+fn a_backoff_that_ends_during_shutdown_starts_nothing() {
+    let mut h = running(&two_stages("", "", ""));
+    // db, in the lower stage, is waiting to be restarted when shutdown
+    // begins, and the upper stage takes its time to stop.
+    h.respond.stop = None;
+    h.crash("db", 0, CRASH);
+    h.expect_state("db", 0, "backoff");
+    h.mark();
+    h.command("shutdown");
+    h.advance(100 * S);
+    expect_none!(h, Effect::Launch { .. });
+    assert_eq!(h.pid("db", 0), None);
+}
+
 /// verifies: S-6, CLI-3; spec: §6.3, §7.6
 #[test]
 fn a_failed_ready_check_during_startup_aborts_it() {
@@ -1115,9 +1131,7 @@ fn commands_are_logged_with_their_source_and_answered() {
     for (line, reason) in [
         ("@reply=r frobnicate a", "unknown command"),
         ("@reply=r stop", "missing selector"),
-        ("@reply=r reload", "not supported yet"),
-        ("@reply=r status", "not supported yet"),
-        ("@reply=r tap q", "not supported yet"),
+        ("@reply=r approve 1", "not supported yet"),
     ] {
         h.command(line);
         let (_, reply) = h.replies().pop().unwrap();
@@ -1220,10 +1234,16 @@ fn escalation_does_not_wait_for_ever() {
 
 /// verifies: C-6b; spec: §8.7
 #[test]
-fn sighup_is_logged_and_ignored() {
-    let mut h = running(&one_group(1, "", ""));
+fn sighup_reloads_once_running_and_is_ignored_before() {
+    let config = one_group(1, "", "");
+    let mut h = Harness::new(&config);
     h.signal(Sig::Hup);
     assert!(h.logged("SIGHUP ignored"));
+    expect_none!(h, Effect::LoadConfig { .. });
+    h.start();
+    h.signal(Sig::Hup);
+    let _ = expect!(h, Effect::LoadConfig { .. });
+    assert!(h.logged("nothing changed"));
     h.expect_app(AppDisplay::Running);
     h.expect_state("a", 0, "ready");
 }
@@ -1245,7 +1265,7 @@ fn a_stage_that_will_not_stop_is_killed_at_the_ceiling() {
     assert_eq!(h.exit_code(), Some(0));
 }
 
-/// verifies: NF-6; spec: §15.2
+/// verifies: NF-6, NF-6a; spec: §15.2
 #[test]
 fn a_panicked_task_becomes_an_orderly_abort() {
     let mut h = running(&two_stages("", "", ""));

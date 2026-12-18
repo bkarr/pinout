@@ -14,11 +14,13 @@ impl Core {
                 .get(name)
                 .is_some_and(|t| t.value.render().is_ok_and(|r| r == value));
         };
-        self.scopes
+        let Some(scopes) = self.group_rt(s.group).map(|g| &g.scopes) else {
+            return false;
+        };
+        scopes
             .overrides(scope)
             .any(|(n, t)| n == name && t.value.render().is_ok_and(|r| r == value))
-            || self
-                .scopes
+            || scopes
                 .pins(scope)
                 .any(|(_, n, t)| n == name && t.value.render().is_ok_and(|r| r == value))
     }

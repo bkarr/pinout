@@ -112,6 +112,7 @@ pub enum Target {
     /// Nowhere.
     Null,
     /// A buffer in memory, for tests and for `check`.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     Memory(MemoryLog),
 }
 
@@ -124,6 +125,19 @@ pub struct LogConfig {
     pub target: Target,
     /// Text or JSON lines (O-1e). Journald ignores it.
     pub format: LogFormat,
+}
+
+/// The socket of a logging daemon. Debug builds let a test stand in for
+/// the daemon by naming another socket in the environment; a release
+/// binary has no such switch.
+fn socket_path(var: &str, default: &str) -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os(var) {
+        return PathBuf::from(path);
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = var;
+    PathBuf::from(default)
 }
 
 impl LogConfig {
@@ -148,11 +162,11 @@ impl LogConfig {
             LogOutput::Syslog => Target::Syslog {
                 facility: app.log_facility.clone(),
                 ident: app.log_ident.text.clone(),
-                socket: PathBuf::from(SYSLOG_SOCKET),
+                socket: socket_path("PINOUT_FAULT_SYSLOG_SOCKET", SYSLOG_SOCKET),
             },
             LogOutput::Journald => Target::Journald {
                 ident: app.log_ident.text.clone(),
-                socket: PathBuf::from(JOURNALD_SOCKET),
+                socket: socket_path("PINOUT_FAULT_JOURNALD_SOCKET", JOURNALD_SOCKET),
             },
         };
         Ok(Self {
@@ -189,6 +203,7 @@ pub struct MemoryLog(Arc<Mutex<Vec<String>>>);
 impl MemoryLog {
     /// Every record so far, formatted, without the trailing newline.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn lines(&self) -> Vec<String> {
         self.0
             .lock()
@@ -198,6 +213,7 @@ impl MemoryLog {
 
     /// True if any record contains `needle`.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn contains(&self, needle: &str) -> bool {
         self.lines().iter().any(|l| l.contains(needle))
     }
@@ -571,6 +587,7 @@ impl Logger {
         })))
     }
 
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     fn with(target: Target, level: LogLevel, format: LogFormat) -> Self {
         // These targets open nothing, so this cannot fail; fall back to a
         // logger that discards if it somehow does.
@@ -587,18 +604,21 @@ impl Logger {
 
     /// A logger that writes text to stderr.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn console(level: LogLevel) -> Self {
         Self::with(Target::Console, level, LogFormat::Text)
     }
 
     /// A logger that discards everything.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn null() -> Self {
         Self::with(Target::Null, LogLevel::Critical, LogFormat::Text)
     }
 
     /// A logger that keeps its records in memory, and the buffer.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn memory(level: LogLevel, format: LogFormat) -> (Self, MemoryLog) {
         let mem = MemoryLog::default();
         (Self::with(Target::Memory(mem.clone()), level, format), mem)
@@ -626,6 +646,7 @@ impl Logger {
     }
 
     /// Removes a group's own level, so the general one applies again.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn clear_group_level(&self, group: &str) {
         self.0
             .group_levels
@@ -662,6 +683,7 @@ impl Logger {
 
     /// Records that could not be written because the output failed.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn lost(&self) -> u64 {
         self.0.lost.load(Ordering::Relaxed)
     }
@@ -767,12 +789,14 @@ pub struct InstanceLogger {
 impl InstanceLogger {
     /// The labels.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub const fn labels(&self) -> &Labels {
         &self.labels
     }
 
     /// The underlying logger.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub const fn logger(&self) -> &Logger {
         &self.logger
     }
@@ -807,6 +831,7 @@ impl InstanceLogger {
     }
 
     /// An info record.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn info(&self, message: &str) {
         self.log(LogLevel::Info, message, &[]);
     }

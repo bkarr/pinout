@@ -271,6 +271,33 @@ impl Scopes {
         }
     }
 
+    /// Moves a slot's scope from `old` into this tree, under the scope of
+    /// `group` (a reload installed a new definition, C-7c). The slot keeps
+    /// its overrides, its pid, and every pinned value for which `keep`
+    /// gives the key it has in this tree; the others are evaluated again
+    /// at the next launch.
+    pub fn migrate_instance(
+        &mut self,
+        group: GroupId,
+        index: u32,
+        old: &Self,
+        old_id: ScopeId,
+        keep: impl Fn(&PinKey) -> Option<PinKey>,
+    ) -> Option<ScopeId> {
+        let from = old.node(old_id)?;
+        let id = self.add_instance(group, index, from.overrides.clone())?;
+        let pins: HashMap<PinKey, Tagged> = from
+            .pins
+            .iter()
+            .filter_map(|(k, v)| Some((keep(k)?, v.clone())))
+            .collect();
+        if let Some(n) = self.node_mut(id) {
+            n.pins = pins;
+            n.pid = from.pid;
+        }
+        Some(id)
+    }
+
     /// Number of live scopes.
     #[must_use]
     pub fn len(&self) -> usize {

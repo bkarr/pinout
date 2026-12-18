@@ -8,11 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["p2", "journald"]
+default = ["p2"]
 p2 = []
-journald = []
-head-age = []
-skiplist = []
 
 [dependencies]
 pinout-core = { path = "../pinout-core", version = "0.1.0" }

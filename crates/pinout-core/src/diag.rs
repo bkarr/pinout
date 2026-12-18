@@ -429,6 +429,14 @@ pub const CODES: &[CodeInfo] = &[
     w("shm::space", "little free space in /dev/shm"),
     w("map::eviction", "a size-limited map that evicts silently"),
     w("fanout::writer", "a group writes to a fan-out output"),
+    w(
+        "group::on_stop_required",
+        "`required` on an on_stop action, where it has no effect",
+    ),
+    w(
+        "config::not_implemented",
+        "a key that is accepted but not implemented in this version",
+    ),
 ];
 
 /// Severity of a code; unknown codes count as errors.

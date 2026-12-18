@@ -57,6 +57,7 @@ impl Utc {
 
     /// Now.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn now() -> Self {
         Self::from_unix_millis(unix_millis(SystemTime::now()))
     }
@@ -80,6 +81,7 @@ pub fn unix_millis(t: SystemTime) -> u64 {
 
 /// Seconds since the Unix epoch.
 #[must_use]
+#[allow(dead_code, reason = "used by tests and by later milestones")]
 pub fn unix_secs_now() -> u64 {
     unix_millis(SystemTime::now()) / 1000
 }

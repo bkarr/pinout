@@ -1,0 +1,13 @@
+# Control lines of release 1.0 that must go on being accepted: envelope
+# fields in any order, percent-encoded values, the commands of P3.
+@id=1 @reply=pinout_reply_compat_4242_1 @from=cli:4242 restart server
+@from=cli:99 @id=7 shutdown
+@reply=r status
+@id=18446744073709551615 stop server #2
+set worker note=hello%20world
+start server 1 greeting=a%3Db
+abort the disk is full
+abort no%20room left
+@id=2 @reply=r describe history
+approve 7
+deny 7

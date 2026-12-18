@@ -46,7 +46,95 @@ pub fn run(args: &CheckArgs, host: &dyn Host) -> CheckOutput {
         },
     };
     let outcome = validate(&input, host);
-    report(&outcome, args)
+    let mut out = report(&outcome, args);
+    if args.preflight {
+        match &outcome.resolved {
+            Some(resolved) if outcome.app.is_some() => {
+                out.stderr
+                    .push_str(&resolved.secrets.scrub(&preflight(resolved)));
+            }
+            _ => out
+                .stderr
+                .push_str("--preflight: pre-checks were not run, the config has errors\n"),
+        }
+    }
+    out
+}
+
+/// `--preflight` (CLI-2b): runs the pre-check of every startup instance,
+/// as a launch would, and reports each result. Nothing is acted on: the
+/// exit code stays what validation made it.
+fn preflight(resolved: &Resolved) -> String {
+    use crate::observe::log::{Labels, Logger};
+    use crate::os::spawn::Env;
+    use crate::task::start::{CheckOutcome, ShellContext, pre_check};
+
+    let mut out = String::new();
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            let _ = writeln!(out, "--preflight: cannot run pre-checks: {e}");
+            return out;
+        }
+    };
+    let (mut passed, mut failed, mut skipped) = (0u32, 0u32, 0u32);
+    for plan in resolved.groups.iter().flat_map(|g| g.slots.iter()) {
+        let Some(check) = &plan.pre_check else {
+            continue;
+        };
+        let name = format!("{}#{}", plan.group_name, plan.index);
+        let unknown =
+            check.command.unknown || plan.cwd.unknown || plan.env.iter().any(|e| e.value.unknown);
+        if unknown {
+            skipped = skipped.saturating_add(1);
+            let _ = writeln!(
+                out,
+                "preflight: {name}: not run: the pre-check depends on a value that is not known here (try --run-shell)"
+            );
+            continue;
+        }
+        let shell = ShellContext {
+            shell: resolved.app.shell.text.clone(),
+            cwd: Some(std::path::PathBuf::from(&plan.cwd.text)),
+            env: Env::Exact(
+                plan.env
+                    .iter()
+                    .map(|e| ((&e.name).into(), (&e.value.text).into()))
+                    .collect(),
+            ),
+        };
+        let log = Logger::null().instance(Labels::new(
+            plan.stage.as_deref(),
+            &plan.group_name,
+            plan.index,
+        ));
+        match runtime.block_on(pre_check(check, &shell, &log)) {
+            CheckOutcome::Passed { attempts } => {
+                passed = passed.saturating_add(1);
+                let _ = writeln!(
+                    out,
+                    "preflight: {name}: pre-check passed ({attempts} attempt(s)): {}",
+                    check.command.display()
+                );
+            }
+            CheckOutcome::Failed { attempts, last } => {
+                failed = failed.saturating_add(1);
+                let _ = writeln!(
+                    out,
+                    "preflight: {name}: pre-check FAILED: {last} ({attempts} attempt(s)): {}",
+                    check.command.display()
+                );
+            }
+        }
+    }
+    let _ = writeln!(
+        out,
+        "preflight: {passed} passed, {failed} failed, {skipped} not run"
+    );
+    out
 }
 
 fn report(outcome: &Outcome, args: &CheckArgs) -> CheckOutput {
@@ -64,9 +152,6 @@ fn report(outcome: &Outcome, args: &CheckArgs) -> CheckOutput {
         "{}: {verdict}: {errors} error(s), {warnings} warning(s)",
         args.config
     );
-    if args.preflight {
-        stderr.push_str("--preflight is not implemented yet; pre-checks were not run\n");
-    }
     debug_assert!(
         outcome
             .diags

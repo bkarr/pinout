@@ -836,6 +836,15 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = owner.id();
+        // `spawn` returns once the child has forked; wait for its exec, so
+        // that /proc shows the fake binary and not this test.
+        let exe = format!("/proc/{pid}/exe");
+        for _ in 0..500 {
+            if std::fs::read_link(&exe).is_ok_and(|p| p == fake) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let queue = shm.join(format!("pinout_ctl_app_{pid}"));
         let object = shm.join(format!("work_q_{pid}"));
         std::fs::write(&queue, "").unwrap();

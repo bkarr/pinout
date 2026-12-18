@@ -253,9 +253,24 @@ pub enum Reply {
         /// What happened.
         message: String,
     },
+    /// The command is finished and has a document to show: `status` and
+    /// `describe` (spec §8.3).
+    Document {
+        /// What happened.
+        message: String,
+        /// The JSON document, put in the reply's `data`.
+        data: serde_json::Value,
+    },
 }
 
 impl Reply {
+    /// True for the last reply of a command: the requester may destroy
+    /// the reply queue after it.
+    #[must_use]
+    pub const fn is_final(&self) -> bool {
+        !matches!(self, Self::Accepted)
+    }
+
     /// The JSON item written to the reply queue.
     #[must_use]
     pub fn to_json(&self, to: &ReplyTo) -> String {
@@ -272,6 +287,12 @@ impl Reply {
                 obj.insert("phase".to_owned(), "done".into());
                 obj.insert("ok".to_owned(), (*ok).into());
                 obj.insert("message".to_owned(), message.as_str().into());
+            }
+            Self::Document { message, data } => {
+                obj.insert("phase".to_owned(), "done".into());
+                obj.insert("ok".to_owned(), true.into());
+                obj.insert("message".to_owned(), message.as_str().into());
+                obj.insert("data".to_owned(), data.clone());
             }
         }
         serde_json::Value::Object(obj).to_string()

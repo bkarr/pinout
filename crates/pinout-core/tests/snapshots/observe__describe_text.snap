@@ -1,0 +1,57 @@
+---
+source: crates/pinout-core/tests/observe.rs
+expression: doc.to_text()
+---
+demo (pid 48121): running, up 10m10s
+notifications dropped: 2
+stage base: started
+  reader: 1/1 ready
+    #0 ready pid 1001 up 10m10s
+      argv: /bin/reader --out query_q_4242
+      working_dir: /srv
+      env PINOUT_INSTANCE=demo_4242
+      env PINOUT_APP=demo
+      env PINOUT_GROUP=reader
+      env PINOUT_INDEX=0
+stage workers: started
+  handler: 2/2 ready, min_ready 1
+    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (core dumped)
+      vars: port=29000
+      argv: /bin/handler --port 29000 --board board_4242
+      working_dir: /srv/handler
+      env API_TOKEN=***
+      env MODE=fast
+      env PINOUT_INSTANCE=demo_4242
+      env PINOUT_APP=demo
+      env PINOUT_GROUP=handler
+      env PINOUT_INDEX=0
+    #1 ready pid 1003 up 10m10s status: warming up
+      vars: port=29001
+      argv: /bin/handler --port 29001 --board board_4242
+      working_dir: /srv/handler
+      env API_TOKEN=***
+      env MODE=fast
+      env PINOUT_INSTANCE=demo_4242
+      env PINOUT_APP=demo
+      env PINOUT_GROUP=handler
+      env PINOUT_INDEX=1
+tools:
+  probe: 1/1 ready
+    #0 ready pid 1004 up 10m10s
+      argv: /bin/probe
+      working_dir: /srv
+      env PINOUT_INSTANCE=demo_4242
+      env PINOUT_APP=demo
+      env PINOUT_GROUP=probe
+      env PINOUT_INDEX=0
+objects:
+  query_q (queue query_q_4242, owned) max_depth=64 discard=false limit_lifo=false
+  output_q (queue output_q_4242, owned) count=12 idle_ms=3 max_depth=0 discard=false limit_lifo=false
+    at 1000: count=7 idle_ms=3 head_age_ms=-
+    at 2000: count=12 idle_ms=3 head_age_ms=-
+  notes (queue notes_4242, owned) max_depth=100 discard=true limit_lifo=false
+  board (map board_4242, owned) max_size=1048576 when_full="fail"
+graph:
+  reader -> [query_q] -> handler
+  handler -> [output_q] -> probe
+  handler -- [board] (inferred)

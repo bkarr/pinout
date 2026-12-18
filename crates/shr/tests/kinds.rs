@@ -182,6 +182,7 @@ fn queue_kind_applies_options() {
     assert!(m.idle.unwrap() <= Duration::from_secs(2));
     #[cfg(libshr_q_head)]
     assert!(m.head_age.is_some());
+    assert_eq!(m.size, None, "a size is reported for maps only");
 
     // defaults leave the settings off; a target delay turns discard on
     let plain = ShmGuard::new();
@@ -285,4 +286,28 @@ fn registry_and_handles_interoperate() {
     drop(q);
     QueueKind::destroy(guard.name()).unwrap();
     assert!(!guard.exists());
+}
+
+/// verifies: I-3; spec: §12.3
+///
+/// libshr has no call for a map's size: `shr` reports the shared memory
+/// the map occupies, the length of its file, which grows with the map.
+#[test]
+fn a_map_reports_its_entry_count_and_the_memory_it_occupies() {
+    let guard = ShmGuard::new();
+    let map = Map::create(guard.name(), 0).unwrap();
+    let empty = map.metrics();
+    assert_eq!(empty.count, 0);
+    let before = empty.size.unwrap();
+    assert!(before > 0 && before % 4096 == 0, "{before}");
+    let value = vec![b'x'; 4096];
+    for i in 0..64u32 {
+        map.put(format!("key{i}").as_bytes(), &value).unwrap();
+    }
+    let full = MapKind::metrics(guard.name()).unwrap();
+    assert_eq!(full.count, 64);
+    let after = full.size.unwrap();
+    assert!(after >= before + 64 * 4096, "{before} -> {after}");
+    assert_eq!(after % 4096, 0);
+    assert_eq!((full.idle, full.head_age), (None, None));
 }

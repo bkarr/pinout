@@ -248,6 +248,35 @@ fn fixtures() -> Vec<Fixture> {
             ],
         ),
         fx(
+            "group::on_stop_required",
+            &[(
+                "REST",
+                "[objects.q]\n[[process.a.on_stop]]\nqueue = \"${q}\"\nfields = [\"bye\"]\nrequired = true",
+            )],
+        ),
+        fx(
+            "config::not_implemented",
+            &[("APP", "[app.lock]\ndir = \"/var/lock\"")],
+        ),
+        fx(
+            "config::not_implemented",
+            &[(
+                "REST",
+                "[job.nightly]\nschedule = \"02:00 daily\"\nworking_dir = \"/srv\"\ncommand = \"true\"",
+            )],
+        ),
+        fx(
+            "config::not_implemented",
+            &[
+                ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
+                ("REST", "[objects.m]\nkind = \"map\""),
+            ],
+        ),
+        fx(
+            "config::not_implemented",
+            &[("A", "control = { allow = [\"status\"], approve = true }")],
+        ),
+        fx(
             "fanout::writer",
             &[
                 ("A", "writes = [\"o\"]"),

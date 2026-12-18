@@ -33,6 +33,10 @@ pub struct Metrics {
     /// Queues: age of the item at the front. `None` for an empty queue,
     /// for other kinds, and when libshr cannot report it.
     pub head_age: Option<Duration>,
+    /// Maps: the shared memory the map occupies, in bytes: the length of
+    /// its file in `/dev/shm`. libshr 0.20.0 has no call that reports a
+    /// map's size or the bytes in use. `None` for other kinds.
+    pub size: Option<u64>,
 }
 
 /// Everything a kind of shared object must provide (SO-1b).

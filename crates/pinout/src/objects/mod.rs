@@ -49,6 +49,7 @@ pub struct Entry {
 impl Entry {
     /// The entry's manifest line.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn line(&self) -> ObjectLine {
         ObjectLine {
             kind: self.kind.as_str().to_owned(),
@@ -129,6 +130,9 @@ impl CreateError {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectSet {
     entries: Vec<Entry>,
+    /// Physical names this set really created: an imported object and a
+    /// `persist` export that already existed are not among them.
+    created: Vec<String>,
 }
 
 fn role_of(plan: &ObjectPlan) -> Role {
@@ -186,12 +190,14 @@ pub fn planned_lines(control: &[ControlQueue], plans: &[ObjectPlan]) -> Vec<Obje
 impl ObjectSet {
     /// Every entry, in creation order.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
 
     /// The manifest lines of the set.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn lines(&self) -> Vec<ObjectLine> {
         self.entries.iter().map(Entry::line).collect()
     }
@@ -314,6 +320,7 @@ impl ObjectSet {
                     ));
                     if !existed {
                         made.push(entry.clone());
+                        set.created.push(entry.physical.clone());
                     }
                     set.entries.push(entry);
                 }
@@ -329,8 +336,41 @@ impl ObjectSet {
         Ok(set)
     }
 
+    /// True if this set created the object, as opposed to finding it
+    /// (an imported object, an existing `persist` export). Only an object
+    /// that was created is seeded (spec §11.1).
+    #[must_use]
+    pub fn was_created(&self, physical: &str) -> bool {
+        self.created.iter().any(|n| n == physical)
+    }
+
+    /// Takes over the entries of a set created later (objects a reload
+    /// adds, C-7d): they are destroyed with the rest from now on.
+    pub fn absorb(&mut self, later: Self) {
+        self.entries.extend(later.entries);
+        self.created.extend(later.created);
+    }
+
+    /// Destroys the entries with these physical names now, in reverse
+    /// creation order, and forgets them (objects a reload removes, C-7d).
+    /// Imported objects and `persist` exports are only forgotten. Returns
+    /// the names that could not be destroyed.
+    pub fn destroy_some(&mut self, physical: &[&str], log: &Logger) -> Vec<String> {
+        let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| physical.contains(&e.physical.as_str()));
+        self.entries = kept;
+        self.created.retain(|n| !physical.contains(&n.as_str()));
+        gone.iter()
+            .rev()
+            .filter(|e| !destroy_entry(e, log))
+            .map(|e| e.physical.clone())
+            .collect()
+    }
+
     /// Records a run-time object pinout created by itself (SO-5), so that
     /// it is destroyed with the rest.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn add_runtime(&mut self, kind: ObjectKind, physical: &str, logical: &str) {
         self.entries.push(Entry {
             kind,
@@ -342,6 +382,7 @@ impl ObjectSet {
 
     /// Destroys one run-time object now and forgets it. Returns false if
     /// destroying it failed (it is forgotten all the same).
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn destroy_runtime(&mut self, physical: &str, log: &Logger) -> bool {
         let Some(i) = self
             .entries

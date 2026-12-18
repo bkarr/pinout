@@ -4,6 +4,7 @@
 //! counts, and is re-evaluated after any slot changes state.
 
 use crate::app::{AppState, Core, Cx};
+use crate::board::finish::{SlotEnd, finished};
 use crate::event::{AppDisplay, Effect, Notification};
 use crate::model::LogLevel;
 use crate::plan::CriticalPlan;
@@ -35,7 +36,10 @@ impl Core {
                 .slots
                 .iter()
                 .filter_map(|id| self.slots.get(id))
-                .filter(|s| s.state != SlotState::Ready && (s.intent != Intent::Run || s.rolling))
+                .filter(|s| {
+                    s.state != SlotState::Ready
+                        && (s.intent != Intent::Run || s.rolling || s.reload_roll)
+                })
                 .count();
             let on_purpose = u32::try_from(on_purpose).unwrap_or(u32::MAX);
             if below_min_ready(g.ready, on_purpose, g.failed, n) {
@@ -60,7 +64,8 @@ impl Core {
             return;
         }
         // S-5b.
-        let degraded = self.groups.iter().any(|g| g.failed > 0);
+        // A tool group is never counted (I-5).
+        let degraded = self.groups.iter().any(|g| !g.tool && g.failed > 0);
         if degraded != self.degraded {
             self.degraded = degraded;
             let (name, level, d) = if degraded {
@@ -70,12 +75,15 @@ impl Core {
             };
             cx.log(level, format!("application is {}", d.as_str()), None);
             cx.fx.push(Effect::AppState(d));
-            cx.fx.push(Effect::Notify(Notification {
-                name,
-                slot: None,
-                stage: None,
-                detail: String::new(),
-            }));
+            self.publish(
+                Notification {
+                    name,
+                    slot: None,
+                    stage: None,
+                    detail: String::new(),
+                },
+                cx,
+            );
         }
     }
 
@@ -83,26 +91,24 @@ impl Core {
     /// the listed groups ended `exited`, 2 if any ended `failed`.
     fn finished(&self) -> Option<u8> {
         let finish = self.app.finish.as_ref()?;
-        let mut any_launched = false;
-        let mut any_failed = false;
+        let mut ends = Vec::new();
         for gid in &finish.groups {
-            let g = self.group_rt(*gid)?;
+            // The listed groups are those of the current configuration;
+            // the core's group table is found by name.
+            let name = &self.app.group(*gid)?.name;
+            let g = self.group_rt(self.group_by_name(name)?)?;
             for s in g.slots.iter().filter_map(|id| self.slots.get(id)) {
-                let over = match s.state {
-                    SlotState::Exited => true,
-                    SlotState::Failed => {
-                        any_failed = true;
-                        true
+                let end = match s.state {
+                    SlotState::Exited => SlotEnd::Exited,
+                    SlotState::Failed => SlotEnd::Failed,
+                    SlotState::Stopped if s.intent == Intent::StoppedByCommand => {
+                        SlotEnd::StoppedByCommand
                     }
-                    SlotState::Stopped => s.intent == Intent::StoppedByCommand,
-                    _ => false,
+                    _ => SlotEnd::Active,
                 };
-                if !over {
-                    return None;
-                }
-                any_launched |= s.ever_launched;
+                ends.push((end, s.ever_launched));
             }
         }
-        any_launched.then_some(if any_failed { 2 } else { 0 })
+        finished(ends)
     }
 }

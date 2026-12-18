@@ -50,7 +50,7 @@ fn template_text() -> impl Strategy<Value = String> {
 }
 
 proptest! {
-    /// verifies: CFG-3; spec: §4.6
+    /// verifies: CFG-3, NF-8; spec: §4.6
     #[test]
     fn template_parse_never_panics(text in ".{0,64}") {
         let _ = Template::parse(&text);

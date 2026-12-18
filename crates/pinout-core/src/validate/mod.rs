@@ -6,6 +6,8 @@ mod check;
 mod read;
 mod vars;
 
+pub(crate) use vars::{def_refs, lookup, tpl_refs};
+
 use std::cell::RefCell;
 use std::sync::Arc;
 

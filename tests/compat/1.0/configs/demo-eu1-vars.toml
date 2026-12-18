@@ -1,0 +1,6 @@
+# Variables for the demo example, as /etc/demo/<region>.toml would supply
+# them. Try: pinout check examples/demo.toml examples/demo-eu1-vars.toml region=eu1
+server_count = 32
+reader_count = 2
+port_base    = 29000
+hubs         = ["mq1", "mq2"]

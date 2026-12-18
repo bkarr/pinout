@@ -6,8 +6,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// Default rotation size: 10 MiB.
+#[allow(dead_code, reason = "used by tests and by later milestones")]
 pub const DEFAULT_MAX_SIZE: u64 = 10 * 1024 * 1024;
 /// Default number of old files kept.
+#[allow(dead_code, reason = "used by tests and by later milestones")]
 pub const DEFAULT_KEEP: u32 = 3;
 
 /// An append-only file with size rotation.
@@ -52,6 +54,7 @@ impl RotatingFile {
 
     /// The current size of the live file.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub const fn size(&self) -> u64 {
         self.size
     }

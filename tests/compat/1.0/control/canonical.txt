@@ -1,0 +1,37 @@
+# Control lines of release 1.0 in the form pinout itself writes them
+# (spec §8.2 to §8.5). Each must parse, and render back to the same text.
+shutdown
+abort
+abort the%20disk%20is%20full
+stop server
+stop *
+stop server #3
+stop server 4242
+stop server port=29001
+start server
+start server #0
+start server 2
+start server 2 port=29010 mode=fast
+restart server
+restart *
+restart server #1
+scale server 4
+scale server 0
+reload
+reload server
+status
+describe
+describe history
+loglevel debug
+loglevel warning server
+set worker level=debug
+set worker #1 level=debug batch=10
+tap out_q
+tap out_q unordered
+untap out_q
+untap out_q unordered
+tap-output worker
+tap-output worker #0
+untap-output 3
+snapshot board
+snapshot board /var/tmp/board.json

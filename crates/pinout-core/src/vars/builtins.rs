@@ -76,7 +76,7 @@ impl Builtin {
     }
 
     /// The level of the built-in (spec §4.8). `control_q` is global here;
-    /// see [`crate::validate`] for groups with their own control queue.
+    /// see [`mod@crate::validate`] for groups with their own control queue.
     #[must_use]
     pub const fn level(&self) -> Level {
         match self {

@@ -99,7 +99,8 @@ impl ObjectKind {
 pub struct QueueOptions {
     /// Maximum depth; 0 = unlimited.
     pub max_depth: u32,
-    /// Drop items when full.
+    /// Drop front items that exceeded `time_limit` or that the delay
+    /// algorithm selected (not: drop when full).
     pub discard: bool,
     /// Adaptive LIFO.
     pub limit_lifo: bool,
@@ -110,6 +111,10 @@ pub struct QueueOptions {
     /// Depth at which a level event fires.
     pub level: Option<u32>,
 }
+
+/// libshr sizes a map in whole pages: a size limit is 0 or a multiple of
+/// this many bytes (SO-6b).
+pub const MAP_SIZE_UNIT: u64 = 4096;
 
 /// Validated map options (SO-6b, BB-8).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]

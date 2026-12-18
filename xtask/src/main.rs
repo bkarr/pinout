@@ -1,15 +1,25 @@
-//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants>`.
+//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference>`.
 //!
-//! - `ci` runs the pull-request gate (TESTING 13.1) locally.
+//! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
+//!   clippy, documentation, the tests, the fixed-trace replay, the P1-only
+//!   build and its tests, the performance measurements in a release
+//!   build, the compile check for the static target, and
+//!   `trace --require P2`.
 //! - `trace` prints the requirement/test matrix (TESTING 3.2);
 //!   `--require P1` fails when a requirement of that priority
-//!   (or a more important one) has no test.
+//!   (or a more important one) has no test. A `verifies:` tag that names
+//!   no requirement always fails it.
+//! - `soak` runs the soak and chaos suites (TESTING 10.2, 10.3) against a
+//!   release build, for the given number of seconds each (default 60).
 //! - `libshr` fetches and builds libshr at the revision in `libshr.rev`.
 //! - `replay` replays the fixed Quint traces against the core (TESTING
 //!   5.2); `--regen` rebuilds the fixed set with `quint`, `--fresh <n>`
 //!   replays `n` new traces per model configuration.
 //! - `mutants` builds the core with each model mutant switched on and
 //!   checks that the conformance and invariant tests catch it.
+//! - `schema` prints the JSON Schema of the config format (CFG-8), and
+//!   `gen-reference` prints the config reference rendered from the same
+//!   table, as Markdown (NF-9).
 
 mod conformance;
 
@@ -25,11 +35,18 @@ fn main() -> ExitCode {
         Some("ci") => ci(&root),
         Some("trace") => trace(&root, &args[1..]),
         Some("libshr") => libshr(&root),
+        Some("soak") => soak(&root, &args[1..]),
         Some("replay") => conformance::replay(&root, &args[1..]),
         Some("mutants") => conformance::mutants(&root, &args[1..]),
+        Some("schema") => schema(),
+        Some("gen-reference") => {
+            print!("{}", pinout_core::schema::reference_markdown());
+            Ok(())
+        }
         _ => Err(
             "usage: cargo xtask <ci | trace [--require P1|P2] [--missing] | libshr \
-             | replay [--regen | --fresh <n>] [--seed <s>] | mutants [<name>…]>"
+             | replay [--regen | --fresh <n>] [--seed <s>] | mutants [<name>…] \
+             | soak [<seconds>] | schema | gen-reference>"
                 .into(),
         ),
     };
@@ -42,6 +59,13 @@ fn main() -> ExitCode {
     }
 }
 
+fn schema() -> Result<(), String> {
+    let text = serde_json::to_string_pretty(&pinout_core::schema::json_schema())
+        .map_err(|e| e.to_string())?;
+    println!("{text}");
+    Ok(())
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -50,9 +74,14 @@ fn root() -> PathBuf {
 }
 
 fn run(root: &Path, program: &str, args: &[&str]) -> Result<(), String> {
+    run_env(root, program, args, &[])
+}
+
+fn run_env(root: &Path, program: &str, args: &[&str], env: &[(&str, &str)]) -> Result<(), String> {
     eprintln!("==> {program} {}", args.join(" "));
     let status = Command::new(program)
         .args(args)
+        .envs(env.iter().copied())
         .current_dir(root)
         .status()
         .map_err(|e| format!("{program}: {e}"))?;
@@ -63,28 +92,134 @@ fn run(root: &Path, program: &str, args: &[&str]) -> Result<(), String> {
     }
 }
 
+/// The pull-request gate (TESTING 13.1), in the order of cost. Every step
+/// must pass; nothing here needs `quint` or the network.
 fn ci(root: &Path) -> Result<(), String> {
-    run(root, "cargo", &["fmt", "--all", "--check"])?;
-    run(
+    let begun = std::time::Instant::now();
+    let step = |name: &str, r: Result<(), String>| {
+        eprintln!("==> [{:>5.0?}] {name}: done", begun.elapsed());
+        r
+    };
+    step("format", run(root, "cargo", &["fmt", "--all", "--check"]))?;
+    step(
+        "clippy",
+        run(
+            root,
+            "cargo",
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        ),
+    )?;
+    step(
+        "documentation",
+        run_env(
+            root,
+            "cargo",
+            &["doc", "--workspace", "--no-deps"],
+            &[("RUSTDOCFLAGS", "-Dwarnings")],
+        ),
+    )?;
+    step("tests", run(root, "cargo", &["test", "--workspace"]))?;
+    // The fixed Quint traces, replayed against the core (TESTING 5.2).
+    step("fixed-trace replay", conformance::replay(root, &[]))?;
+    // The P1-only binary (spec 14.1) and its own tests.
+    step(
+        "P1-only build",
+        run(
+            root,
+            "cargo",
+            &["build", "-p", "pinout", "--no-default-features"],
+        ),
+    )?;
+    step(
+        "P1-only tests",
+        run(
+            root,
+            "cargo",
+            &["test", "-p", "pinout", "--no-default-features"],
+        ),
+    )?;
+    // The performance bounds (NF-3, NF-5) hold for a release build, one
+    // measurement at a time.
+    step(
+        "performance",
+        run(
+            root,
+            "cargo",
+            &[
+                "test",
+                "--release",
+                "-p",
+                "pinout",
+                "--test",
+                "it",
+                "--",
+                "--ignored",
+                "--test-threads=1",
+                "--nocapture",
+                "perf_",
+            ],
+        ),
+    )?;
+    // The static target (NF-1a): the sources compile for musl. The test
+    // skips itself where that Rust target is not installed.
+    step(
+        "static-target check",
+        run(
+            root,
+            "cargo",
+            &[
+                "test",
+                "-p",
+                "pinout",
+                "--test",
+                "cli",
+                "--",
+                "--ignored",
+                "the_sources_compile_for_the_static_musl_target",
+            ],
+        ),
+    )?;
+    // The soak and chaos runs are not part of the gate: `cargo xtask soak`.
+    step(
+        "traceability",
+        trace(root, &["--require".into(), "P2".into(), "--missing".into()]),
+    )
+}
+
+/// The soak and chaos runs (TESTING 10.2, 10.3) against a release build:
+/// `cargo xtask soak [seconds]`, 60 seconds each by default.
+fn soak(root: &Path, args: &[String]) -> Result<(), String> {
+    let secs = match args.first() {
+        Some(s) => s
+            .parse::<u64>()
+            .map_err(|_| "soak [seconds]: not a number")?,
+        None => 60,
+    };
+    run_env(
         root,
         "cargo",
         &[
-            "clippy",
-            "--workspace",
-            "--all-targets",
+            "test",
+            "--release",
+            "-p",
+            "pinout",
+            "--test",
+            "it",
             "--",
-            "-D",
-            "warnings",
+            "--ignored",
+            "--test-threads=1",
+            "--nocapture",
+            "soak::",
         ],
-    )?;
-    run(root, "cargo", &["test", "--workspace"])?;
-    run(root, "cargo", &["test", "--workspace", "--", "--ignored"])?;
-    run(
-        root,
-        "cargo",
-        &["build", "-p", "pinout", "--no-default-features"],
-    )?;
-    trace(root, &[])
+        &[("PINOUT_SOAK_SECS", &secs.to_string())],
+    )
 }
 
 fn libshr(root: &Path) -> Result<(), String> {
@@ -230,7 +365,14 @@ fn trace(root: &Path, args: &[String]) -> Result<(), String> {
         eprintln!("{pri}: {covered}/{total} requirements have a tagged test");
     }
     for (id, f) in &unknown {
-        eprintln!("warning: unknown requirement id `{id}` in {}", f.display());
+        eprintln!("error: unknown requirement id `{id}` in {}", f.display());
+    }
+    if !unknown.is_empty() {
+        let ids: Vec<&str> = unknown.keys().map(String::as_str).collect();
+        return Err(format!(
+            "`verifies:` tags name no requirement: {}",
+            ids.join(", ")
+        ));
     }
     if gaps.is_empty() {
         Ok(())

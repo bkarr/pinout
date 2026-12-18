@@ -91,8 +91,13 @@ pub enum Resource {
     Nofile,
 }
 
-/// The integer type `getrlimit` and `setrlimit` take for a resource.
+/// The integer type `getrlimit` and `setrlimit` take for a resource:
+/// glibc declares an enumeration for it, other C libraries a plain `int`.
+#[cfg(target_env = "gnu")]
 pub(super) type RawResource = libc::__rlimit_resource_t;
+/// The integer type `getrlimit` and `setrlimit` take for a resource.
+#[cfg(not(target_env = "gnu"))]
+pub(super) type RawResource = libc::c_int;
 
 impl Resource {
     pub(super) const fn raw(self) -> RawResource {
@@ -141,6 +146,7 @@ pub fn set_rlimit(resource: Resource, limit: Limit) -> io::Result<()> {
 }
 
 /// The soft limit of `resource` for pinout itself.
+#[allow(dead_code, reason = "used by tests and by later milestones")]
 pub fn get_rlimit(resource: Resource) -> io::Result<Limit> {
     let mut cur = libc::rlimit {
         rlim_cur: 0,
@@ -164,6 +170,7 @@ pub fn clock_ticks() -> u64 {
 }
 
 /// Makes a descriptor non-blocking.
+#[allow(dead_code, reason = "used by tests and by later milestones")]
 pub fn set_nonblocking(fd: BorrowedFd<'_>) -> io::Result<()> {
     // SAFETY: `fd` is open for the duration of the borrow.
     let flags = cvt(unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETFL) })?;
@@ -265,15 +272,26 @@ pub fn ignore_sigpipe() {
     unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
 }
 
-/// The resident set size of this process in bytes, from
-/// `/proc/self/statm`.
-#[must_use]
-pub fn rss_bytes() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    // SAFETY: sysconf takes a plain integer and touches no memory.
-    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    pages.checked_mul(u64::try_from(page).ok()?)
+/// Set by SIGTERM and SIGINT once [`watch_termination`] has been called.
+static TERMINATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn note_termination(_signal: libc::c_int) {
+    // Storing to an atomic is async-signal-safe.
+    TERMINATED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Makes SIGTERM and SIGINT set a flag instead of ending the process, for
+/// the single-threaded modes of the binary that poll it between timed
+/// waits (`pinout tee`, spec §10.8). Returns the flag.
+pub fn watch_termination() -> &'static std::sync::atomic::AtomicBool {
+    let handler = note_termination as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for signal in [libc::SIGTERM, libc::SIGINT] {
+        // SAFETY: the handler is an `extern "C"` function that only stores
+        // to an atomic, which is async-signal-safe; installing it touches
+        // no memory of this process.
+        unsafe { libc::signal(signal, handler) };
+    }
+    &TERMINATED
 }
 
 /// The number of threads of this process, from `/proc/self/status`.

@@ -35,6 +35,19 @@ impl ExitCode {
     }
 }
 
+impl ExitCode {
+    /// The exit code of a run, from the code the core ended with.
+    #[must_use]
+    pub const fn from_run(code: u8) -> Self {
+        match code {
+            0 => Self::Ok,
+            1 => Self::Config,
+            3 => Self::Conflict,
+            _ => Self::Runtime,
+        }
+    }
+}
+
 impl From<ExitCode> for std::process::ExitCode {
     fn from(c: ExitCode) -> Self {
         Self::from(c.code())

@@ -583,6 +583,7 @@ impl Queue {
             count: self.count(),
             idle: self.idle_time(),
             head_age,
+            size: None,
         }
     }
 

@@ -13,7 +13,10 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
+thiserror = "2"
 pinout-core = { path = "../crates/pinout-core", features = ["testing"] }
+# For `tee_items`, which runs the tee on real queues.
+shr = { path = "../crates/shr", features = ["testing"] }
 
 [[bin]]
 name = "config"
@@ -46,6 +49,48 @@ bench = false
 [[bin]]
 name = "core_events"
 path = "fuzz_targets/core_events.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seed_file"
+path = "fuzz_targets/seed_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "snapshot"
+path = "fuzz_targets/snapshot.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_request"
+path = "fuzz_targets/http_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "managed_line"
+path = "fuzz_targets/managed_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tee_items"
+path = "fuzz_targets/tee_items.rs"
 test = false
 doc = false
 bench = false

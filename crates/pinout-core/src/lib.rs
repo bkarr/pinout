@@ -18,17 +18,23 @@
 //! returns (see [`event`]).
 
 pub mod app;
+pub mod board;
 pub mod conform;
 pub mod control;
 pub mod critical;
 pub mod diag;
 pub mod event;
 pub mod host;
+pub mod managed;
 pub mod model;
+pub mod notify;
 pub mod objects;
 pub mod plan;
 pub mod raw;
+pub mod reload;
+pub mod schema;
 pub mod slot;
+pub mod status;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod units;

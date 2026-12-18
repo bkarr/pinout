@@ -1,6 +1,6 @@
 # pinout — Architecture
 
-Status: Draft 1 · 2026-12-12
+Status: Draft 2 · 2026-12-17 (brought into line with the implementation)
 
 This is the high-level view of pinout: what it is for, how it is meant to
 be used, and how it is built. It is the place to start. The other documents
@@ -170,7 +170,7 @@ disturbing it. pinout's probes all work on a running application:
 |---|---|
 | Which parts are up, which restarted, why did one exit? | `pinout status`, the log (each line carries stage, group, index and pid) |
 | How is it wired, with what values? | `pinout describe` (P2): resolved argv, env, settings, and the read/write graph |
-| Is a wire backing up? | Object metrics: queue depth, idle time, and head-item age once libshr provides it, sampled every 10 s |
+| Is a wire backing up? | Object metrics: queue depth, idle time, and head-item age, sampled every 10 s |
 | What is flowing on this wire? | `pinout ctl app tap output_q` (P2): every item is copied to a probe queue that a tool reads; the data path keeps flowing |
 | What is this part printing? | `tap-output server#3` (P2): its output lines, copied to a queue |
 | What is on the blackboard? | `pinout map app board dump` (P2) |
@@ -209,7 +209,7 @@ faster `unordered` untap.
 | Add a part with special values | `start server 1 port=29999` (P2) | One extra instance with overrides |
 | Move a jumper | `set handler#2 output=…` (P2) | A managed process switches its setting live, and acknowledges it |
 | Clip on a probe | `tap` / `untap` (P2) | §3.2 |
-| Split a signal | `[fanout.events]` (P2) | One queue copied to several, each blocking or lossy as chosen |
+| Split a signal | `[fanout.events]` (P2) | One queue copied to several, each blocking or lossy as chosen. Fan-outs are wired at startup: a reload that changes them is refused |
 | Power-cycle a part | `restart server` | Rolling restart in batches, with the group's restart sequence |
 
 Reload has rules that make it safe to use on production: one reload runs at
@@ -280,19 +280,21 @@ blackboard architecture:
 | pinout (binary)                                                      |
 |   CLI: run, check, ctl, list, clean, status, describe, map, tee      |
 |   runtime: supervisor loop, effect executor, tasks, OS calls, I/O    |
-+----------------------------------------------------------------------+
-| pinout-core (pure)                                                   |
-|   config -> validated model                                          |
-|   variables, templates, expressions                                  |
-|   state machines: app, stage, slot, scheduler, reload, managed, tap  |
-|   (event, now) -> (new state, [effect])                              |
-+----------------------------------------------------------------------+
-| shr: safe Queue, Map, ObjectKind registry                            |
-+----------------------------------------------------------------------+
-| libshr-sys: FFI, static link                                         |
-| libshr: C, lock-free, /dev/shm                                       |
-+----------------------------------------------------------------------+
++-------------------------------------+--------------------------------+
+| pinout-core (pure)                  | shr: safe Queue, Map,          |
+|   config -> validated model         |   ObjectKind registry          |
+|   variables, templates, expressions +--------------------------------+
+|   state machines: app, stage, slot, | libshr-sys: FFI, static link   |
+|   scheduler, reload, managed, tap   +--------------------------------+
+|   (event, now) -> (new state,       | libshr: C, lock-free,          |
+|                    [effect])        |   /dev/shm                     |
++-------------------------------------+--------------------------------+
 ```
+
+The binary stands on two things side by side. `pinout-core` does not use
+libshr at all: what it needs to know about the outside world (does this
+object exist, what does this shell command print, what is in this file) it
+asks through a `Host` trait that the binary implements.
 
 The central decision is the split between **`pinout-core`** and the
 **runtime**:
@@ -309,7 +311,7 @@ This makes the logic deterministic and fast to test, without processes or
 sleeps. It also lets the Quint models' traces be replayed against the real
 code (§4.7). It is the classic "functional core, imperative shell", and
 the compiler enforces it, because the core is a crate that doesn't depend
-on tokio or the OS.
+on tokio, on libshr or on the OS.
 
 ### 4.2 Runtime components
 
@@ -317,16 +319,17 @@ on tokio or the OS.
 |---|---|
 | **Supervisor** | The one task that owns the core. It receives events, calls the core, and passes the effects on. |
 | **Executor** | Turns each effect into a spawned task or a quick call. |
-| **Start task** | Per launch: pre-check → spawn → handshake (managed) → readiness → on-ready actions. Cancellable at each step. |
+| **Launch and readiness tasks** | Per launch: pre-check → spawn, then readiness → on-ready actions. Cancelled by dropping the task. |
 | **Exit watcher** | Per launch: waits on the pidfd, reaps the process, and reports the exit. |
 | **Stop task** | Runs a stop sequence: steps, waits, grace period, SIGKILL. |
 | **Control reader** | Per control queue: a thread that takes commands from libshr and parses them. |
 | **Reply writer** | Writes accepted/done replies to callers' reply queues. |
-| **Managed channel** | Per managed launch: the fd 3 line protocol, settings, acks, rate limit (P2). |
+| **Managed channel** | Per managed launch: reads lines from fd 3's socket and hands them to the core, writes the lines the core sends. The protocol itself (handshake, settings, acks, rate limit) is decided in the core (P2). |
 | **Output pipeline** | Reads child stdout and stderr, splits lines, and logs them with labels. Never blocks a child. |
+| **Logger** | pinout's own log: a small purpose-built logger with five levels and the instance fields, writing to the console, a rotating file, syslog or journald. |
 | **Observers** | HTTP endpoint, metric sampler, notifier, event hooks. |
-| **Host services** | Jobs, watches, hooks, systemd, lock. |
-| **Tee** | A separate `pinout tee` process per tap or fan-out, supervised like any instance. |
+| **Host services** | Jobs, watches, hooks, systemd, pid file, daemon mode. |
+| **Tee** | A separate `pinout tee` process per tap or fan-out. It is a child that the runtime starts, restarts and stops on its own account; it is not an instance and the core's lifecycle knows nothing of it. |
 
 ### 4.3 Threading model
 
@@ -344,25 +347,27 @@ on tokio or the OS.
 |          |                                     v                     |
 |   +--------------------------------------------------------------+   |
 |   | async tasks                                                  |   |
-|   |   start / stop tasks      exit watchers (pidfd)              |   |
-|   |   managed channels        output readers, log writer         |   |
-|   |   timers, signals         HTTP, jobs, watches, notifier      |   |
+|   |   launch / readiness / stop tasks   exit watchers (pidfd)    |   |
+|   |   managed channels                  output readers           |   |
+|   |   timers, signals                   HTTP, jobs, watches      |   |
+|   |   tee supervisors (taps, fan-outs)  sampler, manifest writer |   |
 |   +--------------------------------------------------------------+   |
 |          ^                                     |                     |
-+----------|-------------------------------------|---------------------+
-           | events                            | spawn, signal
-           |                                   v
++----------------------------------------------------------------------+
+           | events                              | spawn, signal
+           |                                     v
 +-----------------------------+   +------------------------------------+
 | OS threads                  |   | child processes                    |
 |   1 control reader per      |   |   instances, checks, hooks,        |
-|   control queue             |   |   jobs, tee processes              |
-|   loop: timed remove,       |   |   std::process + pidfd,            |
-|   at most 250 ms            |   |   each in its own process group    |
+|   control queue (timed      |   |   jobs, tee processes              |
+|   remove, at most 250 ms)   |   |   std::process + pidfd,            |
+|   reply writer, notifier,   |   |   each in its own process group    |
+|   output log writer         |   |                                    |
 +-----------------------------+   +------------------------------------+
 
 +----------------------------------------------------------------------+
 | blocking pool (tokio spawn_blocking)                                 |
-|   object create/destroy, metrics, snapshots, manifest, replies,      |
+|   object create/destroy, seeding, snapshots, manifest,               |
 |   reload: read + validate config            results return as events |
 +----------------------------------------------------------------------+
 ```
@@ -379,8 +384,13 @@ on tokio or the OS.
 3. **libshr waits get their own threads.** libshr offers blocking waits, not
    async ones. So each control queue gets a dedicated thread, which waits at
    most 250 ms at a time and checks a shutdown flag, so an idle pinout uses
-   no CPU and still stops promptly. Other libshr calls run on the blocking
-   pool.
+   no CPU and still stops promptly. The reply writer, the notifier and
+   the writer of child output to the log are threads too, because they
+   block on a queue or on the log. Other libshr calls run on the blocking
+   pool. A libshr handle may be shared between threads (libshr 0.20.0
+   supports any number of threads on one handle, each with its own receive
+   buffer), so sharing is a choice, not a hazard; pinout's long-lived
+   writers still hold a handle each, which is cheap.
 4. **Generations make late news harmless.** Every launch of an instance has
    a new generation number, and every event about a process carries it. An
    event from a previous generation, such as a ready check that passed
@@ -394,6 +404,10 @@ on tokio or the OS.
 6. **Fork happens before threads.** Validation, daemonizing and applying
    the environment happen before the runtime starts. Forking or changing
    the environment of a multi-threaded process is unsafe.
+7. **Children are spawned from threads that live as long as pinout.** The
+   kernel's parent-death signal fires when the *thread* that spawned a
+   child ends, so instances are spawned from the runtime's worker threads,
+   never from the blocking pool.
 
 **Latency paths**
 
@@ -439,12 +453,15 @@ covering only the stages already started.
 index and pinned values. Each launch of it is a new generation:
 
 ```
- Idle -> PreCheck -> Launch -> Starting -> OnReady -> Ready --exit--> restart policy
-                                                      |               +-- Backoff -> PreCheck
-                                                      |               +-- Exited (clean, no restart)
-                                                      |               +-- Failed (gave up) -> criticality check
-                                                      +--stop--> Stopping -> Stopped
+ Idle -> Queued -> Evaluating -> Launching -> Starting -> OnReady -> Ready --exit--> restart policy
+                                                                     |               +-- Backoff -> Queued
+                                                                     |               +-- Exited (clean, no restart)
+                                                                     |               +-- Failed (gave up) -> criticality check
+                                                                     +--stop--> Stopping -> Stopped
 ```
+
+`Launching` is the pre-check and the spawn together. A start that fails at
+any point is counted like a crash: backoff, or give up.
 
 A slot is never launched while its previous generation is still alive.
 Once shutdown begins, nothing is launched at all. Both rules are checked
@@ -480,9 +497,9 @@ panicking calls are enforced.
 |---|---|
 | Concurrent protocols | Quint models (`tap`, `lifecycle`, `reload`), exhaustively checked with TLC, with mutation tests that show each invariant can fail |
 | Core logic | State-machine tests with a virtual clock. The model invariants are re-implemented as Rust checks, run after every event. |
-| Model ↔ code | Random traces from the models are replayed against the core, which must match the model's state at every step. The models' mutants are re-created in the core, and each must be caught. |
-| Parsers | Property tests for templates, expressions, control lines, the managed protocol, seeds and snapshots |
-| Whole system | Integration scenarios with a scriptable test process, against real `/dev/shm`, on native x86_64 and aarch64 |
+| Model ↔ code | Traces drawn from the models are replayed against the core, which must match the model's state at every step. The models' mutants are re-created in the core, and each must be caught. |
+| Parsers | Property tests and fuzz targets for templates, expressions, control lines, the managed protocol, seeds, snapshots and the manifest |
+| Whole system | Integration scenarios with a scriptable test process, against real `/dev/shm`; soak and chaos runs of the example applications under random operator actions and faults. CI is set up for native x86_64 and aarch64; so far the tests have run on x86_64 only |
 
 ---
 
@@ -496,7 +513,7 @@ panicking calls are enforced.
 | Robustness | One owner of state; generations; explicit cleanup on every path; manifest-based recovery (§4.6) |
 | Changeability of applications | Components coupled only by wires; reload, set, tap, scale (§3.3) |
 | Extensibility to new libshr types | One `ObjectKind` implementation per kind, registered in one table |
-| Self-contained deployment | One static binary; libshr linked in; optional musl build |
+| Self-contained deployment | One binary with libshr linked in statically; `pinout --version` names the libshr version. A fully static musl build is planned and so far only compile-checked |
 | Many instances per host | Pid-qualified object names; `list` and `<app>:<pid>` targets |
 | Testability | Pure core with virtual time; model conformance (§4.7) |
 

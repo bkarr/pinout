@@ -17,3 +17,17 @@
 
 mod itf;
 mod lifecycle;
+mod reload;
+mod tap;
+
+/// The directory of raw traces a helper test works on, from the
+/// environment variable `var`. Only `cargo xtask replay` sets it: without
+/// it the helper has nothing to do, says so and passes, so that a plain
+/// `cargo test -- --ignored` does not fail.
+fn trace_dir(var: &str) -> Option<String> {
+    let dir = std::env::var(var).ok().filter(|d| !d.is_empty());
+    if dir.is_none() {
+        eprintln!("skipped: {var} is not set; run this through `cargo xtask replay`");
+    }
+    dir
+}

@@ -1,0 +1,517 @@
+//! The integration harness (TESTING §8.1): runs the real `pinout` binary
+//! with a unique application id in a temporary directory, follows its JSON
+//! log, and checks on the way out that nothing is left behind.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+/// A bound on how long a test waits for something that should happen at
+/// once. It only limits how long a failure takes.
+pub const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The `pinout` binary under test.
+pub fn pinout_bin() -> &'static Path {
+    Path::new(env!("CARGO_BIN_EXE_pinout"))
+}
+
+/// The path of `pinout-testproc`, built on first use.
+pub fn testproc() -> &'static Path {
+    static PATH: OnceLock<PathBuf> = OnceLock::new();
+    PATH.get_or_init(|| {
+        if let Some(p) = std::env::var_os("PINOUT_TESTPROC") {
+            return PathBuf::from(p);
+        }
+        let profile_dir = pinout_bin().parent().unwrap();
+        let release = profile_dir.file_name().is_some_and(|n| n == "release");
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let mut cmd = Command::new(cargo);
+        cmd.args(["build", "--quiet", "-p", "pinout-testproc"])
+            .current_dir(env!("CARGO_MANIFEST_DIR"));
+        if release {
+            cmd.arg("--release");
+        }
+        let status = cmd
+            .status()
+            .expect("cargo is needed to build pinout-testproc");
+        assert!(status.success(), "building pinout-testproc failed");
+        let path = profile_dir.join("pinout-testproc");
+        assert!(path.is_file(), "{} was not built", path.display());
+        path
+    })
+}
+
+/// A unique application id for a test: `t<pid>_<name>_<n>`.
+pub fn unique_id(name: &str) -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("t{}_{name}_{n}", std::process::id())
+}
+
+/// True if `pid` is a running process (a zombie does not count).
+pub fn alive(pid: u32) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    stat.rsplit_once(')')
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .is_some_and(|state| state != "Z" && state != "X")
+}
+
+/// Waits until `cond` holds; panics with `what` after [`TIMEOUT`].
+pub fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !cond() {
+        assert!(start.elapsed() < TIMEOUT, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Waits until `path` exists and is not empty, and returns its text.
+pub fn wait_file(path: &Path) -> String {
+    let mut text = String::new();
+    wait_until(&format!("{}", path.display()), || {
+        text = std::fs::read_to_string(path).unwrap_or_default();
+        !text.is_empty()
+    });
+    text
+}
+
+/// Waits until `path` holds a pid, and returns it.
+pub fn wait_pid_file(path: &Path) -> u32 {
+    wait_file(path).trim().parse().unwrap()
+}
+
+/// Sends a signal to a process with `kill(1)`.
+pub fn kill(pid: u32, signal: &str) {
+    let _ = Command::new("kill")
+        .args([&format!("-{signal}"), &pid.to_string()])
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// The names in `/dev/shm` that contain `needle`.
+pub fn shm_names(needle: &str) -> Vec<String> {
+    std::fs::read_dir("/dev/shm")
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.contains(needle))
+        .collect()
+}
+
+/// The pids of the processes whose environment has `entry`.
+pub fn pids_with_env(entry: &str) -> Vec<u32> {
+    let mut found = Vec::new();
+    for e in std::fs::read_dir("/proc").unwrap().flatten() {
+        let Some(pid) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+            continue;
+        };
+        let Ok(env) = std::fs::read(e.path().join("environ")) else {
+            continue;
+        };
+        if env.split(|b| *b == 0).any(|v| v == entry.as_bytes()) && alive(pid) {
+            found.push(pid);
+        }
+    }
+    found
+}
+
+/// A free TCP port on the loopback interface.
+pub fn free_port() -> u16 {
+    std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// `GET path` on the loopback interface: status code and body.
+pub fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(10))).ok()?;
+    s.write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+        .ok()?;
+    let mut text = String::new();
+    s.read_to_string(&mut text).ok()?;
+    let status = text.split(' ').nth(1)?.parse().ok()?;
+    let body = text.split_once("\r\n\r\n")?.1.to_owned();
+    Some((status, body))
+}
+
+/// Milliseconds since the epoch of a record's `ts` (`2026-12-12T10:00:00.123Z`).
+/// Only differences are used, so the date is reduced to days in a
+/// 31-day month: good for runs that do not cross a month.
+pub fn ts_millis(record: &Value) -> i64 {
+    let ts = record["ts"].as_str().unwrap();
+    let n = |range: std::ops::Range<usize>| ts[range].parse::<i64>().unwrap();
+    let (day, h, m, s, ms) = (n(8..10), n(11..13), n(14..16), n(17..19), n(20..23));
+    (((day * 24 + h) * 60 + m) * 60 + s) * 1000 + ms
+}
+
+#[derive(Default)]
+struct Log {
+    records: Mutex<Vec<Value>>,
+    other: Mutex<Vec<String>>,
+    cond: Condvar,
+}
+
+/// One `pinout run` under test.
+pub struct Run {
+    /// The application id.
+    pub id: String,
+    /// The working directory, removed at the end.
+    pub dir: tempfile::TempDir,
+    child: Option<Child>,
+    /// pinout's pid.
+    pub pid: u32,
+    log: Arc<Log>,
+    exit: Option<i32>,
+    /// Set when pinout was killed on purpose: its leftovers are the
+    /// test's subject, and the test cleans them itself.
+    pub expect_leftovers: bool,
+}
+
+/// Fills the placeholders of a config: `{id}`, `{dir}` and `{testproc}`.
+pub fn fill(text: &str, id: &str, dir: &Path) -> String {
+    text.replace("{id}", id)
+        .replace("{dir}", dir.to_str().unwrap())
+        .replace("{testproc}", testproc().to_str().unwrap())
+}
+
+/// The start of every test config: the id, a JSON log on stderr at debug
+/// level, and millisecond supervision timings. `app_keys` are further
+/// keys of `[app]`.
+pub fn header(app_keys: &str) -> String {
+    format!(
+        r#"format = 1
+
+[app]
+id = "{{id}}"
+{app_keys}
+
+[app.logging]
+format = "json"
+level = "debug"
+
+[app.supervise]
+backoff_initial = "100ms"
+backoff_max = "2s"
+grace_min = "200ms"
+"#
+    )
+}
+
+impl Run {
+    /// Starts `pinout run` on `header("") + body`.
+    pub fn start(name: &str, body: &str) -> Self {
+        Self::start_with(name, &format!("{}{body}", header("")), &[])
+    }
+
+    /// Starts `pinout run` on a whole config, with extra arguments.
+    pub fn start_with(name: &str, config: &str, args: &[&str]) -> Self {
+        let id = unique_id(name);
+        let dir = tempfile::tempdir().unwrap();
+        Self::start_in(id, dir, config, args)
+    }
+
+    /// Starts `pinout run` with a given id and directory.
+    pub fn start_in(id: String, dir: tempfile::TempDir, config: &str, args: &[&str]) -> Self {
+        Self::start_env(id, dir, config, args, &[])
+    }
+
+    /// Starts `pinout run` with extra variables in its environment.
+    pub fn start_env(
+        id: String,
+        dir: tempfile::TempDir,
+        config: &str,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Self {
+        std::fs::write(dir.path().join("app.toml"), fill(config, &id, dir.path())).unwrap();
+        let mut child = Command::new(pinout_bin())
+            .args(["run", "app.toml"])
+            .args(args)
+            .current_dir(dir.path())
+            .env("PINOUT_IT_MARK", &id)
+            .envs(envs.iter().copied())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let log = Arc::new(Log::default());
+        let stderr = child.stderr.take().unwrap();
+        let sink = Arc::clone(&log);
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines() {
+                let Ok(line) = line else { break };
+                match serde_json::from_str::<Value>(&line) {
+                    Ok(v) if v.is_object() => sink.records.lock().unwrap().push(v),
+                    _ => sink.other.lock().unwrap().push(line),
+                }
+                sink.cond.notify_all();
+            }
+        });
+        Self {
+            id,
+            pid: child.id(),
+            dir,
+            child: Some(child),
+            log,
+            exit: None,
+            expect_leftovers: false,
+        }
+    }
+
+    /// A path in the working directory.
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.dir.path().join(name)
+    }
+
+    /// `<id>:<pid>`.
+    pub fn target(&self) -> String {
+        format!("{}:{}", self.id, self.pid)
+    }
+
+    /// The physical name of the control queue.
+    pub fn control_queue(&self) -> String {
+        format!("pinout_ctl_{}_{}", self.id, self.pid)
+    }
+
+    /// Every log record so far.
+    pub fn records(&self) -> Vec<Value> {
+        self.log.records.lock().unwrap().clone()
+    }
+
+    /// What pinout wrote to stderr that was not a log record.
+    pub fn other_output(&self) -> Vec<String> {
+        self.log.other.lock().unwrap().clone()
+    }
+
+    /// The number of records so far: a mark for [`Run::wait_after`].
+    pub fn mark(&self) -> usize {
+        self.log.records.lock().unwrap().len()
+    }
+
+    fn dump(&self) -> String {
+        let mut out = String::new();
+        for r in self.records() {
+            out.push_str(&r.to_string());
+            out.push('\n');
+        }
+        for l in self.other_output() {
+            out.push_str(&l);
+            out.push('\n');
+        }
+        out
+    }
+
+    /// Waits for the first record at or after `mark` that matches;
+    /// returns its position and the record.
+    pub fn wait_after(
+        &self,
+        mark: usize,
+        what: &str,
+        pred: impl Fn(&Value) -> bool,
+    ) -> (usize, Value) {
+        let deadline = Instant::now() + TIMEOUT;
+        let mut records = self.log.records.lock().unwrap();
+        let mut from = mark;
+        loop {
+            if let Some((i, r)) = records.iter().enumerate().skip(from).find(|(_, r)| pred(r)) {
+                return (i, r.clone());
+            }
+            from = records.len();
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                drop(records);
+                panic!(
+                    "timed out waiting for {what}; the log so far:\n{}",
+                    self.dump()
+                );
+            }
+            records = self.log.cond.wait_timeout(records, left).unwrap().0;
+        }
+    }
+
+    /// Waits for a record that matches, from the start of the log.
+    pub fn wait_for(&self, what: &str, pred: impl Fn(&Value) -> bool) -> (usize, Value) {
+        self.wait_after(0, what, pred)
+    }
+
+    /// Waits for a record whose message contains `text`.
+    pub fn wait_msg(&self, text: &str) -> (usize, Value) {
+        self.wait_for(text, |r| msg(r).contains(text))
+    }
+
+    /// Waits for an instance's record with exactly this message, at or
+    /// after `mark`.
+    pub fn wait_inst(&self, mark: usize, group: &str, index: u64, message: &str) -> (usize, Value) {
+        self.wait_after(mark, &format!("{group}#{index} {message}"), |r| {
+            is_inst(r, group, index) && msg(r) == message
+        })
+    }
+
+    /// Waits for `application is running`.
+    pub fn wait_running(&self) -> (usize, Value) {
+        self.wait_msg("application is running")
+    }
+
+    /// The pid in an instance's first `message` record at or after `mark`.
+    pub fn pid_of(&self, mark: usize, group: &str, index: u64) -> u32 {
+        let (_, r) = self.wait_inst(mark, group, index, "started");
+        u32::try_from(r["pid"].as_u64().unwrap()).unwrap()
+    }
+
+    /// The position of the first record that matches, if any.
+    pub fn find(&self, pred: impl Fn(&Value) -> bool) -> Option<usize> {
+        self.records().iter().position(pred)
+    }
+
+    /// Runs `pinout ctl <id>:<pid> args…`.
+    pub fn ctl(&self, args: &[&str]) -> Output {
+        Command::new(pinout_bin())
+            .arg("ctl")
+            .arg(self.target())
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    /// Runs `pinout ctl` and expects success.
+    pub fn ctl_ok(&self, args: &[&str]) -> String {
+        let out = self.ctl(args);
+        assert!(
+            out.status.success(),
+            "ctl {args:?} failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// Sends a signal to pinout.
+    pub fn signal(&self, signal: &str) {
+        kill(self.pid, signal);
+    }
+
+    /// Waits for pinout to exit and returns its status (`None`: killed by
+    /// a signal).
+    pub fn wait_exit(&mut self) -> Option<i32> {
+        let start = Instant::now();
+        let child = self.child.as_mut().unwrap();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                self.exit = status.code();
+                // The reader thread sees end-of-file once every holder of
+                // the pipe is gone; give the last records a moment.
+                std::thread::sleep(Duration::from_millis(20));
+                return status.code();
+            }
+            if start.elapsed() >= TIMEOUT {
+                panic!("pinout did not exit; the log so far:\n{}", self.dump());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// True if pinout has exited.
+    pub fn exited(&mut self) -> bool {
+        self.child
+            .as_mut()
+            .is_some_and(|c| c.try_wait().unwrap().is_some())
+    }
+
+    /// What this run has left in `/dev/shm` and as processes.
+    pub fn leftovers(&self) -> (Vec<String>, Vec<u32>) {
+        // Of this instance only: another instance of the same application
+        // may be running (G7).
+        let (own, pid_end) = (
+            format!("{}_{}", self.id, self.pid),
+            format!("_{}", self.pid),
+        );
+        let names = shm_names("")
+            .into_iter()
+            .filter(|n| {
+                n.contains(&own)
+                    || n.ends_with(&pid_end)
+                    || (n.contains(&self.id) && !n.starts_with("pinout_"))
+            })
+            .collect();
+        (
+            names,
+            pids_with_env(&format!("PINOUT_INSTANCE={}_{}", self.id, self.pid)),
+        )
+    }
+
+    /// Shuts down with SIGTERM and expects exit status `code`.
+    pub fn shutdown(&mut self, code: i32) {
+        self.signal("TERM");
+        let got = self.wait_exit();
+        assert_eq!(got, Some(code), "exit status; the log:\n{}", self.dump());
+    }
+}
+
+impl Drop for Run {
+    /// Teardown and leak check (TESTING §8.1): a pinout that is still
+    /// running is killed and cleaned up after; whatever a finished run
+    /// left behind fails the test.
+    fn drop(&mut self) {
+        let mut child = self.child.take().unwrap();
+        let finished = child.try_wait().ok().flatten().is_some();
+        if !finished {
+            let _ = child.kill();
+        }
+        let _ = child.wait();
+        // Exit paths that take a moment to let go of the last process.
+        let leak = if finished && !self.expect_leftovers {
+            let start = Instant::now();
+            loop {
+                let (names, pids) = self.leftovers();
+                if (names.is_empty() && pids.is_empty()) || start.elapsed() > Duration::from_secs(2)
+                {
+                    break (names, pids);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let clean = Command::new(pinout_bin())
+            .args(["clean", "--force", &self.target()])
+            .output();
+        for pid in pids_with_env(&format!("PINOUT_IT_MARK={}", self.id)) {
+            kill(pid, "KILL");
+        }
+        if std::thread::panicking() {
+            return;
+        }
+        assert!(
+            leak.0.is_empty() && leak.1.is_empty(),
+            "pinout left objects {:?} and processes {:?} behind; the log:\n{}",
+            leak.0,
+            leak.1,
+            self.dump()
+        );
+        let (names, pids) = self.leftovers();
+        assert!(
+            names.is_empty() && pids.is_empty(),
+            "after `clean --force`: objects {names:?}, processes {pids:?}; clean said {clean:?}"
+        );
+    }
+}
+
+/// A record's message.
+pub fn msg(r: &Value) -> &str {
+    r["msg"].as_str().unwrap_or_default()
+}
+
+/// True if the record is about this instance.
+pub fn is_inst(r: &Value, group: &str, index: u64) -> bool {
+    r["group"] == group && r["index"] == index
+}

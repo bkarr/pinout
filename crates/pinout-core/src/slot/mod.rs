@@ -3,7 +3,7 @@
 pub mod eval;
 pub mod restart;
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
@@ -196,6 +196,22 @@ pub(crate) struct Slot {
     pub(crate) backoff_epoch: u64,
     pub(crate) reset_epoch: u64,
     pub(crate) runtime_epoch: u64,
+    /// Version of the group definition its launch plan was rendered from
+    /// (the `ver` variable of `spec/reload.qnt`).
+    pub(crate) def_ver: u64,
+    /// The objects that definition uses.
+    pub(crate) uses: Arc<BTreeSet<String>>,
+    /// In the current batch of a reload's rolling restart (`inRoll`).
+    pub(crate) reload_roll: bool,
+    /// A reload installed a new definition: `plan` describes the process
+    /// that is running, and the next launch renders a new one.
+    pub(crate) replan: bool,
+    /// Pid of the last process that ended, for notifications (O-7).
+    pub(crate) last_pid: Option<u32>,
+    /// When the current process was spawned, for status (O-5).
+    pub(crate) spawned_at: Option<Time>,
+    /// The managed channel and settings (spec §10).
+    pub(crate) managed: crate::managed::ManagedRt,
 }
 
 impl Slot {
@@ -232,6 +248,13 @@ impl Slot {
             backoff_epoch: 0,
             reset_epoch: 0,
             runtime_epoch: 0,
+            def_ver: 0,
+            uses: Arc::new(BTreeSet::new()),
+            reload_roll: false,
+            replan: false,
+            last_pid: None,
+            spawned_at: None,
+            managed: crate::managed::ManagedRt::default(),
         }
     }
 

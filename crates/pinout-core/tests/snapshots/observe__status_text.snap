@@ -1,0 +1,23 @@
+---
+source: crates/pinout-core/tests/observe.rs
+expression: doc.to_text()
+---
+demo (pid 48121): running, up 10m10s
+notifications dropped: 2
+stage base: started
+  reader: 1/1 ready
+    #0 ready pid 1001 up 10m10s
+stage workers: started
+  handler: 2/2 ready, min_ready 1
+    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (core dumped)
+      vars: port=29000
+    #1 ready pid 1003 up 10m10s status: warming up
+      vars: port=29001
+tools:
+  probe: 1/1 ready
+    #0 ready pid 1004 up 10m10s
+objects:
+  query_q (queue query_q_4242, owned)
+  output_q (queue output_q_4242, owned) count=12 idle_ms=3
+  notes (queue notes_4242, owned)
+  board (map board_4242, owned)

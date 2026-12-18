@@ -1,0 +1,161 @@
+# A pipeline in three stages: a reader produces requests, servers answer
+# them, a writer stores the answers.
+#
+#   reader ──► requests_q ──► server × N ──► replies_q ──► writer ──► quotes.out
+#                                 │
+#                                 └─► registry (a map: who serves on which port)
+#
+# Beside it runs a managed process (specification §10): the tickers speak
+# pinout's protocol on fd 3, are told by a setting where to write, and
+# number what they write, so the auditor can tell whether a tick was lost,
+# doubled or overtaken.
+#
+#   ticker × 2 ──► ticks_q ──► auditor ──► ticks.result
+#
+#   mkdir -p /tmp/quotes
+#   pinout run examples/quotes/app.toml base=/tmp/quotes \
+#       pinout_bin=$(command -v pinout) testproc_bin=$(command -v pinout-testproc)
+#
+# The stages start in the order below, consumers first, and stop in the
+# reverse order, so nothing is produced that nobody takes.
+#
+#   pinout status quotes
+#   pinout ctl quotes scale server 4
+#   pinout ctl quotes restart server       # one at a time
+#   pinout map quotes registry dump
+#   pinout ctl quotes set ticker pace=slow # a setting, acknowledged by each
+#   pinout ctl quotes tap ticks_q          # watch the ticks go by: read the
+#   pinout ctl quotes untap ticks_q        #   copies from the queue it names
+#   pinout describe quotes                 # settings, status and metrics
+
+format = 1
+
+[app]
+id    = "quotes${run}"
+title = "quote pipeline"
+
+[app.supervise]
+grace_min = "1s"
+
+[app.control]
+sample_interval = "1s"
+
+[vars]
+run      = ""
+base     = "."
+pinout_bin = "pinout"
+testproc_bin = "pinout-testproc"
+servers  = 2
+requests = 100
+tick     = "2ms"
+ping     = "5s"
+target   = "${pinout.app_id}:${pinout.pid}"
+
+[objects.requests_q]
+max_depth = 1024
+
+[objects.replies_q]
+max_depth = 1024
+
+[objects.ticks_q]
+max_depth = 256
+
+[objects.registry]
+kind     = "map"
+snapshot = "${base}/registry.json"
+
+[[stage]]
+name   = "store"
+groups = ["writer", "auditor"]
+
+[[stage]]
+name   = "serve"
+groups = ["server"]
+
+[[stage]]
+name   = "feed"
+groups = ["reader", "ticker"]
+
+[process.writer]
+instances   = 1
+critical    = true
+working_dir = "${base}"
+exec        = "${testproc_bin}"
+args        = "--sink ${replies_q} ${base}/quotes.out"
+reads       = ["replies_q"]
+settle      = "100ms"
+
+[process.server]
+instances     = "${servers}"
+max_instances = 8
+critical      = { min_ready = 1 }
+working_dir   = "${base}"
+exec          = "${testproc_bin}"
+args          = "--relay ${requests_q} ${replies_q} s${pinout.instance}"
+env           = { QUOTES_PORT = "${port}" }
+reads         = ["requests_q"]
+writes        = ["replies_q", "registry"]
+settle        = "100ms"
+
+[process.server.vars]
+port = { counter = { start = 29100, step = 1 } }
+
+[process.server.restart_seq]
+batch = 1
+
+[[process.server.on_ready]]
+map   = "${registry}"
+key   = "server/${pinout.instance}"
+value = "${pinout.host}:${port}"
+
+[[process.server.on_stop]]
+map    = "${registry}"
+remove = "server/${pinout.instance}"
+
+[process.reader]
+instances   = 1
+restart     = "never"
+working_dir = "${base}"
+exec        = "${testproc_bin}"
+args        = "--produce ${requests_q} ${requests} q --hang"
+writes      = ["requests_q"]
+settle      = "100ms"
+
+[process.auditor]
+instances   = 1
+working_dir = "${base}"
+exec        = "${testproc_bin}"
+args        = "--read-check ${ticks_q} --result ${base}/ticks.result"
+reads       = ["ticks_q"]
+settle      = "100ms"
+stop        = [{ action = "terminate" }]
+
+# The managed handler. Its settings are sent after `hello`, changed with
+# `set`, and kept across restarts; `output` names the queue it writes to,
+# which is what lets `tap ticks_q` put an observer in between without a
+# restart. It is ready when it says so, asked to stop on its channel, and
+# restarted if it stops answering pings.
+[process.ticker]
+instances   = 2
+working_dir = "${base}"
+exec        = "${testproc_bin}"
+args        = "--managed --write-seq output --seq-interval ${tick} --status ticking"
+managed     = true
+settings    = { output = "${ticks_q}", pace = "steady" }
+writes      = ["ticks_q"]
+stop        = [{ action = "request" }, { action = "terminate", wait = "5s" }]
+
+[process.ticker.ready]
+notify         = true
+notify_timeout = "10s"
+
+[process.ticker.liveness]
+interval = "${ping}"
+timeout  = "${ping}"
+
+# Who is serving, written down once a second.
+[job.census]
+interval    = "1s"
+working_dir = "${base}"
+command     = "${pinout_bin} map ${target} registry dump > census.tmp && mv census.tmp census.txt"
+timeout     = "10s"

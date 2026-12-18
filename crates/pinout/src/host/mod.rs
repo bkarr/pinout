@@ -3,6 +3,7 @@
 pub mod daemon;
 pub mod limits;
 pub mod pidfile;
+pub mod systemd;
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

@@ -35,7 +35,7 @@ fn demo_host() -> FakeHost {
     h
 }
 
-/// verifies: CFG-1, CFG-4, CFG-4a, CFG-6, CFG-7, CFG-10, CLI-1a, CLI-2, CLI-2a, ST-1, P-1, P-1b, P-2; spec: §3.8
+/// verifies: CFG-1, CFG-4, CFG-4a, CFG-6, CFG-7, CFG-10, CLI-1a, CLI-2, CLI-2a, ST-1, P-1, P-1b, P-2, NF-8; spec: §3.8
 #[test]
 fn the_specification_example_validates() {
     let host = demo_host();

@@ -1,5 +1,6 @@
 ---
 source: crates/pinout-core/tests/diagnostics.rs
+assertion_line: 402
 expression: out
 ---
 ## toml::syntax
@@ -119,5 +120,15 @@ app.toml:14:8: warning: process.a.args: a secret is substituted into the command
 app.toml:2:1: warning: app.shm_warn_free: /dev/shm has 4KiB free, less than shm_warn_free (256MiB)
 ## map::eviction
 app.toml:16:10: warning: objects.m: max_size set; when full, the map evicts entries silently (set when_full = "fail" to refuse writes instead)
+## group::on_stop_required
+app.toml:20:12: warning: process.a.on_stop[0].required: `required` has no effect in on_stop: a failed on-stop action is logged and never fails the stop (only an on_ready action can be required)
+## config::not_implemented
+app.toml:4:1: warning: app.lock: `[app.lock]` is accepted but not implemented in this version: no lock is taken, and a second copy of the application starts normally
+## config::not_implemented
+app.toml:17:12: warning: job.nightly.schedule: `schedule` is accepted but not implemented in this version: the job never runs; use `interval`
+## config::not_implemented
+app.toml:15:13: warning: process.a.read_only: `read_only` is accepted but not implemented in this version: the instances are only told, in PINOUT_READ_ONLY; nothing opens or checks a map read-only on their behalf
+## config::not_implemented
+app.toml:14:43: warning: process.a.control.approve: `approve` is accepted but not implemented in this version: commands from this queue are run at once, not held for approval
 ## fanout::writer
 app.toml:18:9: warning: fanout.f: group `a` also writes to output `o`; its items will mix with the fan-out's

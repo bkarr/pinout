@@ -1,6 +1,6 @@
 # pinout — Requirements
 
-Status: Draft 2 · 2026-12-12
+Status: Draft 3 · 2026-12-17
 Companion document: [SPECIFICATION.md](SPECIFICATION.md)
 
 ## 1. Purpose
@@ -161,7 +161,7 @@ RFC 2119. Each requirement also has a priority:
 
 | ID | Pri | Requirement |
 |---|---|---|
-| SO-1 | P1 | pinout MUST manage shared objects of these kinds: **queue** (`shared_q`) at P1, **map** (`shared_map`) at P2, **skiplist** at P3, once libshr provides it. |
+| SO-1 | P1 | pinout MUST manage shared objects of these kinds: **queue** (`shared_q`) at P1, **map** (`shared_map`) at P2, **skiplist** at P3. libshr provides the skiplist as of 0.20.0; pinout does not manage it yet. |
 | SO-1a | P1 | Every shared object, whatever its kind, MUST have: a logical name; a kind; an **ownership** (see SO-2); a physical name; and options specific to its kind (e.g. max depth for a queue, size limit for a map). |
 | SO-1b | P1 | Validation, creation, destruction, naming, ownership and cleanup MUST work the same for every kind. A new kind MUST need only: its creation options, and how to create, open, check existence of, and destroy it (G5). |
 | SO-2 | P1 | Each shared object MUST have one of three ownerships: **owned** (the default): created by this application instance and private to it; its physical name is unique to the instance, by default `<logical>_<pinout pid>`; destroyed at shutdown. **exported**: created by this application instance under a **stable** physical name, by default the logical name, so that other applications can import it; destroyed at shutdown unless marked `persist`. **imported**: created by someone else; MUST already exist when the application is validated; pinout only checks that it exists and makes its name available, and never destroys it. |
@@ -175,7 +175,7 @@ RFC 2119. Each requirement also has a priority:
 | SO-4b | P1 | Destroying an object MUST be attempted even if destroying an earlier one failed. Every failure is logged. |
 | SO-5 | P2 | pinout itself MUST be able to create owned objects while the application runs, for its own features (taps, MP-9). They are named like other owned objects (SO-2) and destroyed when no longer needed or at shutdown. Arbitrary run-time creation by command is not offered. |
 | SO-6 | P1 | **Queue**: maximum depth (0 = unlimited). |
-| SO-6a | P2 | **Queue**, further settings applied right after creation: `discard` (drop items when the queue is full instead of blocking), `limit_lifo` (adaptive LIFO under load), `target_delay` (CoDel-style delay target), `level` (depth at which a level event fires), `time_limit` (item age at which a time-limit event fires). |
+| SO-6a | P2 | **Queue**, further settings applied right after creation: `discard` (drop, instead of delivering, items that have exceeded `time_limit` or that the `target_delay` algorithm selects; this is libshr's meaning of the setting, and it does not make a full queue drop new items), `limit_lifo` (adaptive LIFO under load), `target_delay` (CoDel-style delay target), `level` (depth at which a level event fires), `time_limit` (item age at which a time-limit event fires). |
 | SO-6b | P2 | **Map**: maximum size in bytes (0 = unlimited). When the limit is reached, the map evicts least-recently-written entries. |
 | SO-6c | P3 | **Skiplist**: options to be defined when libshr provides it. |
 | SO-6d | P1 | Kind-specific options MUST accept variables (CFG-3a), e.g. `max_depth = "${server_count}"`. An option that doesn't apply to the object's kind MUST be a validation error. |
@@ -364,14 +364,14 @@ RFC 2119. Each requirement also has a priority:
 |---|---|---|
 | I-1 | P2 | pinout MUST be able to **describe** the running application as resolved: stages, groups and instances (resolved command line, environment with secrets redacted, pinned variables, current settings for managed processes, pid), and shared objects (kind, physical name, ownership, options). Available by control command, from the CLI (`pinout describe <target> [--json]`) and over HTTP (`GET /describe`, loopback only as in O-5b). |
 | I-2 | P2 | A group MAY declare which objects it `reads` and `writes`. pinout MUST also infer which objects each group *uses* (from the object variables in its templates). `describe` MUST include the resulting data-flow graph: producer → object → consumer. |
-| I-3 | P2 | Status MUST include per-object metrics: queue depth, idle time and, once libshr provides it, the age of the head item; map entry count and size. pinout SHOULD sample them periodically and keep a short history, so trends are visible, not just snapshots. |
+| I-3 | P2 | Status MUST include per-object metrics: queue depth, idle time and the age of the head item (libshr provides it as of 0.20.0); map entry count and size. pinout SHOULD sample them periodically and keep a short history, so trends are visible, not just snapshots. |
 | I-4 | P2 | A control command MUST be able to **tap the output** of selected instances onto a named queue: each line pinout reads from their stdout and stderr (O-2) is also added to that queue, until the tap is removed. A tool can then follow a process's output live without access to log files. |
 | I-5 | P2 | A group MAY be marked as a **tool** (e.g. a debugging or analysis agent): it has 0 instances by default and is started on demand; it is never critical, never counted as degraded, has restart policy `never` by default, and is outside the stage start and stop ordering (stopped first at shutdown). |
 | I-6 | P2 | A group MAY be given its **own control queue**, which is what `${pinout.control_q}` resolves to for it, with an allow-list of commands (e.g. only `status` and `describe`, or those plus `restart`). Commands outside the list MUST be rejected and logged. Every command is audited with its source (C-1c). Because all processes run as one user (§1.2), this is a policy against mistakes, not a security boundary. |
 | I-7 | P3 | Commands from a restricted control queue MAY be held for operator approval (`pinout ctl <target> approve <id>` / `deny <id>`) instead of being run at once. |
 | I-8 | P3 | `pinout mcp <target>` MAY run an MCP server over stdio exposing describe, status, object metrics, output taps and (allow-listed) control as tools, so any MCP-capable agent can attach to a running application. |
 
-**Dependency on libshr** (not a pinout requirement): a non-destructive **peek** at a queue's head item and a query of the **head item's age** (already tracked internally for expiry). Non-destructive iteration over a whole queue is not expected; live observation of queue contents uses taps (MP-9).
+**Dependency on libshr** (not a pinout requirement; provided as of libshr 0.20.0): a non-destructive **peek** at a queue's head item and a query of the **head item's age**. Non-destructive iteration over a whole queue is not expected; live observation of queue contents uses taps (MP-9).
 
 ### 2.11 Managed processes (MP)
 
@@ -435,8 +435,8 @@ The requirements below fill the remaining gaps.
 | BB-10 | P2 | The documentation MUST state that agents are not isolated: they run as the same user as pinout and can reach every object. The control allow-list (I-6) is a policy, not a security boundary. Agents that execute generated code need their own sandbox (containers remain a non-goal). |
 | BB-11 | P3 | A group MAY be given **read-only** access to a map, using libshr's read-only open. pinout passes the mode to the group (e.g. as a setting), and the group opens the map with it. |
 
-**Dependencies on libshr** (not pinout requirements; libshr will provide them
-before pinout's P2 work needs them):
+**Dependencies on libshr** (not pinout requirements; all are provided as of
+libshr 0.20.0):
 - **Map change notification.** A way to wait for changes to a map,
   preferably carrying the changed key, like `subscribe`/`listen` on queues.
   Agents wait on it instead of polling. Fan-out (BB-7) remains the way to
@@ -446,7 +446,7 @@ before pinout's P2 work needs them):
   agents find open tasks without a shared index key.
 - **Fail-when-full mode** for maps with a size limit, as an alternative to
   LRU eviction (BB-8).
-- **Read-only open** for maps (BB-11). `shr_map_open` takes no mode today.
+- **Read-only open** for maps (BB-11).
 
 ---
 

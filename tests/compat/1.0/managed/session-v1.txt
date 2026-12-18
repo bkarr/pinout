@@ -1,0 +1,50 @@
+# A session of one managed process (worker #0 of configs/surface.toml)
+# that speaks protocol version 1, as release 1.0 conducted it.
+#   <  a line the process wrote        >  a line pinout wrote
+#   !  a control command               +  time passing
+# The process declares a capability that version 1 does not know and
+# sends messages it does not define: all of them are ignored.
+
+! restart worker #0
+< hello 1 ready hold ping stop compress-zstd
+> welcome 1
+> setting input work_q_4242
+> setting output out_q_4242
+> setting level info
+> setting batch 50
+> settings-end
+< status warming up
+< ready
+< metric items=10 rate=2.5
+< frobnicate 1 2 3
+< checkpoint
+
+# A setting is changed and acknowledged; another is refused.
+! set worker #0 level=debug
+> set 1 level debug
+< ack 1
+! set worker #0 batch=10
+> set 2 batch 10
+< nack 2 too small
+
+# Liveness.
++ 10s
+> ping 3
+< pong 3
+
+# A queue tap: the writer is pointed at the tap queue.
+! tap out_q
+> set 4 output pinout_rt_compat_4242_1
+< ack 4
+
+# The ordered untap: hold, drain, switch back, release.
+! untap out_q
+> hold 5
+< ack 5
+> set 6 output out_q_4242
+< ack 6
+> release 7
+< ack 7
++ 10s
+> ping 8
+< pong 8

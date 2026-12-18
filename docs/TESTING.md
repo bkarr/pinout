@@ -1,6 +1,6 @@
 # pinout — Testing and Verification Plan
 
-Status: Draft 1 · 2026-12-12
+Status: Draft 2 · 2026-12-17
 Requirements: [REQUIREMENTS.md](REQUIREMENTS.md) ·
 Specification: [SPECIFICATION.md](SPECIFICATION.md) ·
 Design: [DESIGN.md](DESIGN.md) · Models: [../spec/](../spec/README.md)
@@ -10,6 +10,11 @@ as its specification says. It covers every layer, from the formal models to
 week-long soak runs. It refines REQUIREMENTS NF-8 to NF-8c and SPECIFICATION
 §16, and it uses the structure of DESIGN.md: a pure core (`pinout-core`), a
 runtime (`pinout`), and the libshr bindings (`libshr-sys`, `shr`).
+
+Draft 2 brings the plan into line with what has been built. Each section
+says what **exists** and what is still **planned**; a planned item is
+marked as such and has no code behind it yet. The gaps are also listed in
+one place, in PLAN.md §16.
 
 ---
 
@@ -62,16 +67,16 @@ runtime (`pinout`), and the libshr bindings (`libshr-sys`, `shr`).
 
 | Technique | Proves | Main tools | Section |
 |---|---|---|---|
-| Model checking | Protocol designs are safe in every interleaving | Quint, TLC | §5.1 |
-| Spec-driven unit tests | Each rule in the spec is implemented as written | `cargo test`, `insta`, `rstest` | §4 |
-| Property-based tests | Rules hold for generated inputs, not only chosen ones | `proptest`, `proptest-state-machine` | §6 |
-| Conformance tests | The code implements the models | Quint ITF traces, `xtask replay` | §5.2 |
-| Fuzzing | No input crashes, hangs or corrupts state | `cargo-fuzz` (libFuzzer), `arbitrary` | §7 |
-| FFI and `unsafe` checks | Bindings and OS calls are memory-safe | ASan, LSan, TSan, valgrind, layout tests | §9 |
-| Integration tests | Behaviour with real processes and objects | `pinout-testproc`, `assert_cmd` | §8 |
-| End-to-end, soak, chaos | Real applications, long runs, hostile conditions | example apps, fault injection | §10 |
-| Performance tests | NF-3, NF-4, NF-5, NF-5a budgets | `criterion`, scripted benchmarks | §11 |
-| Mutation testing | The tests can fail | `cargo-mutants`, model mutants | §12.2 |
+| Model checking | Protocol designs are safe in every interleaving | Quint, TLC (run by hand, not yet in CI) | §5.1 |
+| Spec-driven unit tests | Each rule in the spec is implemented as written | `cargo test`, `insta` | §4 |
+| Property-based tests | Rules hold for generated inputs, not only chosen ones | `proptest` | §6 |
+| Conformance tests | The code implements the models | Quint ITF traces, `cargo xtask replay`, `cargo xtask mutants` | §5.2 |
+| Fuzzing | No input crashes, hangs or corrupts state | `cargo-fuzz` (libFuzzer) | §7 |
+| FFI and `unsafe` checks | Bindings and OS calls are memory-safe | layout tests (built); ASan, LSan, TSan, valgrind, Miri (planned) | §9 |
+| Integration tests | Behaviour with real processes and objects | `pinout-testproc`, the `Run` harness | §8 |
+| End-to-end, soak, chaos | Real applications, long runs, hostile conditions | example apps, soak and chaos tests (built; soak and chaos run by hand) | §10 |
+| Performance tests | NF-3, NF-4, NF-5, NF-5a budgets | `#[ignore]`d measurements in the integration suite | §11 |
+| Mutation testing | The tests can fail | model mutants in the core (built); `cargo-mutants` (planned) | §12.2 |
 
 ---
 
@@ -80,69 +85,90 @@ runtime (`pinout`), and the libshr bindings (`libshr-sys`, `shr`).
 ### 3.1 Tagging
 
 Every test that verifies a requirement or a specification rule says so in
-a doc comment, in one fixed form:
+a doc comment directly above the test, in one fixed form:
+`/// verifies: P-8, P-8a, P-8c; spec: §7.5`. A range may be written
+`S-1 to S-4`; it is expanded in the order of the requirement tables.
 
-```rust
-/// verifies: P-8, P-8a, P-8c; spec: §7.5
-#[test]
-fn stop_runs_steps_in_order_and_skips_waits_after_exit() { ... }
-```
-
-Quint properties carry the same tag in a comment above the definition, and
-integration scenarios carry it in their scenario table (§8.3).
+Integration scenarios carry the tag on their test function, and name their
+scenario (`IT-06`) in the same doc comment (§8.3). The Quint files are not
+tagged; the conformance tests that replay their traces are (§5.2).
 
 ### 3.2 The matrix
 
-`cargo xtask trace`:
+`cargo xtask trace` (`xtask/src/main.rs`):
 
-1. reads every requirement ID and priority from REQUIREMENTS.md, and every
-   section number from SPECIFICATION.md;
-2. collects the `verifies:` tags from Rust tests, Quint files and scenario
-   tables;
-3. writes `target/trace/matrix.md` (requirement → tests) and
-   `target/trace/orphans.md` (tags that name no requirement, which are
-   errors);
-4. fails if a requirement due in the current milestone has no test. A
-   requirement is due if its priority is covered by the milestone (P1 from
-   M4, P2 from M6, and the milestone table of SPECIFICATION §17 for
-   anything earlier).
+1. reads every requirement ID and priority from the tables of
+   REQUIREMENTS.md;
+2. collects the `verifies:` tags from every Rust file in the repository;
+3. prints the matrix (requirement, priority, number of tagged tests), or
+   with `--missing` only the requirements with no test, then one summary
+   line per priority;
+4. fails on a tag that names no requirement, naming the tag and its
+   file;
+5. with `--require P1` (or `P2`) fails if a requirement of that priority,
+   or a more important one, has no test.
 
-A requirement that can only be verified by inspection, such as NF-2's limit
-on where `unsafe` may appear, carries an `inspect:` tag that names the
-check: for NF-2, the `unsafe` inventory of §9.4.
+`cargo xtask ci` runs it with `--require P2`, so a P1 or P2 requirement
+without a tagged test fails the gate. The state at this draft:
+
+| Priority | Tagged | Without a tagged test |
+|---|---|---|
+| P1 | 152 of 152 | none |
+| P2 | 98 of 98 | none |
+| P3 | 3 of 11 | SO-6c, P-6d, P-12a, C-7f, H-1, H-1a, H-5c, I-8 |
+
+Some of these tags are thin, because the requirement is about the
+project as a whole. The test tagged NF-1 asserts the platform it runs on
+(Linux, x86_64 or aarch64, kernel 5.3 or later), which so far has been
+x86_64 only. The test tagged NF-1a checks that the sources compile for
+the static musl target; no static binary has been linked or run. The
+tests tagged NF-8c are the layout tests that matter on aarch64, where
+they have never run. A tag says that a test exists, not that the
+requirement holds on every platform (PLAN.md §16.1).
+
+**Planned, not built:** writing the matrix and an orphan list to files
+under `target/trace/`; and an `inspect:` tag for a requirement
+that can only be verified by inspection, such as NF-2's limit on where
+`unsafe` may appear.
 
 ### 3.3 Spec coverage
 
-The same tool lists the specification sections that no test names.
-Sections that are pure description (the glossary, open questions) are
-excluded by a list in `xtask`. Every other uncovered section is reported in
-the nightly summary.
+**Planned, not built.** The same tool is to list the specification
+sections that no test names, excluding sections that are pure description
+(the glossary, open questions). Tests already carry the `spec:` half of
+the tag; the tool does not read it yet.
 
 ---
 
 ## 4. Specification-driven unit tests
 
 The specification is written as tables, grammars and algorithms, and each
-of those becomes a test suite. Test data that comes straight from a table
-in the specification lives in `tests/spec_tables/*.toml`, with a comment
-naming the table. Reviewers can then compare the two side by side.
+of those becomes a test suite. The test data is written in the tests
+themselves, next to the tag that names the specification section.
+(Draft 1 planned separate data files under `tests/spec_tables/`; they
+were not built, and the tables below say where each suite lives instead.)
+
+Unit tests sit in `#[cfg(test)]` modules beside the code. Tests of a
+crate's public behaviour sit in its `tests/` directory:
+`crates/shr/tests/`, `crates/pinout-core/tests/`, `crates/pinout/tests/`
+and `tests/testproc/tests/`.
 
 ### 4.1 From tables: decision-table tests
 
-| Spec source | Test suite | Technique |
+| Spec source | Where it is tested | Technique |
 |---|---|---|
-| §3.1 numbers, durations, sizes | `units.rs` | every unit, boundary (0, max, overflow), every malformed shape |
-| §3.3 to §3.7 key tables | `config_keys.rs` | each key: default, accepted type, rejected type, wrong-kind error (SO-6d) |
-| §4.3 kinds and levels | `levels.rs` | each kind × each `per` × each dependency level, with the expected level or error |
-| §4.8 built-ins | `builtins.rs` | name, level and value; `instance+spawn` legal only in check, action, step and liveness fields (NS-6a) |
-| §5.1 physical names | `naming.rs` | each object class, reserved prefixes, `_<pid>` splitting of ids that contain `_` |
-| §7.6 exit handling | `exit_decisions.rs` | **exhaustive** decision table (§4.2) |
-| §8.5 commands | `commands.rs` | each command's grammar, priority gate (P1 build rejects P2 commands), allow-list check (I-6) |
-| §8.7 signals | `signals.rs` | each signal × each app state |
-| §10.2 managed messages | `managed_proto.rs` | each message, each direction, capability checks |
-| §11.1 seed values | `seed_values.rs` | each row: input value → exact stored bytes and type |
-| §11.3 `pinout map` exit codes | `map_cli.rs` | each operation × outcome → exit code and output |
-| §15.1 exit codes | `exit_codes.rs` | each code reached by at least one test, through the CLI |
+| §3.1 numbers, durations, sizes | `crates/pinout-core/src/units.rs` (unit tests), `tests/props.rs` | every unit, boundaries, malformed shapes; round-trip properties |
+| §3.3 to §3.7 key tables | `crates/pinout-core/tests/config_keys.rs`, `tests/schema.rs` | defaults, accepted and rejected types, wrong-kind error (SO-6d); every key of the validator's table is in the JSON Schema and the reverse |
+| §4.3 kinds and levels, §4.8 built-ins | `crates/pinout-core/tests/variables.rs`, unit tests in `src/vars/` | kinds, `per`, dependency levels; built-ins and where `instance+spawn` values are legal (NS-6a) |
+| §5.1 physical names | unit tests in `crates/pinout-core/src/objects.rs` and `crates/pinout/src/discover.rs` | each object class, reserved prefix, `_<pid>` splitting of ids that contain `_` |
+| §7.6 exit handling | `crates/pinout-core/tests/core_props.rs` | **exhaustive** decision table (§4.2) |
+| §8.5 commands | unit tests in `crates/pinout-core/src/control/`, `tests/core_props.rs`, `tests/lifecycle.rs` | each command's grammar and round trip; allow-list check (I-6) |
+| §8.7 signals | `crates/pinout-core/tests/lifecycle.rs`; IT-19 | each signal in each application state |
+| §10.2 managed messages | `crates/pinout-core/tests/managed.rs`, `tests/proto_props.rs` | each message, each direction, capability checks |
+| §11.1 seed values | `crates/pinout-core/tests/board.rs` | each row: input value to exact stored bytes and type |
+| §11.3 `pinout map` exit codes | unit tests in `crates/pinout/src/mapcli.rs`; IT-28, IT-29 | each operation and outcome |
+| §12.5 status and describe | `crates/pinout-core/tests/observe.rs` | `insta` snapshots of both documents, as JSON and as text |
+| §15.1 exit codes | `crates/pinout/tests/cli.rs`, `crates/pinout/tests/list_clean.rs`, the IT scenarios | each code reached through the CLI |
 
 ### 4.2 Exhaustive decision tables
 
@@ -151,20 +177,20 @@ the test enumerates **every** combination, rather than picking examples.
 The exit-handling rule (§7.6) is the main one:
 
 ```
-inputs:  app state      { Starting, Running, Degraded, Stopping }
-         slot state     { Starting, OnReady, Ready, Stopping(any AfterStop) }
+inputs:  app phase      { Starting, Running, Stopping }
+         exited from    { Start, Ready, Stopping(one of 6 reasons) }
          slot intent    { Run, StoppedByCommand, Removing }
          restart policy { always, on-failure, never }
-         exit status    { 0, non-zero, signal, signal+core }
-         history        { below give_up_after, reaching it }
-output:  next slot state, effects (on-stop, backoff timer, abort, criticality)
+         exit status    { success, failure }
+output:  the exit decision: next slot state, backoff, abort
 ```
 
-The expected outputs are written once, in a reviewed table
-(`tests/spec_tables/exit_decisions.toml`, about 1,000 rows generated from a
-compact rule list, then checked by hand at the boundaries). The test runs
-the core on every row. The same technique covers selector resolution
-(§8.4), command merging (§8.6) and criticality (S-5, S-5a).
+That is 3 x 8 x 3 x 3 x 2 = 432 rows. The expected outputs are written
+once, as a first-match-wins rule list in the test
+(`the_exit_decision_matches_the_table_for_every_input` in
+`crates/pinout-core/tests/core_props.rs`), and the test runs the core's
+decision function on every row. The give-up history and criticality are
+separate functions with their own properties in the same file.
 
 ### 4.3 From grammars
 
@@ -173,8 +199,10 @@ line grammar (§8.2) and the selector grammar (§8.4) each get:
 
 - one positive test per production, and one negative test per way a
   production can fail;
-- every example written in the specification, extracted automatically
-  (§4.6);
+- the example config of the specification (§3.8), kept as
+  `examples/demo.toml` and validated by
+  `crates/pinout-core/tests/example.rs` (automatic extraction of every
+  example is planned, §4.6);
 - the documented edge cases: `$$`, a lone `$`, `.length` as the last
   segment, a table key named `length`, `/` and `%` on negative numbers
   (truncation toward zero), `i64::MIN / -1` (overflow error).
@@ -193,27 +221,34 @@ by step, with a test per branch:
 | Reload diff | §9 | each kind of object and group change; fingerprints change when a dependency changes (C-7c); rejected changes (C-7d) |
 | Tap and untap | §10.7 | each step, each refusal reason (MP-9a), revert on `nack` |
 | Finish condition | §11.4 | all-exited, with failures, stopped-by-command, never launched |
-| Lock | §13.7 | each branch of the link-count algorithm, including a stale lock on this host |
+| Lock (planned: the lock is P3 and not built) | §13.7 | each branch of the link-count algorithm, including a stale lock on this host |
 
 ### 4.5 Diagnostics
 
 Every diagnostic `code` in `pinout-core` (DESIGN §5.2) has at least one
-negative config that produces it. The test `every_code_is_tested` walks the
-`CODES` table and fails on any code that no fixture triggers. Diagnostics
-are snapshotted with `insta`, in the plain `file:line:col: path: message`
-form, so a change in wording or position shows up in review (CFG-2,
-CFG-2a). A further test checks that a config with *n* independent errors
+negative config that produces it. The test `every_code_is_tested`
+(`crates/pinout-core/tests/diagnostics.rs`) walks the `CODES` table and
+fails on any code that no fixture triggers. Diagnostics are snapshotted
+with `insta`, in the plain `file:line:col: path: message` form, so a
+change in wording or position shows up in review (CFG-2, CFG-2a). A further test checks that a config with *n* independent errors
 reports all *n* (CFG-2a).
 
 ### 4.6 Executable documentation
 
-`cargo xtask doc-examples` extracts every fenced `toml` block from
-SPECIFICATION.md, ARCHITECTURE.md, README.md and the user guide, and runs
-`pinout check` on each. A block is a full config, a fragment that is
-completed from a named skeleton (marked with an HTML comment above it), or
-deliberately invalid (marked `<!-- expect-error: code -->`). It does the
-same for `pinout …` command lines in `sh` blocks, checking only that they
-parse. So the documents can't drift from the implementation.
+**Built:** the shipped examples are tested as they stand.
+`examples/demo.toml` (the config of SPECIFICATION §3.8) and
+`examples/board.toml` are validated by
+`crates/pinout-core/tests/example.rs`; `examples/quotes/app.toml` and
+`examples/board/app.toml` are run end to end (§10.1). The config
+reference is generated from the validator's key table
+(`cargo xtask gen-reference`), and `crates/pinout-core/tests/schema.rs`
+checks that table against the validator, so the reference can't drift.
+
+**Planned, not built:** `cargo xtask doc-examples`, which would extract
+every fenced `toml` block from SPECIFICATION.md, ARCHITECTURE.md and
+README.md and run `pinout check` on each (a full config, a fragment
+completed from a named skeleton, or a block marked as deliberately
+invalid), and check that `pinout ...` command lines in `sh` blocks parse.
 
 ---
 
@@ -224,11 +259,16 @@ parse. So the documents can't drift from the implementation.
 The Quint models in `spec/` are checked as described in
 [spec/README.md](../spec/README.md):
 
-| Model | Protocol | Checked in CI |
-|---|---|---|
-| `lifecycle.qnt` | application, stage and slot lifecycles, scheduling, shutdown | small configurations every PR; all configurations nightly |
-| `reload.qnt` | reload with rolling restart, scaling, objects, queued reloads | as above |
-| `tap.qnt` | tap and untap with writers, tee, restarts, hold and no-hold | as above |
+| Model | Protocol |
+|---|---|
+| `lifecycle.qnt` | application, stage and slot lifecycles, scheduling, shutdown |
+| `reload.qnt` | reload with rolling restart, scaling, objects, queued reloads |
+| `tap.qnt` | tap and untap with writers, tee, restarts, hold and no-hold |
+
+The models are checked by hand with the commands of spec/README.md. A CI
+job for them (small configurations on every pull request, all
+configurations nightly) is planned: neither `cargo xtask ci` nor the
+workflow runs Quint today.
 
 Each model also keeps:
 
@@ -236,12 +276,13 @@ Each model also keeps:
   show that the interesting states are reachable, so an invariant can't
   pass vacuously;
 - **mutants**: deliberate design errors that must each violate an
-  invariant. The CI job runs them and fails if a mutant passes.
+  invariant. Their twins in the code are checked by
+  `cargo xtask mutants` (§5.2).
 
 **When the design changes.** A change to a modelled protocol (§6, §7.5 to
 §7.7, §8.6, §9, §10.3, §10.7) must update the model in the same pull
-request. The pull-request template asks the question, and review checks
-it.
+request, and review checks it. (A pull-request template that asks the
+question is planned.)
 
 **Candidates for new models**, if a defect or a design change shows the
 need: the managed settings exchange on its own (outstanding messages,
@@ -250,37 +291,96 @@ timeouts, relaunch), and the reply-queue protocol of `ctl`.
 ### 5.2 Conformance of the code with the models
 
 The models only help if the code implements them. Three mechanisms tie the
-two together (DESIGN §15.3):
+two together (DESIGN §15.3). All three are built, for all three models.
 
 1. **Invariants in Rust.** Every model invariant has a Rust function with
-   the same name over `Core` (`atMostOneLive`, `noLaunchWhileStopping`,
-   `minReadyKept`, `fifoPerWriter`, and so on). In test builds, the core
-   harness calls all of them after every event, in every test. So every
-   core test is also an invariant test.
-2. **Trace replay.** `quint run --mbt --out-itf` produces random
-   executions of each model. `cargo xtask replay` maps each model action to
-   core events, runs them, and after each step compares the core's
-   `abstract_state()` with the trace's state. The mapping for each model
-   lives in `tests/conformance/<model>.rs`.
-   - Every PR replays a fixed set of 200 seeds per model.
-   - Nightly runs 5,000 fresh seeds per model. A failing seed is saved to
-     `tests/conformance/regressions/` and replayed from then on.
+   the same name over `Core`, in `crates/pinout-core/src/conform.rs`
+   (lifecycle), `src/conform/reload.rs` and `src/conform/tap.rs`. The core
+   harness (`pinout_core::testing::Harness`) checks them after every
+   event, in every test, so every core test is also an invariant test.
+
+   | Model | Invariants | Notes |
+   |---|---|---|
+   | lifecycle | 14 from the model (`atMostOneLive`, `noLaunchWhileStopping`, `giveUpBound`, ...) and 3 of the code that the model has no variables for (`noDuplicateOps`, `shutdownDropsOps`, `countersConsistent`) | |
+   | reload | 11 (`objectsForLive`, `batchBound`, `minReadyKept`, `slotsKept`, `converged`, ...) | checked together with the lifecycle ones |
+   | tap | 8 (`noDuplicates`, `fifoPerWriter`, `copyOrdered`, `conservation`, `noStranded`, ...) | need the simulated writers, tee and consumer of `conform/tap.rs`; `fifoPerWriter` is not required after an unordered untap (MP-9c) |
+
+2. **Trace replay.** `quint run --mbt --out-itf` produces executions of
+   each model as ITF traces. The conformance test
+   (`crates/pinout-core/tests/conformance/`, one mapping per model in
+   `lifecycle.rs`, `reload.rs` and `tap.rs`) maps each model action to
+   core events, runs them, and after every step compares the core's
+   abstract state with the trace's state.
+
+   - **Guided generation.** Plain random simulation of a model's `step`
+     mostly ends in an early crash or shutdown, so few traces reach the
+     interesting states. `xtask` therefore writes a wrapper module beside a
+     copy of the model, with a *guided* step: the same actions of the same
+     model, chosen with a bias towards getting the application up and then
+     exercising commands, faults, reloads and taps. Every guided trace is
+     a trace of the model. The reload wrapper also takes `destroyObj` only
+     when no exit is waiting to be reported, because the core learns of a
+     death only from the exit event.
+   - **The fixed set** lives in
+     `crates/pinout-core/tests/conformance/traces/` and is replayed by
+     `cargo test` on every run: 24 traces per model configuration, chosen
+     from 400 samples per configuration as distinct traces, the longest
+     half plus an even spread of the rest.
+
+     | Model | Configurations | Fixed traces |
+     |---|---|---|
+     | lifecycle | `lc_one`, `lc_stages`, `lc_critical`, `lc_never`, `lc_wide` | 120 |
+     | reload | `rl_change`, `rl_two`, `rl_roll`, `rl_cmds`, `rl_full` | 120, plus 4 pinned traces in `crates/pinout-core/tests/conformance/traces/reload/pinned/` |
+     | tap | `tap_small`, `tap_hold`, `tap_nohold`, `tap_restarts`, `tap_3w`, `tap_2w3i` | 144 |
+
+     The pinned reload traces reach two situations that random samples
+     rarely do, and the test fails if none of them does: the backoff of a
+     slot that has left the configuration firing, and the destroy step
+     being reached while a live process still uses an object to destroy.
+     `rl_cmds` is `rl_roll` with two operator commands; with one command
+     the model's `startCmd` action is never enabled.
+   - `cargo xtask replay` replays the fixed set. `cargo xtask replay
+     --regen` rebuilds it (needs `quint`; `--samples`, `--keep` and
+     `--seed` change the defaults). `cargo xtask replay --fresh <n>`
+     generates `n` new traces per configuration under `target/` with a
+     seed taken from the clock (printed, and settable with `--seed`) and
+     replays them.
+   - **Planned:** a nightly run of fresh traces, and saving a failing
+     trace into the fixed set automatically. Today a failing fresh trace
+     is copied into the fixed set by hand (the pinned traces came about
+     that way).
 3. **Mutant parity.** Each model mutant is re-created in the core behind
-   `cfg(mutant = "…")`. CI builds each one and checks that the
-   conformance tests fail. A surviving mutant means the mapping has lost
-   coverage, and it fails the nightly job.
+   `cfg(mutant = "...")`. `cargo xtask mutants` builds the core with each
+   one switched on and runs the conformance, lifecycle, property, reload,
+   managed and tap tests; a mutant is caught if any of them fails. There
+   are 19: 8 for lifecycle, 8 for reload, 3 for tap. Two are marked
+   harmless in the model (`exit_in_shutdown_follows_policy`,
+   `roll_before_removed_exit`): the model has a second rule that covers
+   for them, so a survivor is reported but is not an error. At the last
+   run every mutant was caught. The command is run by hand; it is not
+   part of `cargo xtask ci`, which replays the fixed traces only (`cargo
+   xtask replay` without arguments).
 
 **Coverage of the mapping.** The replay records which model actions it
-executed. If some action never appears across the fixed seeds, the job
-fails, so a seed set can't quietly stop exercising part of a model.
+executed. If some action never appears across the fixed traces of a
+model, or a configuration has no fixed trace, the test fails, so the
+fixed set can't quietly stop exercising part of a model.
 
 ---
 
 ## 6. Property-based testing
 
-`proptest` runs with 256 cases per property in the PR gate, and 100,000
-nightly with a fresh seed. Failures are minimised automatically, and the
-minimised case is committed to `proptest-regressions/`.
+`proptest` runs with its default of 256 cases per property (512 for the
+stateful property of §6.2; `PINOUT_CORE_CASES` raises that for a longer
+run). Failures are minimised automatically, and the minimised case is
+committed beside the test (`crates/pinout-core/tests/core_props.proptest-regressions`).
+A nightly run with 100,000 cases and a fresh seed is planned.
+
+The properties live in `crates/pinout-core/tests/props.rs` (templates,
+expressions, units, variables, levels, validation), `tests/core_props.rs`
+(control lines, backoff, give-up, criticality, the stateful property) and
+`tests/proto_props.rs` (managed protocol). The table marks the rows that
+are not written as properties yet.
 
 ### 6.1 Properties by area
 
@@ -292,35 +392,36 @@ minimised case is committed to `proptest-regressions/`.
 | Variables | counter draws never repeat within an application instance, across any sequence of slot creations, deletions and restarts; a dry run leaves draws unchanged; pins survive any number of restarts | NS-3b, CFG-10, P-9c |
 | Levels | computed level ≥ level of every dependency; adding a dependency never lowers a level | NS-7b |
 | Control lines | parse(render(cmd)) = cmd for every command, with percent-encoding of arbitrary values; any line over 4 KiB or invalid UTF-8 is rejected, never mis-parsed | C-1a |
-| Selectors | resolution returns a subset of live, non-tool slots; `*` returns all of them; a pid matches only the current generation | C-1b |
-| Scheduler | per slot, operations complete in arrival order; a duplicate of current or last pending is never queued twice; shutdown leaves no pending operation | C-3, C-3a, C-3b, C-3c |
+| Selectors (planned as a property; covered by unit tests in `control/select.rs` and by §6.2) | resolution returns a subset of live, non-tool slots; `*` returns all of them; a pid matches only the current generation | C-1b |
+| Scheduler (checked through the stateful property and the code invariants `noDuplicateOps`, `shutdownDropsOps`) | per slot, operations complete in arrival order; a duplicate of current or last pending is never queued twice; shutdown leaves no pending operation | C-3, C-3a, C-3b, C-3c |
 | Backoff | delays are non-decreasing in k and never exceed `backoff_max`; the history never holds events older than the window | S-4, S-4a |
-| Reload diff | diff(a, a) is empty; diff is symmetric in added and removed; fingerprints are equal iff group-level renderings are equal | C-7c |
-| Seeds and snapshots | for any map contents, snapshot then reseed gives byte-identical entries; compact JSON of a table is canonical (same bytes for equal tables) | BB-1, BB-2 |
-| Manifest | read(write(m)) = m; a manifest with unknown line types is still readable (forward compatibility) | §5.5 |
+| Reload diff (planned as a property; covered by unit tests in `reload/diff.rs`, `reload/fingerprint.rs` and `tests/reload.rs`) | diff(a, a) is empty; diff is symmetric in added and removed; fingerprints are equal iff group-level renderings are equal | C-7c |
+| Seeds and snapshots (planned as a property; covered by `tests/board.rs` and the `seed_file` and `snapshot` fuzz targets) | for any map contents, snapshot then reseed gives byte-identical entries; compact JSON of a table is canonical (same bytes for equal tables) | BB-1, BB-2 |
+| Manifest (covered by unit tests in `objects/manifest.rs` and the `manifest` fuzz target) | read(write(m)) = m; a manifest with unknown line types is still readable (forward compatibility) | §5.5 |
 | Managed protocol | parse(render(msg)) = msg; lines over 16 KiB are rejected; the rate limiter never passes more than 50 per second | MP-1, MP-6 |
-| Output splitting | concatenating emitted pieces gives back the input bytes, for any chunking of the stream; no piece exceeds 64 KiB | O-2b |
+| Output splitting (covered by unit tests in `observe/output.rs`) | concatenating emitted pieces gives back the input bytes, for any chunking of the stream; no piece exceeds 64 KiB | O-2b |
 
 ### 6.2 Stateful properties of the core
 
-`proptest-state-machine` drives `pinout-core` with random sequences of
-events: commands, exits (with current and stale generations), check
-results, timer firings (including cancelled ones), signals and reloads,
-against a configuration drawn from a generator of small, valid
-applications. After each event it checks:
+`random_events_keep_every_invariant_and_shutdown_completes` in
+`crates/pinout-core/tests/core_props.rs` drives the core, through the
+harness, with random sequences of steps: commands, crashes, check
+results, time advances, signals, reloads to variant configurations, and
+whatever a managed process may say or fail to say. The configuration is
+drawn from a fixed list of small applications. (It is written with plain
+`proptest` strategies; `proptest-state-machine` is not used.) After each
+event the harness checks:
 
-- every model invariant (§5.2);
-- no panic, and no effect that names a slot that doesn't exist;
-- the effects are consistent with the state: no `Start` for a slot whose
-  previous generation is alive (P-10c), and no `Start` at all once
-  shutdown has begun;
-- liveness under fairness: if the generator stops sending commands and
-  every start succeeds, the core reaches `Running` or exits. This is
-  checked by running the "everything succeeds" responder to quiescence.
+- every invariant of §5.2, including the reload ones, and the tap ones
+  from the first tap on;
+- no panic;
+- that a shutdown requested at the end always completes: the application
+  exits and nothing is left pending.
 
 This covers configurations and event mixes that the models abstract away,
-such as larger groups, several stages and real templates. The models cover
-exhaustiveness at small scale.
+such as several stages, managed groups and real templates. The models
+cover exhaustiveness at small scale. The `core_events` fuzz target (§7.1)
+runs the same kind of sequence under coverage guidance.
 
 ---
 
@@ -328,39 +429,38 @@ exhaustiveness at small scale.
 
 ### 7.1 Targets
 
-Fuzz targets live in `fuzz/` (`cargo-fuzz`, libFuzzer). Each target asserts
-"no panic, no hang (1 s per input), no unbounded memory (256 MiB)", plus the
-oracle listed.
+Fuzz targets live in `fuzz/` (`cargo-fuzz`, libFuzzer), a package outside
+the workspace because fuzzing needs a nightly toolchain and its own lock
+file. Each target asserts no panic, plus the oracle listed. Run one with
+`cargo +nightly fuzz run <target> fuzz/seeds/<target>`.
 
-| Target | Input | Oracle beyond no-crash |
-|---|---|---|
-| `config` | arbitrary bytes as a TOML config | diagnostics are well-formed (valid spans inside the input) |
-| `config_structured` | `arbitrary`-generated config ASTs, printed as TOML | a config that validates also renders every template in a dry run |
-| `template` | template text | render with a fixed scope never panics; parse/print round trip |
-| `expr` | expression text | agrees with the reference evaluator |
-| `control_line` | one control queue item (bytes) | accepted lines round-trip through render |
-| `managed_line` | one fd 3 line | unknown verbs are ignored, never fatal |
-| `seed_file` | TOML or JSON seed file | entries convert per the §11.1 table |
-| `snapshot` | snapshot JSON | read then write is byte-identical for valid inputs |
-| `manifest` | manifest text | `clean` planning never selects a name outside the manifest or the fallback rule |
-| `http_request` | raw HTTP request bytes | only `/health`, `/status`, `/describe` succeed; headers over 8 KiB are refused |
-| `core_events` | `arbitrary` sequence of core events for a fixed app | all invariants hold (as §6.2, but guided by coverage) |
-| `tee_items` | sequence of items with arbitrary types and vector layouts | output items are identical to input items, in order (real `/dev/shm`) |
+| Target | Input | Oracle beyond no-crash | Status |
+|---|---|---|---|
+| `config` | arbitrary bytes as a TOML config | diagnostics are well-formed (valid spans inside the input) | built |
+| `template` | template text | render with a fixed scope never panics; parse/print round trip | built |
+| `expr` | expression text | agrees with the reference evaluator | built |
+| `control_line` | one control queue item (bytes) | accepted lines round-trip through render | built |
+| `core_events` | a sequence of core events for a fixed app | all invariants hold (as §6.2, but guided by coverage) | built |
+| `manifest` | manifest text | what parses renders to a text that parses the same; cleanup only names objects the manifest lists as its own to destroy, each once, control queues last | built |
+| `seed_file` | TOML or JSON seed file | what a file gives can be written as a snapshot that gives the same entries again | built |
+| `snapshot` | snapshot JSON | what reads is written back to a text that reads the same, and writing again changes no byte | built |
+| `http_request` | raw HTTP request bytes | every request gets a route; the document routes are reached only by `GET` or `HEAD` of their exact path | built |
+| `config_structured` | generated config trees, printed as TOML | a config that validates also renders every template in a dry run | planned |
+| `managed_line` | one fd 3 line | unknown verbs are ignored, never fatal | built |
+| `tee_items` | sequence of items with arbitrary types and vector layouts | output items are identical to input items, in order (real `/dev/shm`) | built |
 
 ### 7.2 Corpus and schedule
 
-- **Seed corpus**: every config and fragment in the documents and tests,
-  every control line in the spec, the testproc's managed transcripts, and
-  snapshots from integration runs.
-- **PR gate**: each target runs for 60 s, to catch obvious regressions in
-  parsers touched by the PR.
-- **Nightly**: each target runs for 1 hour with ASan, and the corpus is
-  merged and kept in a separate repository to stay small.
-- **Crashes** become regression tests: the minimised input goes into
-  `tests/fuzz_regressions/<target>/`, and a unit test replays all of them on
-  every PR.
-- **Coverage reports** for the fuzz corpus are generated weekly, to find
-  parser branches the corpus never reaches.
+- **Seed corpus (built):** `fuzz/seeds/<target>/` holds a few hand-picked
+  inputs per target (the example configs, sample control lines, seed
+  files, snapshots, manifests and HTTP requests). libFuzzer's working
+  corpus (`fuzz/corpus/`) and crash artifacts (`fuzz/artifacts/`) are
+  local and not kept in the repository.
+- **Schedule (planned):** fuzzing is run by hand today. Planned: 60 s per
+  target in the pull-request gate, 1 hour per target nightly with ASan,
+  and weekly coverage reports for the corpus.
+- **Crashes (planned):** a directory of minimised crash inputs per
+  target, replayed by a unit test on every run.
 
 ---
 
@@ -370,68 +470,88 @@ oracle listed.
 
 Integration tests run the real `pinout` binary against real libshr objects
 in `/dev/shm`, with `pinout-testproc` playing every kind of component.
+They are the test target `it` of the `pinout` crate
+(`crates/pinout/tests/it/`): `harness.rs` holds the `Run` helper,
+`main.rs` and `more.rs` the P1 scenarios, `p2.rs` and `p2b.rs` the P2
+ones, `examples.rs` the example applications (§10.1) and `perf.rs` the
+measurements of §11. They are ordinary tests, not `#[ignore]`d: `cargo
+test` runs them. Only the performance measurements are ignored by
+default.
 
-- **Isolation.** Each test gets a unique app id (`t_<test>_<rand>`), a
-  `tempfile` working directory, and its own object names. Tests run in
-  parallel.
+- **Isolation.** Each test gets a unique app id, a `tempfile` working
+  directory, and its own object names. Tests run in parallel.
 - **Waiting.** The harness reads pinout's JSON log through a pipe, and
-  `run.wait_for(event, timeout)` waits for a matching record. There are no
-  fixed sleeps. Timeouts are generous (10× the expected time) and only
-  bound failures.
-- **Leak check.** After every test, the harness checks that no `/dev/shm`
-  name of the test's app id remains and no process with its
-  `PINOUT_INSTANCE` value is alive. A leak fails the test, even if the test
-  itself passed (NF-7).
-- **Teardown.** If a test fails or panics, a drop guard SIGKILLs pinout
-  and runs `pinout clean --force`, so a failure never affects later tests.
+  `run.wait_for(what, predicate)` waits for a matching record. There are
+  no fixed sleeps. The timeout (30 s) only bounds how long a failure
+  takes.
+- **Leak check.** When a `Run` is dropped after pinout has exited, the
+  harness checks that no `/dev/shm` name of the test's app id remains and
+  no process with its `PINOUT_INSTANCE` value is alive. A leak fails the
+  test, even if the test itself passed (NF-7).
+- **Teardown.** If pinout is still running when the `Run` is dropped (a
+  failed or panicking test), the drop guard kills it and runs `pinout
+  clean --force`, so a failure never affects later tests.
 - **Time control.** Backoff, give-up and timeout values in test configs are
   scaled down (milliseconds), so timing scenarios run in seconds.
+- **Fault hooks.** A debug build of pinout reads a few `PINOUT_FAULT_*`
+  environment variables that let a test provoke what it cannot cause
+  from outside: a supervisor panic (the emergency cleanup of
+  SPECIFICATION §15.2), an unwritable shared-memory directory, and
+  stand-in syslog and journald sockets. A release build ignores them.
 
 ### 8.2 `pinout-testproc`
 
-One helper binary, configured by flags and by a script on stdin, so a test
-can change its behaviour while it runs:
+One helper binary (`tests/testproc/`), configured by flags. The harness
+builds it on first use; `PINOUT_TESTPROC` names a prebuilt one instead.
 
-| Capability | Flags |
-|---|---|
-| Exit, crash, core dump | `--exit-code`, `--crash-after`, `--abort` |
-| Hang, ignore signals | `--hang`, `--ignore-term`, `--block-signals` |
-| Slow or failed readiness | `--ready-after` (opens a port, or sends `ready` when managed), `--never-ready` |
-| Flood output | `--flood-lines`, `--line-length` |
-| Children | `--fork-children n` (for process-group kills), `--daemonize-child` (escapes the group: tests the limits of P-14) |
-| Queues | `--write-seq <q>` writes sequence-numbered items tagged with its id; `--read-check <q>` reads and verifies per-writer order, no loss, no duplicates |
-| Maps | `--map-claim <map>` claims tasks with compare-and-swap |
-| Control | `--send-command <q> <cmd>` |
-| Managed | `--managed` speaks §10, records every setting, hold and release to a log, and supports `--nack`, `--slow-ack`, `--no-cap hold` |
-| Environment | `--dump-env <file>`, `--dump-limits <file>` |
+| Capability | Flags | Status |
+|---|---|---|
+| Exit, crash | `--exit-code`, `--crash-after`, `--run-for` | built |
+| Hang, ignore signals | `--hang`, `--ignore-term` | built |
+| Slow readiness | `--ready-after` with `--ready-file` or `--ready-port` | built |
+| Flood output | `--flood-lines`, `--line-length` | built |
+| Children | `--fork-child` (for process-group kills) | built |
+| Queues | `--produce <q> <n> <prefix>`, `--relay <in> <out> <tag>`, `--sink <q> <file>` | built |
+| Control | `--send-command <q> <cmd>` | built |
+| Environment | `--print-env`, `--print-limits`, `--write-pid <file>`, `--echo-stdin-eof` | built |
+| Managed | `--managed`: speak SPECIFICATION §10, record every setting, hold and release, with switches to `nack`, answer slowly or leave out a capability | built |
+| Core dump, blocked signals, a child that leaves the group | `--abort`, `--block-signals`, `--daemonize-child` | planned |
+| Sequence-checked queue traffic | `--write-seq <q>`, `--read-check <q>` (per-writer order, no loss, no duplicates) | built |
+| Maps | `--map-claim <map>`; the board example claims tasks through `pinout map` from shell scripts instead | planned |
 
 ### 8.3 Scenario catalogue
 
-Each scenario is one test function, and the table is also the trace source
-(§3). The NF-8a scenarios are marked ★.
+Each scenario is one test function, named `it_NN_...`, with its
+`verifies:` tag (§3). The NF-8a scenarios are marked `*`. Every scenario
+exists. IT-24 is thirteen test functions, IT-25 and IT-26 one each, in
+`crates/pinout/tests/it/m6.rs`. The same file has scenarios without a
+catalogue number for output taps, tool groups and group control queues;
+their logic is also covered without processes by
+`crates/pinout-core/tests/managed.rs`, `tests/tap.rs`, `tests/observe.rs`
+and the tap conformance traces.
 
 | ID | Scenario | Verifies |
 |---|---|---|
-| IT-01 ★ | Three stages start in order; each waits for the previous to be ready; shutdown in reverse | ST-2, ST-3 |
-| IT-02 ★ | Crash, restart with backoff timings within tolerance; give-up after N in window | S-1, S-2, S-4, S-4a |
-| IT-03 ★ | Critical group failure shuts down with exit 2; `min_ready` threshold | S-5, S-5a |
+| IT-01 * | Three stages start in order; each waits for the previous to be ready; shutdown in reverse | ST-2, ST-3 |
+| IT-02 * | Crash, restart with backoff timings within tolerance; give-up after N in window | S-1, S-2, S-4, S-4a |
+| IT-03 * | Critical group failure shuts down with exit 2; `min_ready` threshold | S-5, S-5a |
 | IT-04 | Non-critical failure → degraded; `/health` 503; recovery → 200 | S-5b, O-4, O-4a |
-| IT-05 ★ | Rolling restart in batches; next batch waits for ready | P-9, P-9a |
-| IT-06 ★ | Stop steps in order; `--ignore-term` escalates to SIGKILL after grace | P-8, P-8a, P-10 |
-| IT-07 ★ | Failure in stage 2 at startup: stage 1 stopped, all objects destroyed, exit 2 | S-6, SO-4a |
-| IT-08 ★ | Orphans: `sh -c` wrapper and forked children all killed by group signal; pinout killed → children get `death_signal` | P-14, P-15 |
-| IT-09 ★ | `kill -9` pinout; `pinout clean` removes processes and objects; second clean is a no-op | NF-7a, CLI-1d |
-| IT-10 | Pid reuse: a stopped leader's pid is reused by an unrelated process; pinout never signals it | P-10a |
+| IT-05 * | Rolling restart in batches; next batch waits for ready | P-9, P-9a |
+| IT-06 * | Stop steps in order; `--ignore-term` escalates to SIGKILL after grace | P-8, P-8a, P-10 |
+| IT-07 * | Failure in stage 2 at startup: stage 1 stopped, all objects destroyed, exit 2 | S-6, SO-4a |
+| IT-08 * | Orphans: `sh -c` wrapper and forked children all killed by group signal; pinout killed → children get `death_signal` | P-14, P-15 |
+| IT-09 * | `kill -9` pinout; `pinout clean` removes processes and objects; second clean is a no-op | NF-7a, CLI-1d |
+| IT-10 | Pid reuse: a stopped leader's pid is reused by an unrelated process; pinout never signals it. The bystander half needs the kernel to let the test choose a pid; where it does not, that half is skipped and only the slot's behaviour is checked | P-10a |
 | IT-11 | No relaunch before exit: restart of a slow-to-exit process never overlaps | P-10c |
 | IT-12 | Pre-check failure and retries; ready-check timeout per attempt | P-5, P-6, P-6b |
 | IT-13 | On-ready queue message written with the right fields; required action failure fails the start | P-7, P-7d |
 | IT-14 | Variables: per-instance ports, pinned across restarts; command-line override | NS-3, P-9c, CFG-6 |
 | IT-15 | Environment: `inherit_env` modes, `PINOUT_*` markers, limits and nice applied | P-11, P-11a, P-12, P-15a |
 | IT-16 | Output flood: pinout keeps reading, drops are counted and reported, the child never blocks | O-2, O-2c |
-| IT-17 ★ | Control commands from a process via the control queue; merging of duplicates | C-1, C-3b |
+| IT-17 * | Control commands from a process via the control queue; merging of duplicates | C-1, C-3b |
 | IT-18 | Concurrency: a 90 s stop of one group doesn't delay a command for another (< 50 ms) | C-3, NF-3 |
-| IT-19 | Signals: TERM → shutdown; second TERM → escalate; HUP → reload (P2) | C-6, C-6a |
-| IT-20 | Two instances of one app run side by side; `list` and `<app>:<pid>` targeting | G7, CLI-1g |
+| IT-19 | Signals: TERM → shutdown; INT during startup → abort; second signal → escalate; HUP stops nothing | C-6, C-6a, C-6b |
+| IT-20 | Two instances of one app run side by side; `list` and `<app>:<pid>` targeting | SO-3a, CLI-1g, CLI-1c |
 | IT-21 | `ctl` replies: accepted and done; timeouts; wrong target exit 4 | CLI-1h |
 | IT-22 | Reload: each kind of diff applied; `min_ready` kept during roll; queued reload | C-7 to C-7h |
 | IT-23 | Scale up and down; counters never reuse values; `max_instances` refusal | S-9, S-9a, BB-6 |
@@ -439,7 +559,7 @@ Each scenario is one test function, and the table is also the trace source
 | IT-25 | Tap and untap under load with three sequence writers; reader verifies order and completeness; a writer restarts mid-tap | MP-9, MP-9a, MP-4 |
 | IT-26 | Unordered untap: no loss or duplicates, reordering allowed | MP-9c |
 | IT-27 | Fan-out: blocking and lossy outputs, drops counted, order per output | BB-7 |
-| IT-28 | Blackboard run: seed, agents claim tasks by CAS, finish condition, snapshot; reseed from snapshot | BB-1 to BB-5 |
+| IT-28 | Blackboard run (the board example, §10.1): seed, agents claim tasks by CAS, finish condition, snapshot; reseed from snapshot | BB-1 to BB-5 |
 | IT-29 | `pinout map` access guard inside and outside the app; `--no-guard` | BB-3, BB-3a |
 | IT-30 | Jobs: fixed rate, overlap skipped, timeout kill; watches trigger reload after settle | H-5, H-6 |
 | IT-31 | Daemon mode and pid file; systemd notify socket messages and watchdog | H-7, H-8 |
@@ -448,11 +568,25 @@ Each scenario is one test function, and the table is also the trace source
 | IT-34 | Object name already exists: exit 3, nothing else created | SO-2b, SO-4a |
 | IT-35 | 500 instances and 100 objects start, run and stop cleanly | NF-5 |
 
+Further tests in the same target have no catalogue number: the emergency
+cleanup after a supervisor panic (`more.rs`), `run --clean-stale`
+(`p2b.rs`), and others named by what they verify.
+
 ### 8.4 CLI tests
 
-`assert_cmd` tests for every subcommand: usage errors (exit 64), `--help`
-output snapshotted with `insta` (NF-9), JSON output validated against its
-JSON schema (O-5, I-1), and each exit code of §15.1.
+`crates/pinout/tests/cli.rs` and `crates/pinout/tests/list_clean.rs` run
+the binary with `std::process::Command`, and
+`crates/pinout/tests/systemd_units.rs` checks the example units of
+`examples/systemd/` (H-8a): `check` and its flags, usage
+errors (exit 64), every subcommand of the synopsis, `schema`, the format
+guard (X-3), `list`, `clean` with and without a manifest, ambiguous and
+malformed targets. `crates/pinout-core/tests/schema.rs` validates configs
+against the generated JSON Schema.
+
+**Planned:** snapshots of each `--help` text (NF-9), and validating the
+status and describe documents against a published JSON Schema (O-5, I-1).
+Their shape is pinned today by the `insta` snapshots of
+`crates/pinout-core/tests/observe.rs`.
 
 ---
 
@@ -460,13 +594,18 @@ JSON schema (O-5, I-1), and each exit code of §15.1.
 
 ### 9.1 Layout and ABI
 
-- `size_of` and field offsets of `sh_vec_s`, `sq_item_s` and `sm_item_s`
-  asserted on every target, against values a small C program prints in
-  `build.rs` (catches the x86_64 pad, DESIGN §3).
-- The CI `bindgen` job diffs hand-written declarations against generated
-  ones.
+- **Built:** unit tests in `crates/libshr-sys/src/lib.rs` assert the
+  size, alignment and field offsets of `sh_vec_s`, `sq_item_s` and
+  `sm_item_s`, with the x86_64 pad under `cfg(target_arch)` (DESIGN §3),
+  and that the version and the optional symbols found at build time are
+  the ones the library has. The expected values are written in the test;
+  they are not yet compared with what a C compiler prints.
+- **Not built:** a `bindgen` feature and a job that diffs the hand-written
+  declarations against generated ones.
 
 ### 9.2 Sanitizers and checkers
+
+None of these jobs exists yet; all are planned.
 
 | Tool | Runs on | Catches |
 |---|---|---|
@@ -478,20 +617,29 @@ JSON schema (O-5, I-1), and each exit code of §15.1.
 
 ### 9.3 Spawn safety
 
-- A stress test spawns 1,000 children while other threads allocate and log
-  heavily, to expose a `pre_exec` closure that allocates or takes a lock.
-- A test checks the `PR_SET_PDEATHSIG` race: pinout is killed between
-  `fork` and `exec`, and the child must exit, not run orphaned.
-- Every `unsafe` block is listed by `cargo xtask unsafe-inventory`. A new
-  block fails the check until it's added to the inventory with a reviewed
-  justification (NF-2).
+- **Built:** the spawn path is covered by unit tests in
+  `crates/pinout/src/os/spawn.rs` and by IT-08 and IT-15 (process group,
+  limits, environment, death signal). Because `PR_SET_PDEATHSIG` fires
+  when the spawning *thread* ends, children are spawned from a runtime
+  worker or the main thread, never from the blocking pool; IT-08 covers
+  the signal arriving when pinout is killed.
+- **Planned:** a stress test that spawns 1,000 children while other
+  threads allocate and log heavily, to expose a `pre_exec` closure that
+  allocates or takes a lock; a test of the race where pinout is killed
+  between `fork` and `exec`; and `cargo xtask unsafe-inventory`, which
+  would list every `unsafe` block and fail on one not in a reviewed
+  inventory (NF-2). Today `unsafe_code` is denied workspace-wide and
+  allowed only in `libshr-sys`, `shr` and `pinout`'s `os` module, each
+  block with a `SAFETY` comment.
 
 ### 9.4 Weak memory
 
 libshr's own lock-free correctness is libshr's to verify, with its own
 models and harnesses. pinout's part is to run every test, integration ones
-included, natively on aarch64 (NF-8c). The tap and fan-out tests under
-load (IT-25, IT-27) are repeated 100 times nightly on aarch64.
+included, natively on aarch64 (NF-8c). The CI workflow has an aarch64
+runner for that, but the workflow has not run yet (§13.1), so **nothing
+has been run on aarch64 so far**. Repeating the tap and fan-out tests
+under load (IT-25, IT-27) 100 times nightly on aarch64 is planned.
 
 ---
 
@@ -501,32 +649,67 @@ load (IT-25, IT-27) are repeated 100 times nightly on aarch64.
 
 Two applications in `examples/`, which also serve the user guide (NF-9):
 
-- **quotes**: three stages, readers → servers → writer, with queues, a map
-  registry, per-instance ports, a managed handler and a job;
-- **board**: a blackboard of agent processes, which are scripted testprocs
-  rather than real AI agents, with seed, fan-out, finish and snapshot.
+- **quotes** (`examples/quotes/app.toml`): three stages, reader, servers
+  and writer, with queues, a map registry kept by on-ready and on-stop
+  actions, per-instance variables, a restart sequence and a job, and
+  beside them a managed group of tickers writing a numbered sequence to
+  a queue, which is what the taps of the soak run are put on;
+- **board** (`examples/board/`): a blackboard of agent processes, which
+  are shell scripts and testprocs rather than real AI agents, with seed,
+  fan-out, finish and snapshot.
 
-Each has an end-to-end test that runs it, drives it with load, exercises
-the operator workflow (status, tap, reload, scale, restart), shuts it down,
-and checks its outputs.
+Each has an end-to-end test in `crates/pinout/tests/it/examples.rs` that
+runs it as shipped. The quotes test drives it with load, looks at status,
+scales it, restarts the servers one at a time, reloads a changed config,
+shuts it down, and checks that no request was lost. The board test is
+IT-28. Tapping the quotes example is part of the soak and chaos runs
+(§10.2, §10.3).
 
 ### 10.2 Soak
 
-Nightly for 2 hours, and before each release for 24 hours: the quotes
-application under steady load, with a random operator action every minute.
-The test watches pinout's RSS, file descriptors, threads and `/dev/shm`
-usage, and fails on growth beyond fixed bounds. That catches leaks of
-handles, timers or slab entries.
+**Built** (`crates/pinout/tests/it/soak.rs`,
+`soak_quotes_under_operator_actions`), and run by hand with `cargo xtask
+soak [seconds]` against a release build; it is `#[ignore]`d and not part
+of the gate. The quotes application runs under steady load while a
+random operator action is taken several times a second: restart of the
+servers or of one ticker, stop and start, scale, reload, tap and untap
+(ordered and unordered), `set`, status and describe. `PINOUT_SOAK_SEED`
+repeats a run. Checked throughout: every status document is consistent
+with what was asked for; a counter value is never given to a second
+slot; no tick is lost, doubled or reordered on its way through any tap;
+pinout's RSS, file descriptors and threads and the names in `/dev/shm`
+do not grow beyond fixed bounds. At the end the application shuts down
+cleanly and nothing is left.
+
+**Last run, 300 s (release, x86_64):** 1241 operator actions; 853,737
+items read through the taps, with 0 duplicates, 0 holes and 0 reorders.
+
+**Planned:** nightly for 2 hours, and before each release for 24 hours.
+The longest run so far is the one above.
 
 ### 10.3 Chaos
 
-A chaos driver injects faults during soak runs, and each fault has an
-expected outcome:
+**Built** (`chaos_quotes_and_board_under_random_faults` in the same
+file, run by the same command). The soak run with faults on top:
+`kill -9` of random instances and of the tap's tee, and instances frozen
+with `SIGSTOP` for longer than their liveness timeout; meanwhile the
+board example is run again and again with its fan-out's tee killed. One
+missing item is allowed per killed tee, which loses the item it holds
+(SPECIFICATION §10.8, §18 item 10); nothing else may be lost.
+
+**Last run, 300 s (release, x86_64):** 276 operator actions with 48
+instance kills or freezes and 4 tee kills; 493,759 items read, with 0
+duplicates and 1 hole (allowed: at most one per tee kill); pinout's RSS
+flat at about 17 to 18 MB, file descriptors flat.
+
+Faults and their expected outcomes; the first three rows and the tee
+kill are what the chaos run injects today, the rest is planned:
 
 | Fault | Expected |
 |---|---|
 | `kill -9` of random instances | restart per policy; no item loss beyond what the killed process held |
 | `SIGSTOP` of an instance for longer than its liveness timeout | hang detected, restarted (MP-8) |
+| `kill -9` of a tee (tap or fan-out) | the tee is started again; at most the one item it held is lost |
 | `SIGSTOP` of pinout for 30 s | after `SIGCONT`, all exits during the pause are handled; no double launch |
 | `/dev/shm` filled | object creation fails cleanly at reload; running objects unaffected |
 | file descriptor limit reached | spawn failures handled as failed starts, never a crash |
@@ -538,20 +721,29 @@ expected outcome:
 
 ## 11. Performance and resource tests
 
-| Requirement | Test | Pass |
-|---|---|---|
-| NF-3 exit detection | testproc exits on a signal from the harness; time to `exited` log record, 1,000 samples | p99 < 50 ms |
-| NF-3 command latency | `ctl --no-wait status` to the accepted log record, idle app | p99 < 50 ms |
-| NF-4 idle CPU | utime + stime over 60 s, with 100 objects and 50 idle instances | < 0.5 % of one core |
-| NF-5 scale | IT-35 | passes |
-| NF-5a start overhead | 500 instances of `/bin/sleep`, no checks, time to Running | < 5 s |
-| NF-5a memory | RSS at Running in the test above | < 50 MB |
-| Core throughput | `criterion`: events per second through `Core::handle`; status document for 500 slots | regression > 10 % fails nightly; status < 5 ms |
-| Tap overhead | per-item latency added by a tap, 1 KiB items | reported, tracked (open question 2 in SPECIFICATION §18) |
+The measurements are three `#[ignore]`d tests in
+`crates/pinout/tests/it/perf.rs`. `cargo xtask ci` runs them in a release
+build, one at a time; by hand, on a quiet machine:
+`cargo test -p pinout --release --test it -- --ignored --test-threads=1
+--nocapture perf_`. They print the numbers they measure.
 
-Performance tests run on dedicated, unshared runners for both
-architectures. Results are stored per commit, and the nightly report shows
-the trend.
+| Requirement | Test | Pass | Last recorded (release, x86_64) |
+|---|---|---|---|
+| NF-3 exit detection | testproc is killed by the harness; time to the exit record | p99 < 50 ms | p99 2.8 ms |
+| NF-3 command latency | a control command to its log record, idle app | p99 < 50 ms | p99 0.5 ms |
+| NF-4 idle CPU | utime + stime of pinout over 10 s, with about 20 idle instances (the planned load is 100 objects and 50 instances over 60 s) | < 0.5 % of one core | about 0 % |
+| NF-5 scale | IT-35 | passes | passes |
+| NF-5a start overhead | 500 instances of `/bin/sleep` and 100 queues, time to Running | < 5 s | 1.3 s |
+| NF-5a memory | RSS at Running in the test above | < 50 MB | 41.1 MB |
+
+The bounds are asserted in release builds only, which is how the gate
+runs the tests: a debug build prints the numbers and asserts nothing (its
+RSS is about 50 MB and would fail the budget).
+
+**Planned:** `criterion` benchmarks of `Core::handle` throughput and of
+the status document for 500 slots; the per-item latency a tap adds (open
+question 2 in SPECIFICATION §18); dedicated runners for both
+architectures, with results stored per commit and a nightly trend.
 
 ---
 
@@ -559,7 +751,8 @@ the trend.
 
 ### 12.1 Coverage
 
-`cargo llvm-cov` on unit, property, core and conformance tests:
+Coverage is not measured yet. The targets, for `cargo llvm-cov` on unit,
+property, core and conformance tests, once a job exists:
 
 | Crate | Line | Branch |
 |---|---|---|
@@ -572,12 +765,12 @@ request that lowers coverage of `pinout-core` must say why.
 
 ### 12.2 Mutation testing
 
-- `cargo-mutants` runs weekly on `pinout-core`, and on any PR that changes
-  `pinout-core/src/{slot,sched,reload,managed}` (scoped to the changed
-  files). Surviving mutants are triaged: a new test, or a recorded reason
-  the mutant is equivalent.
-- The model mutants (§5.1) and their code twins (§5.2) are checked as part
-  of their jobs.
+- **Built:** the code twins of the model mutants, checked by
+  `cargo xtask mutants` (§5.2): 19 mutants, all caught at the last run.
+- **Planned:** `cargo-mutants` weekly on `pinout-core`, and on any pull
+  request that changes `crates/pinout-core/src/{slot,control,reload,managed}`
+  (scoped to the changed files). Surviving mutants are triaged: a new
+  test, or a recorded reason the mutant is equivalent.
 
 ---
 
@@ -585,19 +778,64 @@ request that lowers coverage of `pinout-core` must say why.
 
 ### 13.1 Pipelines
 
+**What exists.** One command is the gate, locally and in CI:
+`cargo xtask ci` runs, in order,
+
+1. `cargo fmt --all --check`;
+2. `cargo clippy --workspace --all-targets -- -D warnings` (the deny
+   lints of DESIGN §14.3);
+3. `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-Dwarnings`;
+4. `cargo test --workspace`: unit, property, core, conformance (the fixed
+   traces) and integration tests;
+5. the fixed-trace replay on its own (`cargo xtask replay`, §5.2);
+6. `cargo build -p pinout --no-default-features` (the P1-only build) and
+   `cargo test -p pinout --no-default-features`;
+7. the performance measurements of §11, in a release build, one at a
+   time;
+8. the compile check of the sources for the static musl target (NF-1a),
+   which skips itself where that Rust target is not installed;
+9. `cargo xtask trace --require P2` (§3.2).
+
+On the development machine the whole gate takes 1 min 40 s with a warm
+build cache, and about two and a half minutes after a change that
+rebuilds the workspace.
+
+The `#[ignore]`d tests are run by name, each where it belongs: the
+performance measurements and the compile check by the gate, the soak and
+chaos runs by `cargo xtask soak [seconds]` (§10.2, §10.3), and the six
+trace helpers of the conformance target by `cargo xtask replay --regen`
+and `--fresh <n>`, which give them their trace directories. A plain
+`cargo test --workspace -- --ignored` does not fail for want of those
+directories: without them the helpers say that they were skipped, and
+pass. It does run the soak and chaos tests at their default of 60 s
+each, in whatever build it was given.
+
+`.github/workflows/ci.yml` runs that command on push to `master` and on
+pull requests, in a matrix of native `ubuntu-24.04` (x86_64) and
+`ubuntu-24.04-arm` (aarch64) runners with stable Rust and with 1.85, the
+declared minimum, after building libshr at the pinned revision with
+`cargo xtask libshr`. A second job builds a release binary for
+`x86_64-unknown-linux-musl`.
+
+**The workflow has never run**: the repository has no remote yet. Until
+it does, the gate has only been run on one x86_64 development machine,
+and aarch64, musl and Rust 1.85 are unverified.
+
+**Planned pipelines.** Everything below that is not in the list above is
+planned:
+
 ```
  pull request (gate, < 15 min)            nightly                        release
  -----------------------------            -------                        -------
  fmt, clippy (deny lints, DESIGN 14.3)    proptest 100k cases            everything in nightly
- unit + spec tables + doc examples        fuzz 1 h/target (ASan)         24 h soak + chaos
- proptest 256 cases                       all model configs + mutants    kernel matrix (5.4, LTS, latest)
- core harness + invariants                replay 5,000 fresh seeds       distro matrix (glibc, musl)
- conformance: 200 seeds/model             mutant parity                  upgrade tests (X-2)
- model check: small configs               sanitizers, Miri               trace matrix: no P1/P2 gaps
- fuzz smoke 60 s/target                   integration x100 on aarch64
- integration: x86_64 + aarch64 native     soak 2 h, perf + trends
- trace check (milestone)                  cargo-mutants (weekly)
- musl build
+ unit, property and core tests            fuzz 1 h/target (ASan)         24 h soak + chaos
+ conformance: the fixed traces            all model configs + mutants    kernel matrix (5.4, LTS, latest)
+ integration: x86_64 + aarch64 native     replay of fresh traces         distro matrix (glibc, musl)
+ P1-only build, musl build                mutant parity                  upgrade tests (X-2)
+ trace check (milestone)                  sanitizers, Miri               trace matrix: no P1/P2 gaps
+ model check: small configs               integration x100 on aarch64
+ fuzz smoke 60 s/target                   soak 2 h, perf + trends
+ doc examples                             cargo-mutants (weekly)
 ```
 
 ### 13.2 Platforms
@@ -606,7 +844,7 @@ request that lowers coverage of `pinout-core` must say why.
 |---|---|
 | Architecture | x86_64, aarch64: native runners only (NF-8c) |
 | C library | glibc, musl static (NF-1a) |
-| Kernel | 5.4 (oldest LTS with pidfds, standing in for the 5.3 minimum), current LTS, latest stable: release pipeline, in VMs |
+| Kernel | planned: 5.4 (oldest LTS with pidfds, standing in for the 5.3 minimum), current LTS, latest stable: release pipeline, in VMs. Today: whatever the runner or development machine has |
 | Rust | the declared `rust-version`, and current stable (NF-2) |
 
 ### 13.3 Flaky tests
@@ -623,6 +861,16 @@ race until shown otherwise.
 
 From 1.0, the public interfaces of X-1 are frozen within a major version.
 
+The golden corpus has been started: `tests/compat/1.0/`
+holds configs, control lines, managed messages and a session, notification
+messages and status/describe documents, and
+`crates/pinout-core/tests/compat.rs` replays them against the core. It
+becomes the 1.0 corpus when the interfaces are frozen. The format guard
+is built and tested (also `a_newer_config_format_is_refused` in
+`crates/pinout/tests/cli.rs`). The managed-protocol cross-version runs
+with real processes are planned; the run of the current testproc against
+the previous release is not possible before there is a first release.
+
 - **Golden corpus.** Configs, control lines, notification messages,
   managed transcripts and status/describe documents from each release are
   stored in `tests/compat/<version>/`. Every later version must accept the
@@ -638,14 +886,14 @@ From 1.0, the public interfaces of X-1 are frozen within a major version.
 
 ## 15. Milestone entry and exit criteria
 
-| Milestone | Test work completed before exit |
-|---|---|
-| M1 | `shr` tests on both architectures; layout tests; sanitizers job; bindgen diff |
-| M2 | Spec-table suites for §3 and §4; diagnostics coverage; template and expression properties; `config`, `template`, `expr` fuzz targets; doc-example check |
-| M3 | Core harness; lifecycle conformance (invariants, replay, mutant parity); exit decision table; integration IT-01 to IT-03, IT-06 to IT-08, IT-10 to IT-16, IT-34 |
-| M4 | Scheduler properties; control fuzz target; IT-04, IT-09, IT-17 to IT-20, IT-35; performance tests for NF-3 to NF-5; trace matrix with no P1 gaps. **First usable version.** |
-| M5 | Reload conformance; reload and board properties; seed, snapshot and HTTP fuzz targets; IT-05, IT-21 to IT-23, IT-27 to IT-33; quotes and board examples end to end |
-| M6 | Tap conformance; managed protocol fuzz target; IT-24 to IT-26; soak and chaos; compatibility corpus started; trace matrix with no P2 gaps. **1.0.** |
+| Milestone | Test work planned before exit | State at this draft |
+|---|---|---|
+| M1 | `shr` tests on both architectures; layout tests; sanitizers job; bindgen diff | `shr` and layout tests built, run on x86_64 only; no sanitizer job; no bindgen diff |
+| M2 | Spec-table suites for §3 and §4; diagnostics coverage; template and expression properties; `config`, `template`, `expr` fuzz targets; doc-example check | built, except the separate spec-table files (the data is in the tests) and the doc-example check |
+| M3 | Core harness; lifecycle conformance (invariants, replay, mutant parity); exit decision table; integration IT-01 to IT-03, IT-06 to IT-08, IT-10 to IT-16, IT-34 | built; IT-10 checks the bystander only where the kernel lets it choose a pid |
+| M4 | Scheduler properties; control fuzz target; IT-04, IT-09, IT-17 to IT-20, IT-35; performance tests for NF-3 to NF-5; trace matrix with no P1 gaps. **First usable version.** | built; the trace matrix has no P1 gaps (§3.2) |
+| M5 | Reload conformance; reload and board properties; seed, snapshot and HTTP fuzz targets; IT-05, IT-21 to IT-23, IT-27 to IT-33; quotes and board examples end to end | built; reload-diff and seed/snapshot checks are unit tests and fuzz targets rather than properties |
+| M6 | Tap conformance; managed protocol fuzz target; IT-24 to IT-26; soak and chaos; compatibility corpus started; trace matrix with no P2 gaps. **1.0.** | tap conformance built; `managed_line` and `tee_items` fuzz targets built; IT-24 to IT-26 built; soak and chaos built and run for 300 s each (§10.2, §10.3); the corpus started; the trace matrix has no P2 gaps. Not released: no CI run, nothing on aarch64, no guide |
 
 ## 16. Defect policy
 
@@ -660,17 +908,20 @@ From 1.0, the public interfaces of X-1 are frozen within a major version.
 
 ## 17. Tooling summary
 
-| Tool | Use |
-|---|---|
-| `cargo test`, `rstest`, `insta` | unit, spec-table and snapshot tests |
-| `proptest`, `proptest-state-machine` | property and stateful tests |
-| `cargo-fuzz`, `arbitrary` | fuzzing |
-| Quint, TLC (Java) | model checking, ITF trace generation |
-| `cargo xtask` (`trace`, `replay`, `doc-examples`, `unsafe-inventory`) | project-specific checks |
-| `assert_cmd`, `tempfile`, `pinout-testproc` | integration tests |
-| `criterion` | benchmarks |
-| `cargo-llvm-cov`, `cargo-mutants` | adequacy |
-| ASan, LSan, TSan, valgrind, Miri | memory and thread safety |
+| Tool | Use | Status |
+|---|---|---|
+| `cargo test`, `insta` | unit, table and snapshot tests | in use |
+| `proptest` | property and stateful tests | in use |
+| `jsonschema` | validating configs against the generated schema | in use |
+| `cargo-fuzz` (nightly toolchain) | fuzzing | in use, run by hand |
+| Quint | model checking, ITF trace generation | in use, run by hand and by `cargo xtask replay --regen` and `--fresh` |
+| `cargo xtask` (`ci`, `trace`, `libshr`, `replay`, `mutants`, `soak`, `schema`, `gen-reference`) | project-specific checks | in use |
+| `tempfile`, `pinout-testproc`, the `Run` harness | integration tests | in use |
+| TLC (Java) | exhaustive model checking of the larger configurations | by hand, see spec/README.md |
+| `cargo xtask doc-examples`, `cargo xtask unsafe-inventory` | document and `unsafe` checks | planned |
+| `criterion` | benchmarks | planned |
+| `cargo-llvm-cov`, `cargo-mutants` | adequacy | planned |
+| ASan, LSan, TSan, valgrind, Miri | memory and thread safety | planned |
 
 ## 18. Known limits
 
@@ -684,5 +935,8 @@ From 1.0, the public interfaces of X-1 are frozen within a major version.
 - **Real AI agents** aren't used in tests. The board example uses scripted
   processes, so results are deterministic. pinout never interprets board
   contents, so agent behaviour doesn't change what is being tested.
+- **Only one machine so far.** Everything reported as passing in this
+  document was run on one x86_64 development machine. aarch64, musl, the
+  minimum Rust version and other kernels wait for the first CI run.
 - **Kernel 5.3 itself** isn't in the matrix, since no maintained
   distribution ships it. 5.4 is the oldest kernel tested.

@@ -15,15 +15,61 @@
 //!                                or listen on --ready-port <port>
 //!           --flood-lines <n>    write <n> lines to stdout
 //!           --line-length <len>  ... each this long (default 80)
+//!           --produce <queue> <n> <prefix>   add <prefix>0 … <prefix>n-1
+//!                                to a libshr queue, waiting while it is full
+//! managed:  --managed            speak the managed protocol on fd $PINOUT_FD:
+//!                                `hello`, then answer what pinout sends; with
+//!                                --ready-after, `ready` is sent that long
+//!                                after `settings-end`
+//!           --hello-version <n>  the version in `hello` (default 1)
+//!           --no-cap <name>      leave a capability out of `hello` (default:
+//!                                ready hold ping stop); may be repeated
+//!           --cap <name>         add a capability word, known or not
+//!           --no-hello           never send `hello`
+//!           --never-ready        never send `ready`
+//!           --settings-file <f>  keep <f> up to date: name=value lines, held=
+//!           --managed-log <f>    append every line received (`< …`) and
+//!                                sent (`> …`)
+//!           --nack <name>        answer `set` of this setting with `nack`
+//!           --no-ack             never answer `set`, `hold`, `release`
+//!           --slow-ack <dur>     answer them after <dur>
+//!           --no-pong            never answer `ping`
+//!           --pong-count <n>     answer only the first <n> pings
+//!           --ignore-stop        ignore `stop`
+//!           --status <text>      send `status <text>` after the handshake
+//!           --metric <name=n>    send it in one `metric` line after the
+//!                                handshake; may be repeated
+//!           --status-every <dur> send `status tick <n>`, `metric ticks=<n>`
+//!           --send-raw <line>    send <line> after the handshake; repeatable
+//!           --flood-status <n>   send <n> status lines at once
+//!           --write-seq <setting>  then: the sequence writer (see `seq`): add
+//!                                numbered items to the queue the setting
+//!                                names, following `set`, `hold`, `release`
+//!           --writer-id <id>     its name (default $PINOUT_GROUP-$PINOUT_INDEX)
+//!           --seq-interval <dur> pause between items (default 1ms)
+//!           (with --managed and no other "then" flag: run until `stop` or
+//!           end-of-file on the channel)
 //! then:     --crash-after <dur>  exit with --exit-code (default 1) after <dur>
 //!           --run-for <dur>      exit with --exit-code (default 0) after <dur>
 //!           --echo-stdin-eof     exit when stdin reaches end-of-file
+//!           --relay <in> <out> <tag>   forever: take an item from <in>,
+//!                                add "<tag>:<item>" to <out>
+//!           --sink <queue> <file>   forever: take an item, append it to
+//!                                <file> as one line
+//!           --read-check <queue> --result <file> [--from-any]
+//!                                the sequence reader (see `seq`): take items
+//!                                until SIGTERM, check them, keep <file> up
+//!                                to date; --from-any: a stream may begin at
+//!                                any number (a copy queue)
 //!           --hang               never exit
 //!           (none)               exit at once
 //!           --exit-code <n>      the status to exit with
 //! ```
 //!
-//! Durations are `150ms`, `2s`, or a bare number of seconds.
+//! Durations are `150ms`, `250us`, `2s`, or a bare number of seconds.
+
+mod managed;
+mod seq;
 
 use std::io::{Read, Write};
 use std::process::exit;
@@ -42,11 +88,21 @@ struct Opts {
     ready_port: Option<u16>,
     flood_lines: Option<u64>,
     line_length: usize,
+    produce: Option<(String, u64, String)>,
+    relay: Option<(String, String, String)>,
+    sink: Option<(String, String)>,
     crash_after: Option<Duration>,
     run_for: Option<Duration>,
     echo_stdin_eof: bool,
     hang: bool,
     exit_code: Option<i32>,
+    managed: Option<managed::Opts>,
+    write_seq: Option<String>,
+    writer_id: Option<String>,
+    seq_interval: Option<Duration>,
+    read_check: Option<String>,
+    result: Option<String>,
+    from_any: bool,
 }
 
 fn usage(msg: &str) -> ! {
@@ -56,7 +112,9 @@ fn usage(msg: &str) -> ! {
 
 fn duration(text: &str) -> Duration {
     let parse = |n: &str| n.parse::<u64>().ok();
-    let d = if let Some(ms) = text.strip_suffix("ms") {
+    let d = if let Some(us) = text.strip_suffix("us") {
+        parse(us).map(Duration::from_micros)
+    } else if let Some(ms) = text.strip_suffix("ms") {
         parse(ms).map(Duration::from_millis)
     } else if let Some(s) = text.strip_suffix('s') {
         parse(s).map(Duration::from_secs)
@@ -76,9 +134,51 @@ fn parse() -> Opts {
         args.next()
             .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
     };
+    let mut m = managed::Opts {
+        version: 1,
+        caps: ["ready", "hold", "ping", "stop"]
+            .map(str::to_owned)
+            .to_vec(),
+        ..managed::Opts::default()
+    };
+    let mut is_managed = false;
+    let number = |text: String| -> u64 {
+        text.parse()
+            .unwrap_or_else(|_| usage(&format!("bad number {text:?}")))
+    };
     while let Some(flag) = args.next() {
         let f = flag.as_str();
         match f {
+            "--managed" => is_managed = true,
+            "--hello-version" => {
+                m.version = u32::try_from(number(value(f, &mut args))).unwrap_or(u32::MAX);
+            }
+            "--no-cap" => {
+                let cap = value(f, &mut args);
+                m.caps.retain(|c| *c != cap);
+            }
+            "--cap" => m.caps.push(value(f, &mut args)),
+            "--no-hello" => m.no_hello = true,
+            "--never-ready" => m.never_ready = true,
+            "--settings-file" => m.settings_file = Some(value(f, &mut args)),
+            "--managed-log" => m.log = Some(value(f, &mut args)),
+            "--nack" => m.nack.push(value(f, &mut args)),
+            "--no-ack" => m.no_ack = true,
+            "--slow-ack" => m.slow_ack = Some(duration(&value(f, &mut args))),
+            "--no-pong" => m.no_pong = true,
+            "--pong-count" => m.pong_count = Some(number(value(f, &mut args))),
+            "--ignore-stop" => m.ignore_stop = true,
+            "--status" => m.status = Some(value(f, &mut args)),
+            "--metric" => m.metric.push(value(f, &mut args)),
+            "--status-every" => m.status_every = Some(duration(&value(f, &mut args))),
+            "--send-raw" => m.send_raw.push(value(f, &mut args)),
+            "--flood-status" => m.flood_status = number(value(f, &mut args)),
+            "--write-seq" => o.write_seq = Some(value(f, &mut args)),
+            "--writer-id" => o.writer_id = Some(value(f, &mut args)),
+            "--seq-interval" => o.seq_interval = Some(duration(&value(f, &mut args))),
+            "--read-check" => o.read_check = Some(value(f, &mut args)),
+            "--result" => o.result = Some(value(f, &mut args)),
+            "--from-any" => o.from_any = true,
             "--write-pid" => o.write_pid = Some(value(f, &mut args)),
             "--ignore-term" => o.ignore_term = true,
             "--print-env" => o.print_env = true,
@@ -109,6 +209,22 @@ fn parse() -> Opts {
                     .parse()
                     .unwrap_or_else(|_| usage("bad line length"));
             }
+            "--produce" => {
+                let queue = value(f, &mut args);
+                let count = value(f, &mut args)
+                    .parse()
+                    .unwrap_or_else(|_| usage("bad item count"));
+                o.produce = Some((queue, count, value(f, &mut args)));
+            }
+            "--relay" => {
+                let from = value(f, &mut args);
+                let to = value(f, &mut args);
+                o.relay = Some((from, to, value(f, &mut args)));
+            }
+            "--sink" => {
+                let queue = value(f, &mut args);
+                o.sink = Some((queue, value(f, &mut args)));
+            }
             "--crash-after" => o.crash_after = Some(duration(&value(f, &mut args))),
             "--run-for" => o.run_for = Some(duration(&value(f, &mut args))),
             "--echo-stdin-eof" => o.echo_stdin_eof = true,
@@ -122,6 +238,11 @@ fn parse() -> Opts {
             }
             other => usage(&format!("unknown flag {other}")),
         }
+    }
+    if is_managed {
+        m.ready_after = o.ready_after.take().unwrap_or_default();
+        m.exit_on_stop = o.write_seq.is_none();
+        o.managed = Some(m);
     }
     o
 }
@@ -163,6 +284,52 @@ fn flood(lines: u64, length: usize) {
         }
     }
     let _ = out.flush();
+}
+
+fn open(queue: &str, mode: shr::Mode) -> shr::Queue {
+    shr::Queue::open(queue, mode).unwrap_or_else(|e| {
+        eprintln!("pinout-testproc: {queue}: {e}");
+        exit(3)
+    })
+}
+
+/// Adds one item, waiting while the queue is full.
+fn add(queue: &shr::Queue, item: &[u8]) {
+    loop {
+        match queue.add_timeout(item, Duration::from_millis(200)) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(e) => {
+                eprintln!("pinout-testproc: {e}");
+                exit(3);
+            }
+        }
+    }
+}
+
+/// Calls `each` with every item taken from `queue`, forever.
+fn consume(queue: &shr::Queue, mut each: impl FnMut(&[u8])) -> ! {
+    let mut buf = shr::RecvBuf::new();
+    loop {
+        match queue.remove_timeout(&mut buf, Duration::from_millis(200)) {
+            Ok(Some(item)) => {
+                // The fields of a vector, separated by tabs.
+                let mut joined = Vec::new();
+                for (i, (_, field)) in item.fields.iter().enumerate() {
+                    if i > 0 {
+                        joined.push(b'\t');
+                    }
+                    joined.extend_from_slice(field);
+                }
+                each(&joined);
+            }
+            Ok(None) => {}
+            Err(e) => {
+                eprintln!("pinout-testproc: {e}");
+                exit(3);
+            }
+        }
+    }
 }
 
 fn main() {
@@ -215,6 +382,9 @@ fn main() {
     }
     let _ = std::io::stdout().flush();
 
+    // The managed channel: the handshake starts at once, on a thread of
+    // its own.
+    let channel = o.managed.clone().map(managed::start);
     if let Some(after) = o.ready_after {
         let file = o.ready_file.clone();
         let port = o.ready_port;
@@ -239,6 +409,58 @@ fn main() {
         flood(lines, o.line_length);
     }
 
+    if let Some((queue, count, prefix)) = &o.produce {
+        let q = open(queue, shr::Mode::Write);
+        for i in 0..*count {
+            add(&q, format!("{prefix}{i}").as_bytes());
+        }
+        println!("produced {count}");
+        let _ = std::io::stdout().flush();
+    }
+    if let Some((from, to, tag)) = &o.relay {
+        let out = open(to, shr::Mode::Write);
+        consume(&open(from, shr::Mode::Read), |item| {
+            let mut tagged = format!("{tag}:").into_bytes();
+            tagged.extend_from_slice(item);
+            add(&out, &tagged);
+        });
+    }
+    if let Some((queue, path)) = &o.sink {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap_or_else(|e| usage(&format!("cannot open {path}: {e}")));
+        consume(&open(queue, shr::Mode::Read), |item| {
+            let mut line = item.to_vec();
+            line.push(b'\n');
+            let _ = file.write_all(&line);
+        });
+    }
+
+    if let Some(queue) = &o.read_check {
+        let result = o
+            .result
+            .as_deref()
+            .unwrap_or_else(|| usage("--read-check needs --result"));
+        seq::watch_termination();
+        seq::read(queue, result, o.from_any);
+        exit(o.exit_code.unwrap_or(0));
+    }
+    if let Some(setting) = &o.write_seq {
+        let Some((shared, _)) = &channel else {
+            usage("--write-seq needs --managed");
+        };
+        let id = o.writer_id.clone().unwrap_or_else(|| {
+            let var = |name: &str| std::env::var(name).unwrap_or_default();
+            format!("{}-{}", var("PINOUT_GROUP"), var("PINOUT_INDEX"))
+        });
+        seq::watch_termination();
+        let interval = o.seq_interval.unwrap_or(Duration::from_millis(1));
+        seq::write(shared, setting, &id, interval);
+        exit(o.exit_code.unwrap_or(0));
+    }
+
     if let Some(after) = o.crash_after {
         std::thread::sleep(after);
         exit(o.exit_code.unwrap_or(1));
@@ -257,6 +479,11 @@ fn main() {
         loop {
             std::thread::sleep(Duration::from_secs(3600));
         }
+    }
+    if let Some((_, thread)) = channel {
+        // A managed process with nothing else to do runs until `stop` or
+        // the end of the channel.
+        let _ = thread.join();
     }
     exit(o.exit_code.unwrap_or(0));
 }

@@ -13,12 +13,13 @@ use std::collections::{BTreeMap, VecDeque};
 use indexmap::IndexMap;
 
 use super::{Command, Reply, ReplyTo, Request, Selector, Source};
-use crate::app::{AppState, Core, Cx};
+use crate::app::{AppState, Core, Cx, GroupRt};
 use crate::event::{Effect, LogRecord, SlotId};
 use crate::model::{GroupId, LogLevel};
 use crate::plan::CriticalPlan;
-use crate::slot::eval::{EvalKind, EvalResult, evaluate};
+use crate::slot::eval::{EvalKind, EvalResult};
 use crate::slot::{After, Intent, SlotState};
+use crate::status::DocKind;
 use crate::vars::value::{Tagged, Value};
 
 /// What an operation does to a slot.
@@ -92,7 +93,7 @@ pub struct Scheduler {
     next_run: u64,
 }
 
-fn send(to: Option<&ReplyTo>, reply: Reply, cx: &mut Cx<'_>) {
+pub(crate) fn send(to: Option<&ReplyTo>, reply: Reply, cx: &mut Cx<'_>) {
     if let Some(to) = to {
         cx.fx.push(Effect::Reply {
             to: to.clone(),
@@ -101,7 +102,7 @@ fn send(to: Option<&ReplyTo>, reply: Reply, cx: &mut Cx<'_>) {
     }
 }
 
-fn done(to: Option<&ReplyTo>, ok: bool, message: impl Into<String>, cx: &mut Cx<'_>) {
+pub(crate) fn done(to: Option<&ReplyTo>, ok: bool, message: impl Into<String>, cx: &mut Cx<'_>) {
     send(
         to,
         Reply::Done {
@@ -140,8 +141,9 @@ impl Core {
         if let Source::Group(g) = &req.source {
             // I-6: a group's own queue accepts only what it allows.
             let allowed = self
-                .app
                 .group_by_name(g)
+                .and_then(|g| self.group_rt(g))
+                .and_then(GroupRt::def)
                 .and_then(|g| g.control.as_ref())
                 .is_some_and(|c| c.allow.iter().any(|a| a == command.verb()));
             if !allowed {
@@ -159,6 +161,30 @@ impl Core {
                 done(to, true, "aborting", cx);
                 let reason = reason.map(|r| format!(": {r}")).unwrap_or_default();
                 self.request_shutdown(2, format!("abort requested by {}{reason}", req.source), cx);
+            }
+            // Looking is allowed in every state.
+            Command::Status => self.request_document(DocKind::Status, to, cx),
+            Command::Describe { history } => {
+                self.request_document(DocKind::Describe { history }, to, cx);
+            }
+            Command::LogLevel { level, group } => {
+                if let Some(g) = group.as_deref().filter(|g| self.group_by_name(g).is_none()) {
+                    return refuse(format!("no group `{g}`"), cx);
+                }
+                let what = group
+                    .as_ref()
+                    .map_or_else(|| "pinout".to_owned(), |g| format!("group `{g}`"));
+                cx.fx.push(Effect::SetLogLevel { level, group });
+                send(to, Reply::Accepted, cx);
+                done(
+                    to,
+                    true,
+                    format!(
+                        "log level of {what} is now {}",
+                        format!("{level:?}").to_lowercase()
+                    ),
+                    cx,
+                );
             }
             _ if self.state != AppState::Running => {
                 let why = if matches!(
@@ -188,9 +214,46 @@ impl Core {
                     refuse(why, cx);
                 }
             }
-            // Extension points: commands of later milestones (reload,
-            // status and describe documents, log levels, managed
-            // settings, taps, snapshots, approval).
+            Command::Reload(group) => {
+                let origin = req.source.to_string();
+                self.request_reload(group, to, &origin, cx);
+            }
+            Command::Snapshot { object, path } => {
+                if let Err(why) = self.request_snapshot(&object, path, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            Command::Set { selector, pairs } => {
+                if let Err(why) = self.set_command(&selector, &pairs, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            Command::Tap { object, unordered } => {
+                if let Err(why) = self.tap_command(&object, unordered, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            Command::Untap { object, unordered } => {
+                if let Err(why) = self.untap_command(&object, unordered, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            Command::TapOutput(selector) => {
+                // The selector as text, for the status document.
+                let text = super::parse::render(&Command::TapOutput(selector.clone()));
+                let text = text
+                    .strip_prefix("tap-output ")
+                    .map_or(text.clone(), str::to_owned);
+                if let Err(why) = self.tap_output_command(&selector, text, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            Command::UntapOutput(id) => {
+                if let Err(why) = self.untap_output_command(id, to, cx) {
+                    refuse(why, cx);
+                }
+            }
+            // I-7 is P3: held commands are a later milestone.
             other => refuse(format!("`{}` is not supported yet", other.verb()), cx),
         }
     }
@@ -223,6 +286,10 @@ impl Core {
                 return done(to, false, why, cx);
             }
         };
+        self.ghost.cmds = self
+            .ghost
+            .cmds
+            .saturating_add(u64::try_from(ids.len()).unwrap_or(u64::MAX));
         let run = self.new_run(verb.as_str(), to, cx);
         let whole_group = matches!(
             sel,
@@ -267,6 +334,14 @@ impl Core {
                 self.push_op(id, verb, run, cx);
             }
         }
+        self.run_progress(run, cx);
+    }
+
+    /// A restart the core asks for itself (liveness, MP-8): as if by
+    /// `restart`, with nobody to answer.
+    pub(crate) fn restart_by_core(&mut self, id: SlotId, cx: &mut Cx<'_>) {
+        let run = self.new_run("restart", None, cx);
+        self.push_op(id, Verb::Restart, run, cx);
         self.run_progress(run, cx);
     }
 
@@ -515,6 +590,11 @@ impl Core {
 
     /// Moves group restarts on: when every slot of a batch is ready or
     /// has failed, the next batch begins (P-9a).
+    /// True while a `restart` of the group in batches is under way.
+    pub(crate) fn command_rolling(&self, group: GroupId) -> bool {
+        self.sched.rolling.iter().any(|r| r.group == group)
+    }
+
     pub(crate) fn advance_rolling(&mut self, cx: &mut Cx<'_>) -> bool {
         if self.state != AppState::Running || self.sched.rolling.is_empty() {
             return false;
@@ -624,10 +704,9 @@ impl Core {
         cx: &mut Cx<'_>,
     ) -> Result<(), String> {
         let gid = self
-            .app
             .group_by_name(group)
-            .map(|g| g.id)
             .ok_or_else(|| format!("no group `{group}`"))?;
+        self.ghost.cmds = self.ghost.cmds.saturating_add(1);
         let wanted = usize::try_from(n).unwrap_or(usize::MAX);
         let current = self.active_count(gid);
         if wanted > current {
@@ -670,10 +749,9 @@ impl Core {
         cx: &mut Cx<'_>,
     ) -> Result<(), String> {
         let gid = self
-            .app
             .group_by_name(group)
-            .map(|g| g.id)
             .ok_or_else(|| format!("no group `{group}`"))?;
+        self.ghost.cmds = self.ghost.cmds.saturating_add(1);
         let wanted = self
             .active_count(gid)
             .saturating_add(usize::try_from(count).unwrap_or(usize::MAX));
@@ -694,10 +772,7 @@ impl Core {
         }
         let mut created = Vec::new();
         let mut problem = None;
-        let inline = self
-            .app
-            .group(gid)
-            .is_none_or(|g| g.instance_eval == crate::model::InstanceEval::Inline);
+        let inline = self.is_inline(gid);
         for _ in 0..count {
             let Some(id) = self.create_slot(gid) else {
                 break;
@@ -712,27 +787,25 @@ impl Core {
             }
             // Templates are re-checked with the overrides in place before
             // anything is launched.
-            let scope = self.scopes.add_instance(gid, s.index, values.clone());
-            s.scope = scope;
+            let index = s.index;
+            let scope = self
+                .group_rt_mut(gid)
+                .and_then(|g| g.scopes.add_instance(g.gid, index, values.clone()));
+            if let Some(s) = self.slots.get_mut(&id) {
+                s.scope = scope;
+            }
             let Some(scope) = scope else { continue };
-            match evaluate(
-                &self.app,
-                &mut self.scopes,
-                &self.draws,
-                cx.host,
-                scope,
-                EvalKind::Launch,
-            ) {
-                EvalResult::Launch(Ok(plan)) => {
+            match self.eval_slot(gid, scope, EvalKind::Launch, cx.host) {
+                Some(EvalResult::Launch(Ok(plan))) => {
                     if let Some(s) = self.slots.get_mut(&id) {
                         s.plan = Some(plan);
                     }
                 }
-                EvalResult::Launch(Err(m)) => {
+                Some(EvalResult::Launch(Err(m))) => {
                     problem = Some(m);
                     break;
                 }
-                EvalResult::Late(_) => {}
+                Some(EvalResult::Late(_)) | None => {}
             }
         }
         if let Some(m) = problem {

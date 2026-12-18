@@ -174,9 +174,17 @@ quint verify reload.qnt --main rl_full --backend tlc --invariant safety
 | module      | change | faults / commands | distinct states | result |
 |-------------|--------|-------------------|-----------------|--------|
 | `rl_roll`   | 3 slots, new version, batch 1, `min_ready = 2` | 1 / 1 | 9,133 | ok |
+| `rl_cmds`   | as `rl_roll`, with two operator commands | 1 / 2 | 31,991 | ok |
 | `rl_change` | `a` changes and moves from `q2` to `q3`; `b` removed; `c` added; `q2` removed, `q3` added | 1 / 1 | 7,065 | ok |
 | `rl_two`    | the change above, then a count-only reload (`a` 2 → 1, `c` 1 → 2), possibly queued during the first | 1 / 0 | 3,681 | ok |
 | `rl_full`   | as `rl_two` | 2 / 1 | 112,358 | ok |
+
+`rl_cmds` exists because of `startCmd`: the operator can start only a slot
+that is `stopped`, and a slot gets there only through `stopCmd`, which
+uses up one command. In every configuration with at most one command,
+`startCmd` can therefore never fire. `rl_cmds` allows two. Besides the TLC
+run in the table, `quint run reload.qnt --main rl_cmds --invariant safety
+--max-samples 2000` finds no violation.
 
 ### Properties
 
@@ -196,9 +204,10 @@ quint verify reload.qnt --main rl_full --backend tlc --invariant safety
 
 ### Mutation checks
 
-All the situations below are reachable (checked with witness invariants),
+The situations below are reachable (checked with witness invariants),
 including a process still using a removed queue during the destroy step, a
-crash mid-roll, a queued reload, and shutdown mid-reload.
+crash mid-roll, a queued reload, shutdown mid-reload, and a backoff timer
+firing for a slot the new configuration no longer has.
 
 | mutant | caught by |
 |--------|-----------|
@@ -209,7 +218,19 @@ crash mid-roll, a queued reload, and shutdown mid-reload.
 | rolling restart deletes and recreates slots | `minReadyKept`, `slotsKept` |
 | a reload completes before its slots are up | `minReadyKept` |
 | rolling starts before removed groups have exited | nothing: the destroy guard checks live processes, and removed groups are never relaunched, so this ordering is not needed for these properties (it still keeps old and new writers from overlapping) |
-| a backoff relaunches slots no longer in the config | nothing: unreachable, because removal and scale-down never leave such a slot in backoff |
+| a backoff relaunches slots no longer in the config | reachable, though rarely: see below |
+
+**The backoff of a slot that has left the configuration.** An earlier
+version of this table called that mutant unreachable. It is reachable: a
+reload that shrinks a group installs the new instance count at `reloadCmd`;
+a slot beyond that count may be in backoff at that moment; and its timer
+can fire before `reloadScale` deletes it. `backoffFire` then finds that the
+slot no longer belongs to the configuration, and makes it `absent` instead
+of launching it. Random simulation takes this path in about one guided
+trace in a thousand, which is why it was missed. The code follows the
+model (the slot is deleted, not relaunched), and two traces that take the
+path are pinned in the fixed trace set, so the corresponding mutant in the
+code is caught (see "How the models are tied to the code").
 
 ### What the model established
 
@@ -235,3 +256,47 @@ crash mid-roll, a queued reload, and shutdown mid-reload.
   new stage order installed for shutdown (C-7e).
 - `reload <group>` (C-7b), overlays (C-7f), rejected reloads (validation).
 - Give-up and criticality firing during a reload; timing.
+
+## How the models are tied to the code
+
+The models are not only documents. `pinout-core`, the crate that holds
+every decision pinout makes, is checked against them in three ways. The
+details are in DESIGN.md §15.3 and TESTING.md §5.
+
+- **Invariants.** Each invariant in the tables above is also a Rust check
+  over the core's state (`crates/pinout-core/src/conform.rs` for the
+  lifecycle model, `conform/reload.rs` and `conform/tap.rs` for the other
+  two). The core's test harness runs them after every event.
+- **Trace replay.** Traces of the models, written by
+  `quint run --mbt --out-itf`, are replayed against the core: each model
+  action becomes the events it stands for, and after each step the core's
+  state, reduced to the model's variables, must equal the model's. A fixed
+  set of traces is kept in the repository and replayed by `cargo test`:
+
+  ```
+  crates/pinout-core/tests/conformance/traces/          lc_*   5 configurations x 24
+  crates/pinout-core/tests/conformance/traces/reload/   rl_*   5 configurations x 24
+  crates/pinout-core/tests/conformance/traces/reload/pinned/   4 traces kept for the paths they take
+  crates/pinout-core/tests/conformance/traces/tap/      tap_*  6 configurations x 24
+  ```
+
+  `cargo xtask replay` replays the fixed set. `cargo xtask replay --fresh
+  <n>` draws `n` new traces per configuration and replays those, and
+  `cargo xtask replay --regen` rebuilds the fixed set; both need `quint`.
+  The configurations are repeated in `xtask/src/conformance.rs` and must be
+  kept in step with the modules at the end of each model file.
+- **Guided traces.** Plain random simulation of a model's `step` mostly
+  ends in an early crash or shutdown, and seldom reaches a reload or an
+  untap. The traces are therefore drawn from a *guided* step, written next
+  to a copy of the model by `xtask`: the same actions of the same model,
+  chosen with a bias towards bringing the application up and then
+  exercising commands, faults and reloads. Every guided trace is a trace of
+  the model.
+- **Mutants.** Each mutant in the tables above, and three for the tap
+  model (relaunching with the acknowledged settings, leaving messages to a
+  dead process outstanding, an untap without `hold`), exists in the core as
+  a `cfg(mutant = "<name>")` switch: 19 in all. `cargo xtask mutants` builds
+  the core with each one switched on and runs the invariant and replay
+  tests. A mutant an invariant catches in the model must fail them; the two
+  that are harmless in the model (an exit during shutdown following the
+  restart policy; rolling before removed groups have exited) must pass.

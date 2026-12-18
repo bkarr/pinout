@@ -537,19 +537,19 @@ pub(super) fn build_globals(
 // ----- static analysis -----
 
 /// One reference found in a definition or a field.
-pub(super) struct FoundRef<'a> {
-    pub(super) path: &'a RefPath,
-    pub(super) has_default: bool,
+pub(crate) struct FoundRef<'a> {
+    pub(crate) path: &'a RefPath,
+    pub(crate) has_default: bool,
 }
 
-pub(super) fn tpl_refs<'a>(t: &'a Template, out: &mut Vec<FoundRef<'a>>) {
+pub(crate) fn tpl_refs<'a>(t: &'a Template, out: &mut Vec<FoundRef<'a>>) {
     out.extend(t.refs().map(|r| FoundRef {
         path: &r.path,
         has_default: r.default.is_some(),
     }));
 }
 
-pub(super) fn lit_refs<'a>(l: &'a LitValue, out: &mut Vec<FoundRef<'a>>) {
+pub(crate) fn lit_refs<'a>(l: &'a LitValue, out: &mut Vec<FoundRef<'a>>) {
     match l {
         LitValue::Str(t) => tpl_refs(t, out),
         LitValue::List(items) => items.iter().for_each(|i| lit_refs(i, out)),
@@ -565,7 +565,7 @@ fn int_refs<'a>(f: &'a IntField, out: &mut Vec<FoundRef<'a>>) {
 }
 
 /// Every reference in a definition (`deps(v)` of spec §4.3).
-pub(super) fn def_refs(def: &VarDef) -> Vec<FoundRef<'_>> {
+pub(crate) fn def_refs(def: &VarDef) -> Vec<FoundRef<'_>> {
     let mut out = Vec::new();
     match &def.kind {
         VarKind::Value(_) => {}
@@ -604,7 +604,7 @@ pub(super) fn def_refs(def: &VarDef) -> Vec<FoundRef<'_>> {
 }
 
 /// The sites visible from a site, innermost first (lexical lookup).
-pub(super) fn visible_sites(app: &App, site: DefSite) -> Vec<DefSite> {
+pub(crate) fn visible_sites(app: &App, site: DefSite) -> Vec<DefSite> {
     match site {
         DefSite::Global => vec![DefSite::Global],
         DefSite::Stage(_) => vec![site, DefSite::Global],
@@ -620,7 +620,7 @@ pub(super) fn visible_sites(app: &App, site: DefSite) -> Vec<DefSite> {
 }
 
 /// The site that defines `name` as seen from `from`.
-pub(super) fn lookup(app: &App, from: DefSite, name: &str) -> Option<DefSite> {
+pub(crate) fn lookup(app: &App, from: DefSite, name: &str) -> Option<DefSite> {
     visible_sites(app, from)
         .into_iter()
         .find(|s| app.defs(*s).is_some_and(|d| d.contains_key(name)))

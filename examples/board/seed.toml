@@ -1,0 +1,10 @@
+# The board at the start of a run: six open tasks.
+format = 1
+
+[entries]
+"task/1" = "open"
+"task/2" = "open"
+"task/3" = "open"
+"task/4" = "open"
+"task/5" = "open"
+"task/6" = "open"

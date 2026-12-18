@@ -1,0 +1,32 @@
+# Every message of managed protocol version 1 (spec §10.2), as written
+# on the channel without its newline.
+#   <  from the process to pinout
+#   >  from pinout to the process
+#   ?  not a message of version 1: read as unknown and ignored, in either
+#      direction, so that newer processes run on older pinout versions
+< hello 1
+< hello 1 ready hold ping stop
+< hello 1 ready
+< hello 2 ready hold ping stop
+< ready
+< ack 7
+< nack 7 the value is out of range
+< pong 12
+< status warming up: 3 of 10 shards loaded
+< metric items=10
+< metric items=10 rate=2.5 lag_ms=-3
+> welcome 1
+> reject protocol version 0 is not supported (this pinout speaks version 1)
+> setting output out_q_4242
+> setting motto a value with  spaces, kept to the end of the line
+> settings-end
+> set 7 level debug
+> set 8 motto two words
+> hold 9
+> hold 0
+> release 10
+> ping 12
+> stop
+? frobnicate 1 2 3
+? checkpoint
+? HELLO 1

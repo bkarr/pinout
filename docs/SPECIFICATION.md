@@ -1,6 +1,6 @@
 # pinout — Specification
 
-Status: Draft 2 · 2026-12-12
+Status: Draft 3 · 2026-12-17 (brought into line with the implementation)
 Implementation design: [DESIGN.md](DESIGN.md).
 Requirements: [REQUIREMENTS.md](REQUIREMENTS.md). IDs such as `P-8` or
 `MP-9` refer to it, and every section below names the requirements it
@@ -12,6 +12,11 @@ and its process instances, the control and managed-process protocols, and
 the Rust architecture. Where it fixes a detail the requirements leave open,
 it says so; the choices still open are listed in §18.
 
+Draft 3 describes pinout as built. Where implementing the earlier draft
+turned up a correction, the text below has it, and DESIGN.md §17 lists the
+changes in one place. What is specified here but not built yet is listed in
+PLAN.md, "Known deviations and open items".
+
 ---
 
 ## 1. Architecture
@@ -20,188 +25,265 @@ it says so; the choices still open are listed in §18.
 
 ```
 pinout/
-├── Cargo.toml                  # workspace; rust-version declared (NF-2);
-│                               #   license = "MIT OR Apache-2.0"
-├── crates/
-│   ├── libshr-sys/             # raw FFI to libshr; build.rs links it statically (NF-2a)
-│   ├── shr/                    # safe wrapper: Queue, Map, (Skiplist), ObjectKind, kind registry
-│   ├── pinout-core/            # pure core: no I/O, no clock, no tokio
-│   │   └── src/
-│   │       ├── raw/, validate/, model/, diag.rs, schema.rs   # config (§3)
-│   │       ├── vars/           # scopes, levels, templates, expressions, secrets (§4)
-│   │       ├── objects.rs      # object table, naming (§5)
-│   │       ├── app.rs, stage.rs, slot.rs, critical.rs        # lifecycles (§6, §7)
-│   │       ├── control/        # command parsing, selectors, scheduler (§8)
-│   │       ├── reload/         # diff and reload state machine (§9)
-│   │       ├── managed/        # protocol, settings, tap state machine (§10)
-│   │       ├── board/          # seed conversion, access guard, finish (§11)
-│   │       └── status.rs       # status and describe documents (§12.5)
-│   └── pinout/                 # the binary: runtime, OS calls, I/O, CLI
-│       └── src/
-│           ├── main.rs, cli/   # CLI (clap) → subcommands (§14)
-│           ├── supervisor.rs   # the event loop around the core (§1.3)
-│           ├── exec/           # performs the core's effects; task spawn wrapper
-│           ├── os/             # spawn, pre_exec, pidfd, signals, limits (the unsafe OS calls)
-│           ├── task/           # start, stop and exit-watcher tasks (§7)
-│           ├── control/        # control queue readers, reply writer (§8)
-│           ├── managed/        # managed channel task (§10)
-│           ├── tee.rs          # `pinout tee` (§10.8)
-│           ├── board/          # snapshots, `pinout map`, fan-out (§11)
-│           ├── observe/        # logging, child output, HTTP, notifications, sampling (§12)
-│           ├── host/           # limits, hooks, jobs, watch, daemon, systemd, lock (§13)
-│           └── clean.rs, emergency.rs   # list/clean, emergency cleanup (§15)
-├── xtask/                      # schema/reference generation, Quint trace replay
-└── tests/                      # integration tests + the `pinout-testproc` helper (§16)
++-- Cargo.toml              workspace; rust-version 1.85 (NF-2); lints;
+|                           license = "MIT OR Apache-2.0"
++-- libshr.rev              the libshr release and revision pinout is built against
++-- crates/
+|   +-- libshr-sys/         raw FFI to libshr; build.rs links it statically (NF-2a)
+|   +-- shr/                safe wrapper: Queue, Map, RecvBuf, ObjectKind, kind registry
+|   +-- pinout-core/        pure core: no I/O, no clock, no tokio, no libshr
+|   |   +-- src/
+|   |       +-- raw.rs, validate/, model.rs, diag.rs,
+|   |       |   schema.rs, units.rs               config (section 3)
+|   |       +-- host.rs     the Host trait: the core's one door to the outside
+|   |       +-- vars/       scopes, levels, templates, expressions, secrets (4)
+|   |       +-- objects.rs  object kinds and naming (5)
+|   |       +-- plan.rs     what to launch and run, rendered per slot (7)
+|   |       +-- event.rs    events in, effects out: the runtime contract
+|   |       +-- app.rs, slot/, critical.rs        lifecycles (6, 7)
+|   |       +-- control/    command parsing, selectors, scheduler (8)
+|   |       +-- reload/     diff, fingerprints, reload state machine (9)
+|   |       +-- managed/    protocol, settings, tap state machine (10)
+|   |       +-- board/      seed conversion, snapshot, access guard, finish (11)
+|   |       +-- status.rs, notify.rs              documents, notifications (12)
+|   |       +-- conform.rs, conform/              model invariants as checks (16)
+|   |       +-- testing.rs  the core test harness (feature "testing")
+|   +-- pinout/             the binary: runtime, OS calls, I/O, CLI
+|       +-- src/
+|           +-- main.rs, cli.rs                   CLI (clap) and dispatch (14)
+|           +-- run.rs      `pinout run`: startup sequence, runtime, way out (6.2)
+|           +-- exec/       supervisor loop; performs the core's effects (1.3)
+|           +-- os/         spawn, pre_exec, pidfd, signals, limits (the unsafe OS calls)
+|           +-- task/       start, stop, shell and action tasks (7)
+|           +-- control/    control queue readers, reply writer (8)
+|           +-- objects/    object creation and destruction, the manifest (5)
+|           +-- board.rs, mapcli.rs               seeding, snapshots, `pinout map` (11)
+|           +-- tee.rs      `pinout tee` (10.8)
+|           +-- observe/    log, child output, metrics sampling, notifications (12)
+|           +-- http.rs, httpreq.rs               the HTTP endpoint (12.4)
+|           +-- host/       RealHost, limits, daemon, pid file, systemd (13)
+|           +-- check.rs, ctl.rs, discover.rs     `check`, `ctl`, finding instances (14)
+|           +-- clean.rs, emergency.rs            `clean`, emergency cleanup (15)
++-- xtask/                  CI gate, requirement trace, libshr build, Quint trace
+|                           replay, mutants, schema and reference generation
++-- fuzz/                   cargo-fuzz targets (own workspace, nightly)
++-- examples/               example applications, run by the integration tests
++-- spec/                   Quint models
++-- tests/testproc/         `pinout-testproc`, the helper process of the tests (16)
 ```
+
+The integration tests live with the binary, in `crates/pinout/tests/`.
 
 `pinout-core` holds every decision pinout makes, as a synchronous state
 machine: it takes an event and the current time, updates its state, and
 returns a list of effects for the runtime to perform. It doesn't depend on
-`tokio`, `rustix` or `std::process`, and doesn't read the clock. Keeping it
-a separate crate is what lets the compiler enforce that, and it is what
-lets the Quint models' traces be replayed against the code (§16). The
-details are in [DESIGN.md](DESIGN.md).
+`tokio`, `libc`, `std::process` or `shr`, and doesn't read the clock, the
+filesystem or the environment. What validation and evaluation must learn
+from outside (files, environment variables, the host name, whether an
+object exists, the output of a shell command) they ask of a **`Host`**
+trait that the caller passes in: the binary passes the real one, the tests
+an in-memory one. Keeping the core a separate crate is what lets the
+compiler enforce all that, and it is what lets the Quint models' traces be
+replayed against the code (§16). The details are in [DESIGN.md](DESIGN.md).
 
 ### 1.2 Main dependencies
 
 | Need | Crate |
 |---|---|
 | CLI | `clap` (derive) |
-| Config | `serde`, `toml` + `serde_spanned` (CFG-2 line and column), `serde_json` (JSON variable files, status), `schemars` (CFG-8) |
-| Diagnostics | `miette` (source-annotated config errors) |
-| Async runtime | `tokio` (rt-multi-thread, signal, time, net, sync, io-util; not `process`, §1.3), `tokio-util` (line codec, `DelayQueue`) |
-| OS calls | `rustix` (pidfd, waitid, prlimit, setpriority, setpgid, prctl, socketpair, statvfs), `libc` (freeing libshr buffers) |
-| Hashing | `blake3` (group fingerprints, §9) |
-| Shell words | `shell-words` (P-1) |
-| Logging | `tracing`, `tracing-subscriber`, `syslog`, `file-rotate`, `tracing-journald` (P2) |
-| systemd | `sd-notify` (P2) |
-| Errors | `thiserror` in libraries, `anyhow` only at the CLI edge |
-| Tests | `assert_cmd`, `tempfile`, `proptest`, `insta` |
+| Config | `toml_edit` (parser only): the core builds its own tree, with a span on every node, from the parsed document (CFG-2 line and column); `serde_json` (JSON variable files, seed files, status, the JSON Schema, CFG-8) |
+| Diagnostics | none: the core renders its own source-annotated messages |
+| Kind options in `shr` | `serde`, `toml`, `schemars` (the options type of each object kind, §1.4) |
+| Async runtime | `tokio` (rt-multi-thread, macros, signal, time, net, sync, io-util; not `process`, §1.3) |
+| OS calls | `libc`, behind the wrappers of the binary's `os` module (pidfd, waitid, prlimit, setpriority, setpgid, prctl, socketpair, statvfs) |
+| Hashing | none: group fingerprints use FNV-1a, 128 bits, written out in the core (§9) |
+| Shell words | none: word splitting is part of the core's launch plan (P-1) |
+| Logging | none: a purpose-built logger (§12.1); syslog and journald are written as datagrams to their sockets |
+| systemd | none: the notify protocol is a datagram to `NOTIFY_SOCKET` (§13.6) |
+| Errors | `thiserror` |
+| Ordered maps | `indexmap` |
+| Tests | `tempfile`, `proptest`, `insta`, `jsonschema`; fuzzing with `libfuzzer-sys` |
+
+The list is short on purpose. Each need in the table that says "none" was
+planned as a dependency and turned out to be a few hundred lines that
+pinout wanted to control anyway.
 
 ### 1.3 Concurrency model
 
-pinout is built around one **supervisor actor**: a tokio task that owns all
-mutable state (application state, groups, instances, variables, objects,
-pending commands). Everything else sends it messages over a bounded
-`mpsc` channel and never touches that state directly.
+pinout is built around one **supervisor**: a tokio task that owns the core,
+and with it all mutable state (application state, groups, instances,
+variables, objects, pending commands). Everything else sends it events over
+a bounded `mpsc` channel (4096 events) and never touches that state
+directly.
 
 ```
- control queue(s) ──► reader thread ──┐
- signals (tokio) ─────────────────────┤
- instance tasks (exit, ready, IO) ────┤        ┌──────────────────────────┐
- managed channels ────────────────────┼──Msg──►│     Supervisor actor     │
- jobs / watches / hook results ───────┤        │  app + instance state    │
- HTTP (status/describe queries) ──────┘        │  command scheduler (§8.6)│
-                                               └────────────┬─────────────┘
-                                                            │ spawns
-                                     lifecycle tasks: start / stop / restart
-                                     per instance; each reports back by Msg
+ control queue(s) --> reader thread ---+
+ signals (tokio) ----------------------+
+ instance tasks (exit, ready, I/O) ----+           +---------------------------+
+ timers -------------------------------+-- Event ->|        supervisor         |
+ jobs / watches / hook results --------+           | core.handle(now, event)   |
+ config loads, object work ------------+           |   -> effects -> executor  |
+                                                   +-------------+-------------+
+ HTTP (status, describe) ---- Query (own channel) ---------^     | spawns
+                                                                 v
+                                   tasks: launch, readiness, stop, hooks, jobs;
+                                   each reports back with an Event
 ```
 
 - **The supervisor never blocks.** Starting, stopping, checks, shell
   commands and object operations that may wait all run in spawned tasks
-  that report back. A 90-second stop of one group doesn't delay anything
-  else (C-3).
+  (libshr calls on tokio's blocking pool) that report back. A 90-second
+  stop of one group doesn't delay anything else (C-3).
 - **libshr waits block a thread**, so each control queue has a dedicated OS
-  thread that loops on a timed remove of at most 250 ms, checks a shutdown
-  flag, and forwards items with `blocking_send` (NF-4).
+  thread that loops on a timed remove of at most 250 ms, checks a stop
+  flag, and forwards items with `blocking_send` (NF-4). The reply writer,
+  the notifier and the writer of child output to the log are threads of
+  their own for the same reason.
 - **Child exit** is detected with a pidfd registered in tokio's reactor:
-  readable means exited (S-1, NF-3). The exit task then reaps the child
-  with `waitid(P_PIDFD)`, exactly once.
+  readable means exited (S-1, NF-3). The exit watcher then reaps the child
+  with `waitid(P_PIDFD)`, exactly once, and sends exactly one `Exited`
+  event for every process that was spawned.
 - **Children are spawned with `std::process` and pidfds, never
   `tokio::process`.** tokio reaps its children itself from a SIGCHLD
   handler, so pinout couldn't guarantee that a process-group leader stays
   unreaped until its exit has been seen, and that guarantee is what keeps
   group signals safe from pgid reuse (§7.5, P-10a). `std::process::Child`
-  doesn't reap on drop, so the exit task alone decides when to reap. Shell
-  commands (checks, steps, hooks, jobs) are spawned the same way.
+  doesn't reap on drop, so the exit watcher alone decides when to reap.
+  Shell commands (checks, steps, hooks, jobs) are spawned the same way.
+- **Children are spawned from the runtime's long-lived worker threads**,
+  never from the blocking pool. `PR_SET_PDEATHSIG` (P-15) fires when the
+  *thread* that spawned the child ends, and blocking-pool threads come and
+  go.
 - **Generations.** Each launch of an instance has a generation number. Any
-  message that carries a stale generation is ignored, so late events from a
+  event that carries a stale generation is ignored, so late news from a
   previous process of the same instance cannot affect the current one.
-- **Signals** become messages from `tokio::signal::unix` streams. Nothing
+  Timers carry an epoch in the same way.
+- **Cancellation** of a launch or a readiness wait is by dropping its
+  future; the instance process itself is not touched.
+- **Signals** become events from `tokio::signal::unix` streams. Nothing
   else runs in signal context (C-6c).
+- **HTTP** requests for a document go to the supervisor on a channel of
+  their own; it answers them between events, from the core's state.
 
 ### 1.4 libshr bindings and the object-kind trait (G5, SO-1b)
 
 `libshr-sys` declares the C API from `shared.h`, `shared_q.h` and
-`shared_map.h` by hand (they are small and stable; `bindgen` is a feature
-for regeneration). `build.rs` locates libshr through `LIBSHR_DIR`, links
-`libshr.a` statically by default, and links `atomic` and `rt`. It records
-the libshr version it was built against, which `pinout --version` prints.
+`shared_map.h` by hand (they are small and stable). `build.rs` locates
+libshr through `LIBSHR_DIR` (the repository's cargo configuration points it
+at `../libshr`; without it the usual system library directories are
+searched), links `libshr.a` statically by default (`LIBSHR_DYNAMIC=1` links
+the shared library instead), and links `atomic`, `rt` and `pthread`. It
+reads the libshr version from the tree's `VERSION` file and passes it on;
+`shr::LIBSHR_VERSION` holds it. pinout is built and tested against libshr
+0.20.0, the release named in `libshr.rev`.
 
 `shr` wraps it safely. Every kind implements one trait, which is the whole
 of what a new kind must provide (SO-1b):
 
 ```rust
 pub trait ObjectKind: 'static {
-    const KIND: &'static str;                     // "queue", "map", "skiplist"
-    type Options: DeserializeOwned + JsonSchema + Clone + PartialEq;   // SO-6
+    const KIND: &'static str;                     // "queue", "map"
+    type Options: DeserializeOwned + JsonSchema + Clone + PartialEq + Debug + Send + Sync;  // SO-6
 
     fn validate(opts: &Self::Options) -> Vec<OptionError>;   // ranges (SO-6d)
-    fn create(name: &str, opts: &Self::Options) -> Result<()>;
-    fn exists(name: &str) -> bool;                 // kind-specific validity check
-    fn destroy(name: &str) -> Result<()>;
-    fn metrics(name: &str) -> Result<Metrics>;     // I-3; opened read-only
+    fn create(name: &str, opts: &Self::Options) -> Result<(), ShrError>;
+    fn exists(name: &str) -> bool;                 // exists and is of this kind
+    fn destroy(name: &str) -> Result<(), ShrError>;
+    fn metrics(name: &str) -> Result<Metrics, ShrError>;     // I-3; cannot change the object
 }
 ```
 
 A trait with an associated const and type can't be used as `dyn`, but
 pinout chooses a kind by name at run time. So `shr` also has an
-object-safe twin, `DynKind`, implemented for every `ObjectKind` by a
-blanket impl. It parses options from TOML into a type-erased
-`Box<dyn AnyOptions>` (comparable with `dyn_eq`, which the reload diff uses,
-C-7d) and provides each kind's options schema. The kinds are listed in one
-static registry:
+object-safe twin, `DynKind`, implemented for every `ObjectKind` through
+`Erased<K>`. It parses options from TOML into a type-erased
+`Box<dyn AnyOptions>` (comparable with `dyn_eq`), validates them, and
+provides each kind's options schema. The kinds are listed in one static
+registry:
 
 ```rust
-pub static KINDS: &[&dyn DynKind] = &[&Erased::<QueueKind>::NEW, &Erased::<MapKind>::NEW,
-                                      #[cfg(feature = "skiplist")] &Erased::<SkiplistKind>::NEW];
+pub static KINDS: &[&dyn DynKind] = &[&Erased::<QueueKind>::NEW, &Erased::<MapKind>::NEW];
 ```
 
-A new kind is one `ObjectKind` impl and one line in `KINDS`. The config
-schema (CFG-8) is generated from the registry, so the new kind appears in
-`pinout schema` without further work.
+A new kind in `shr` is one `ObjectKind` impl and one line in `KINDS`. The
+binary finds a kind with `shr::kind_by_name` when it creates, checks,
+samples or destroys an object.
+
+Because `pinout-core` does not depend on `shr` (§1.1), the core has a table
+of its own: `pinout_core::objects::KINDS` lists each kind's name, whether
+this version can create it, and its option keys, and the validator works
+from it. The JSON Schema (CFG-8) and the generated config reference come
+from the static key table of §3.1. Adding a kind to pinout is therefore one
+entry in each of the two tables, plus the kind's options reader in the
+validator. The skiplist kind is in the core's table, marked
+not available: the validator recognises `kind = "skiplist"` and rejects it
+with "not available in this version" (SO-1, P3).
 
 The concrete types used by pinout's own features:
 
 ```rust
-pub struct Queue { /* *mut shr_q_s */ }       // Send, !Sync: one handle per thread
+pub struct Queue { /* handle */ }             // Send + Sync
 impl Queue {
-    pub fn create(name: &str, max_depth: u32, mode: Mode) -> Result<Self>;
-    pub fn open(name: &str, mode: Mode) -> Result<Self>;
-    pub fn add(&self, data: &[u8]) -> Result<()>;                  // non-blocking
-    pub fn addv(&self, fields: &[(Type, &[u8])], repr: Type) -> Result<()>;  // vector item
-    pub fn addv_timeout(&self, fields: &[(Type, &[u8])], repr: Type, t: Duration) -> Result<bool>;
+    pub fn create(name: &str, max_depth: u32, mode: Mode) -> Result<Self, ShrError>;
+    pub fn open(name: &str, mode: Mode) -> Result<Self, ShrError>;
+    pub fn add(&self, data: &[u8]) -> Result<(), ShrError>;        // non-blocking
+    pub fn add_timeout(&self, data: &[u8], t: Duration) -> Result<bool, ShrError>;
+    pub fn addv(&self, fields: &[(Type, &[u8])], repr: Type) -> Result<(), ShrError>;
+    pub fn addv_timeout(&self, fields: &[(Type, &[u8])], repr: Type, t: Duration)
+        -> Result<bool, ShrError>;
+    pub fn forward(&self, item: &ItemRef<'_>) -> Result<(), ShrError>;   // as it lies in the buffer
+    pub fn forward_timeout(&self, item: &ItemRef<'_>, t: Duration) -> Result<bool, ShrError>;
+    pub fn remove<'b>(&self, buf: &'b mut RecvBuf) -> Result<Option<ItemRef<'b>>, ShrError>;
     pub fn remove_timeout<'b>(&self, buf: &'b mut RecvBuf, t: Duration)
-        -> Result<Option<ItemRef<'b>>>;
+        -> Result<Option<ItemRef<'b>>, ShrError>;
     pub fn count(&self) -> i64;
-    pub fn destroy(self) -> Result<()>;
+    pub fn idle_time(&self) -> Option<Duration>;                   // whole seconds
+    pub fn head_age(&self) -> Result<Option<Duration>, ShrError>;  // cfg(libshr_q_head)
+    pub fn metrics(&self) -> Metrics;
+    pub fn close(self) -> Result<(), ShrError>;
+    pub fn destroy(self) -> Result<(), ShrError>;
     // SO-6a setters: set_discard, set_limit_lifo, set_target_delay, set_level, set_time_limit
 }
-pub struct Map { /* *mut shr_map_s */ }       // Send, !Sync
+pub struct Map { /* handle */ }               // Send + Sync
 impl Map {
-    pub fn create(name: &str, max_size: usize) -> Result<Self>;
-    pub fn put(&self, key: &[u8], value: &[u8]) -> Result<()>;
-    pub fn remove(&self, key: &[u8]) -> Result<()>;
+    pub fn create(name: &str, max_size: usize) -> Result<Self, ShrError>;
+    pub fn create_with(name: &str, max_size: usize, when_full: WhenFull) -> Result<Self, ShrError>;
+    pub fn open(name: &str) -> Result<Self, ShrError>;
+    pub fn open_read_only(name: &str) -> Result<Self, ShrError>;   // cfg(libshr_ro_open)
+    pub fn add(&self, key: &[u8], value: &[u8]) -> Result<Token, MapError>;
+    pub fn put(&self, key: &[u8], value: &[u8]) -> Result<Token, MapError>;
+    pub fn update(&self, key: &[u8], token: Token, value: &[u8]) -> Result<Token, MapError>;
+    pub fn delete(&self, key: &[u8], token: Token) -> Result<(), MapError>;   // if the token matches
+    pub fn remove(&self, key: &[u8]) -> Result<(), MapError>;                 // unconditionally
+    pub fn get<'b>(&self, key: &[u8], buf: &'b mut RecvBuf) -> Result<Option<MapItem<'b>>, ShrError>;
+    pub fn scan(&self, prefix: &[u8]) -> Scan<'_>;                  // cfg(libshr_key_scan)
     pub fn count(&self) -> i64;
-    pub fn destroy(self) -> Result<()>;
+    pub fn destroy(self) -> Result<(), ShrError>;
+    // addv, putv, updatev: the same with a vector of typed fields
 }
 pub struct RecvBuf { /* malloc'd by libshr, grown with realloc, freed on drop */ }
 pub struct ItemRef<'b> { pub ty: Type, pub fields: Fields<'b>, pub timestamp: Option<SystemTime> }
-pub struct Item { pub ty: Type, pub fields: Vec<Vec<u8>>, pub timestamp: Option<SystemTime> }
+pub struct Item { pub ty: Type, pub fields: Vec<(Type, Vec<u8>)>, pub timestamp: Option<SystemTime> }
 ```
 
 - **Buffers are separate from handles.** libshr's remove and map calls
   take a caller-owned buffer, which libshr allocates and grows with
   `malloc`/`realloc`. `RecvBuf` owns that buffer and frees it with
   `libc::free`. A removed item is an `ItemRef` that borrows the buffer, so
-  the tee (§10.8) can pass it straight to `addv` with no heap copy.
+  the tee (§10.8) passes it straight to `forward` with no heap copy.
   `ItemRef::to_owned` gives an `Item` when one must be kept.
-- **One handle per thread.** Handles are `Send`, but not `Sync`. libshr's
-  own stress harnesses open one handle per thread, and pinout does the
-  same. Each thread or task that writes a queue owns its own handle: the
-  reply writer, the notifier, each start task's on-ready actions, and each
-  tee.
+- **Handles may be shared between threads.** `Queue` and `Map` are `Send`
+  and `Sync`: libshr 0.20.0 documents that one handle may be used by any
+  number of threads at once, on three conditions, and the types enforce
+  each of them statically. *Each thread has its own buffer*: the buffer is
+  a separate `RecvBuf`, taken by `&mut`. *The handle is closed only after
+  every other thread has finished with it*: closing happens on drop, which
+  needs ownership. *Likewise for destroy*: `destroy` takes `self`. Sharing
+  has one cost: while a thread is blocked in a timed call, the handle keeps
+  the old mappings made as the object's memory grew, until it is next idle.
+  A thread that blocks for long periods on a queue that grows a great deal
+  can open a handle of its own, which is cheap. pinout's long-lived
+  writers (the reply writer, the notifier, each tee) each hold their own.
 - **Closing is not destroying.** Dropping a handle closes it. Destroying an
   object is always an explicit call, so cleanup never depends on `Drop`
   during unwinding (§15.2).
@@ -209,25 +291,47 @@ pub struct Item { pub ty: Type, pub fields: Vec<Vec<u8>>, pub timestamp: Option<
   32-bit pad. The binding declares the pad under
   `cfg(target_arch = "x86_64")`, and a test checks the layout on each
   target (NF-8c).
-- **Optional libshr features** (head peek, key scan, change notification,
-  fail-when-full, read-only open) are detected by `build.rs` with a link
-  test, and exposed as `cfg`s. A P2 build fails at compile time with a
-  clear message if a feature it needs is missing.
-- An empty timed remove maps to `Ok(None)`. Every other non-OK status
-  becomes `Error { op, status, explain }`, with the text of `shr_explain`.
+- **Optional libshr features** are detected by `build.rs`, which looks for
+  each feature's symbol in the library, and are exposed as `cfg`s:
+  `libshr_q_head` (head peek and head-item age), `libshr_key_scan`,
+  `libshr_notify` (map change notification), `libshr_when_full`,
+  `libshr_ro_open`. libshr 0.20.0 provides all five. Built against a
+  library without one, the calls that need it are absent, the head-age
+  metric is reported as absent, and `when_full = "fail"` is refused when
+  the map is created. These `cfg`s are the only switches: the `pinout`
+  crate has one cargo feature, `p2` (§14.1), and none for journald
+  output, the head-age metric or the skiplist kind.
+- **Errors.** An empty timed remove maps to `Ok(None)`, and a timed add
+  that ran out of time to `Ok(false)`. Every other non-OK status becomes a
+  `ShrError { op, name, status }`, displayed with the text of
+  `shr_explain`. libshr reuses status codes, so what an error *means* is
+  worked out from the operation and the status together
+  (`ShrError::kind()`): `SH_ERR_EXIST` is "already exists" from create and
+  "not found" from open or destroy. Map calls return a `MapError` whose
+  first cases are outcomes a caller handles, not faults: `NotFound`,
+  `Exists { current }` (an `add` of a key that is there; libshr reports
+  `SH_ERR_CONFLICT`), `TokenMismatch { current }`, `Full` (a write to a
+  full map created with `when_full = "fail"`; libshr reports `SH_ERR_NOMEM`)
+  and `ReadOnly`.
+- **Values.** libshr rejects zero-length items, keys and fields, so `shr`
+  does too, before the call. A plain `put`, `add` or `update` takes no
+  type: libshr stores the value as `SH_OBJ_T`. To store one string *as a
+  string*, pinout writes a vector of one `SH_UTF8_T` field (§11.1).
 - pinout's own messages (on-ready, notifications, output taps) are written
   as vectors of `SH_UTF8_T` fields. The tee (§10.8) copies items with their
   original type and vector layout unchanged.
-- The libshr **dependency** for I-3 (head peek and head-item age) appears
-  here as `Queue::head_age()`. It is compiled only when libshr provides it
-  (a cargo feature); otherwise the metric is reported as absent.
+- **Opening a foreign file.** Before opening, `shr` checks with the kind's
+  validity test that an existing name really is an object of that kind,
+  and refuses it otherwise. libshr would refuse it too, but on some of its
+  failure paths for a file that is no libshr object it does not release
+  the file descriptor.
 
 ### 1.5 Existence checks across kinds
 
 All kinds share one namespace: files in `/dev/shm`. So the check that a name
-is free (SO-2b) is **kind-agnostic**: the file must not exist at all.
-`ObjectKind::exists` is only used to confirm that an imported object exists
-*and* is of the declared kind (SO-2).
+is free (SO-2b) is **kind-agnostic**: the file must not exist at all
+(`shr::name_exists`). `ObjectKind::exists` is only used to confirm that an
+imported object exists *and* is of the declared kind (SO-2).
 
 ---
 
@@ -250,9 +354,22 @@ These refine the terms of REQUIREMENTS §1.3 for this document.
 
 ### 3.1 Conventions
 
-- TOML 1.0. Unknown keys are errors (`deny_unknown_fields`), and every
-  value keeps its span, so errors read
-  `app.toml:42:7: process.writer.instances: expected integer` (CFG-2).
+- TOML 1.0. The file is parsed into a tree in which every node keeps its
+  span, so errors read
+  `app.toml:42:7: process.writer.instances: expected integer` (CFG-2). The
+  validator reads the keys it knows from that tree; a key nobody read is
+  an error (`unknown key`), as is a wrong type or a missing required key.
+  All of them are collected, not just the first (CFG-2a).
+- **One key table.** Every table and key of the format is also listed in
+  one static table in the core (`schema.rs`). `pinout schema` prints the
+  JSON Schema generated from it (CFG-8), and `cargo xtask gen-reference`
+  prints the config reference. A test holds the table against the
+  validator in both directions, so they cannot drift apart.
+- **Names.** Group, stage, job, watch and fan-out names match
+  `[A-Za-z_][A-Za-z0-9_-]*`. Variable names and logical object names match
+  `[A-Za-z_][A-Za-z0-9_]*`, since they are used in `${...}`.
+- **Signal names** are written with or without `SIG`: `"SIGTERM"` or
+  `"TERM"`.
 - **Templates.** Every string is a template (§4.6).
 - **Numbers** (`int*` below) accept an integer, or a string template that
   resolves to one (CFG-3a). **Durations** (`dur*`) accept integer seconds or
@@ -268,24 +385,24 @@ These refine the terms of REQUIREMENTS §1.3 for this document.
 ```toml
 format = 1                 # X-3; optional, but recommended
 
-[app]                      # identity and app-wide settings      (§3.3)
-[app.logging]              #                                     (§12.1)
-[app.health]               # HTTP endpoint                       (§12.4)
-[app.limits]               # pinout's own rlimits                (§13.1)
-[app.env]                  # env vars for pinout and children    (§13.1)
-[app.hooks]                # at_start / at_ready / at_exit       (§13.2)
-[app.supervise]            # defaults for every group            (§3.7)
-[app.control]              # control queue depth, parallelism    (§8)
-[app.lock]                 # singleton lock, P3                  (§13.7)
-[[app.on_event]]           # event hooks                         (§12.7)
+[app]                      # identity and app-wide settings      (section 3.3)
+[app.logging]              #                                     (section 12.1)
+[app.health]               # HTTP endpoint                       (section 12.4)
+[app.limits]               # pinout's own rlimits                (section 13.1)
+[app.env]                  # env vars for pinout and children    (section 13.1)
+[app.hooks]                # at_start / at_ready / at_exit       (section 13.2)
+[app.supervise]            # defaults for every group            (section 3.7)
+[app.control]              # control queue depth, parallelism    (section 8)
+[app.lock]                 # singleton lock, P3                  (section 13.7)
+[[app.on_event]]           # event hooks                         (section 12.7)
 
-[vars]                     # global variables                    (§4)
-[objects.<name>]           # shared objects                      (§5)
-[[stage]]                  # ordered stages                      (§3.5)
-[process.<name>]           # process groups                      (§3.6)
-[job.<name>]               # scheduled jobs                      (§13.3)
-[watch.<name>]             # change watches                      (§13.4)
-[fanout.<name>]            # queue fan-out                       (§11.5)
+[vars]                     # global variables                    (section 4)
+[objects.<name>]           # shared objects                      (section 5)
+[[stage]]                  # ordered stages                      (section 3.5)
+[process.<name>]           # process groups                      (section 3.6)
+[job.<name>]               # scheduled jobs                      (section 13.3)
+[watch.<name>]             # change watches                      (section 13.4)
+[fanout.<name>]            # queue fan-out                       (section 11.5)
 ```
 
 ### 3.3 `[app]`
@@ -299,7 +416,7 @@ format = 1                 # X-3; optional, but recommended
 | `notify` | string | Logical name of the notification queue (O-7). |
 | `pid_file` | string | Written after daemonizing, removed at exit (H-7b). |
 | `shm_warn_free` | size* = `"256MiB"` | Warn at startup below this free space in `/dev/shm` (SO-7a). |
-| `finish` | `{ groups = [string], when = "all-exited" }` | Shut down when these groups have finished (BB-5, §11.4). |
+| `finish` | `{ groups = [string]!, when = "all-exited" }` | Shut down when these groups have finished (BB-5, §11.4). `when` has one value, which is its default. |
 
 `[app.control]`:
 
@@ -310,26 +427,53 @@ format = 1                 # X-3; optional, but recommended
 | `stage_stop_timeout` | `"10m"` | Ceiling for one stage's shutdown (§6.3). |
 | `sample_interval` | `"10s"` | Object metric sampling (I-3). |
 
+`depth` accepts 1 to 1048576, `parallel` 1 to 65535.
+
+`[app.lock]` (P3, §13.7): `dir` (string!, the directory of the lock file)
+and `name` (string, the lock file's name without `.lock`). The validator
+accepts the table and warns that it has no effect: the lock itself is not
+built yet (§14.3, `config::not_implemented`).
+
 ### 3.4 `[objects.<name>]`
 
 `<name>` is the logical name, which is also a global variable (NS-5).
 
 | Key | Type | Default | Notes |
 |---|---|---|---|
-| `kind` | `queue \| map \| skiplist` | `queue` | |
+| `kind` | `queue \| map` | `queue` | `skiplist` is recognised and rejected as not available in this version (SO-1, P3). |
 | `ownership` | `owned \| exported \| imported` | `owned` | SO-2 |
 | `name` | string | owned: `"<name>_${pinout.pid}"`; exported: `"<name>"`; imported: required | Physical name template (SO-2a). |
 | `persist` | bool | false | exported only (SO-2b) |
-| `max_depth` | int* | 0 | queue (SO-6) |
-| `discard`, `limit_lifo` | bool | false | queue, P2 (SO-6a) |
-| `target_delay`, `time_limit` | dur* | — | queue, P2 |
-| `level` | int* | — | queue, P2 |
-| `max_size` | size* | 0 | map, P2 (SO-6b) |
-| `seed`, `seed_file` | table / string | — | map, P2 (BB-1, §11.1) |
-| `snapshot` | string | — | map, P2 (BB-2, §11.2) |
-| `when_full` | `evict \| fail` | `evict` | map, P2 (BB-8, §11.6) |
+| `max_depth` | int* | 0 | queue; 0 = unlimited (SO-6) |
+| `discard` | bool | false | queue (SO-6a): drop, instead of delivering, items that have exceeded `time_limit` or that the `target_delay` algorithm selects |
+| `limit_lifo` | bool | false | queue (SO-6a): serve the newest items first while the depth is at or above `level` |
+| `target_delay` | dur* | — | queue (SO-6a): CoDel-style delay target. libshr turns `discard` on when it is set. |
+| `time_limit` | dur* | — | queue (SO-6a): item age at which a time-limit event fires |
+| `level` | int* | — | queue (SO-6a): depth at which a level event fires; at least 1 |
+| `max_size` | size* | 0 | map (SO-6b): 0 = unlimited, otherwise a multiple of 4096 bytes |
+| `seed`, `seed_file` | table / string | — | map (BB-1, §11.1) |
+| `snapshot` | string | — | map (BB-2, §11.2) |
+| `when_full` | `evict \| fail` | `evict` | map (BB-8, §11.6) |
 
 A key that doesn't apply to the object's kind is a validation error (SO-6d).
+
+- **`discard` does not mean "drop when full".** It is libshr's setting of
+  that name: with it, the queue drops items at the front that have expired
+  (`time_limit`) or that the delay algorithm selects (`target_delay`),
+  instead of handing them to a reader. What happens on an add to a queue at
+  `max_depth` is not a queue option: the writer chooses, by calling the
+  non-blocking add (which fails) or a waiting one. pinout's own lossy
+  writes (copy queues of taps and fan-outs, output taps, notifications,
+  replies) are lossy because pinout uses the non-blocking add and counts
+  the failures.
+- **`max_size`** must be 0 or a multiple of 4096 bytes: libshr sizes a
+  map's memory in pages. Any other value is a validation error
+  (`objects::option`, SO-6b, CLI-2), reported by `check` whether the
+  value is written out or comes from a variable. The kind (`shr`, §1.4)
+  makes the same check, and the range checks of the queue options, when
+  the object is created.
+- A rendered physical name is at most 255 bytes, one file-name component,
+  and does not start with `pinout_` (§5.2).
 
 ### 3.5 `[[stage]]`
 
@@ -341,13 +485,13 @@ vars   = { log_dir = "/var/log/demo/sinks" }   # P2, stage scope (NS-1b)
 ```
 
 Every non-tool group must appear in exactly one stage's `groups`. A tool
-group must appear in none (ST-1, I-5).
+group must appear in none (ST-1, I-5). A config needs at least one stage.
 
 ### 3.6 `[process.<name>]`
 
 | Key | Type | Default | Req. |
 |---|---|---|---|
-| `instances` | int* | required | P-1, P-1b |
+| `instances` | int* | required; a tool group may omit it (0) | P-1, P-1b, I-5. 0 to 65535. |
 | `working_dir` | string | required | P-1 (`~` expanded) |
 | `exec` | string | required | P-1, P-2 |
 | `args`, `prefix` | string | `""` | P-1 |
@@ -356,12 +500,12 @@ group must appear in none (ST-1, I-5).
 | `inherit_env` | `"all" \| "none" \| [string]` | `"all"` | P-11a |
 | `allow_secret_args` | bool | false | P-11f |
 | `nice` | int* | — | P-12 |
-| `limits` | `{ stack, core, nofile }` (size* / int*) | — | P-12 |
+| `limits` | `{ stack, core, nofile }`, each size* or `"unlimited"` | — | P-12 |
 | `stdin` | `"pipe" \| "null"` | `"pipe"` | P-13 |
 | `signal_group` | bool | true | P-14 |
 | `death_signal` | signal name | — | P-15 |
-| `restart` | `"always" \| "on-failure" \| "never"` | `"always"` | S-2 |
-| `critical` | bool or `{ min_ready = int* }` | false | S-5, S-5a |
+| `restart` | `"always" \| "on-failure" \| "never"` | `"always"`; for a tool group `"never"` | S-2, I-5 |
+| `critical` | bool or `{ min_ready = int* }` | false | S-5, S-5a. A tool group cannot be critical. |
 | `max_instances` | int* | — | S-9a, BB-6 |
 | `max_runtime` | dur* | — | BB-4 (§11.4) |
 | `read_only` | [object name] | [] | BB-11 (P3) |
@@ -380,14 +524,14 @@ Sub-tables:
 
 ```toml
 [process.<name>.pre_check]        # P-5
-command     = "…"                 # shell template, !
+command     = "..."                 # shell template, !
 expect_exit = 0
 retries     = 0                   # P2 (P-5b): extra attempts
 interval    = "2s"
 timeout     = "30s"
 
 [process.<name>.ready]            # P-6, MP-5
-command     = "…"                 # shell ready-check; optional if notify = true
+command     = "..."                 # shell ready-check; optional if notify = true
 expect_exit = 0
 retries     = 20
 interval    = "5s"
@@ -396,19 +540,19 @@ notify      = false               # managed only: wait for `ready` message (MP-5
 notify_timeout = "60s"
 
 [[process.<name>.on_ready]]       # P-7, P-7a, P-7d
-queue    = "${token_q}"           # either queue + fields …
+queue    = "${token_q}"           # either queue + fields ...
 fields   = ["${port}", "server${id}"]
 required = false
 # map = "${registry}", key = "server${id}", value = "${pinout.host}:${port}"   (P2)
 
-[[process.<name>.on_stop]]        # P-7b (P2): same kinds, plus
+[[process.<name>.on_stop]]        # P-7b (P2): same kinds (`required = true` is a warning: no effect), plus
 # map = "${registry}", remove = "server${id}"
 
 [process.<name>.restart_seq]      # P-9 (P2)
-steps = [ … ]                     # Step list; default = stop
+steps = [ ... ]                     # Step list; default = stop
 batch = "${limit}"                # int*, default = all instances (P-9a, P-9b)
 
-[process.<name>.supervise]        # overrides [app.supervise] (§3.7)
+[process.<name>.supervise]        # overrides [app.supervise] (section 3.7)
 
 [process.<name>.liveness]         # MP-8 (P2), managed only
 interval = "10s"
@@ -427,6 +571,12 @@ timeout  = "5s"
 | `request` | — | Managed only: send `stop` on the channel (MP-7). |
 
 `wait` (dur*) is the time to wait for exit *before* the step runs (P-8a).
+Each action accepts only its own keys: `timeout` belongs to `shell`,
+`signal` to `signal`, `queue` and `command` to `queue`.
+
+**Tool groups** (`tool = true`, I-5) differ in their defaults: `instances`
+may be omitted and is then 0, `restart` defaults to `"never"` (a tool is
+started on request and not brought back), and `critical` is an error.
 
 ### 3.7 `[app.supervise]` and `[process.<name>.supervise]`
 
@@ -435,7 +585,7 @@ timeout  = "5s"
 | `backoff_initial` | `"1s"` | S-4 |
 | `backoff_max` | `"60s"` | S-4 |
 | `backoff_reset` | `"5m"` | S-4 |
-| `give_up_after` | 5 | S-4a; 0 = never |
+| `give_up_after` | 5 | S-4a; 0 = never; at most 1000000 |
 | `give_up_window` | `"5m"` | S-4a |
 | `grace_min` | `"5s"` | P-10 |
 
@@ -580,10 +730,10 @@ With `server_count`, `reader_count`, `port_base` and `hubs` supplied by
 ### 4.1 Scopes (NS-1)
 
 ```
-instance scope   overrides from `start … k=v` (P-16), built-ins pinout.instance, pinout.instance_pid
-  └─ group scope    [process.X.vars], built-in pinout.group
-       └─ stage scope   [[stage]].vars, built-in pinout.stage         (tool groups: no stage scope)
-            └─ global scope  merged [vars] + variable files + command line (§4.2),
+instance scope   overrides from `start ... k=v` (P-16), built-ins pinout.instance, pinout.instance_pid
+  +- group scope    [process.X.vars], built-in pinout.group
+       +- stage scope   [[stage]].vars, built-in pinout.stage         (tool groups: no stage scope)
+            +- global scope  merged [vars] + variable files + command line (4.2),
                              object names (NS-5), pinout.app_id, pinout.pid, pinout.host,
                              pinout.control_q, pinout.env.*
 ```
@@ -612,6 +762,13 @@ level it's evaluated* are separate questions (§4.3).
 
 Values from variable files keep their TOML or JSON types. Command-line
 pairs are strings, which are converted where a number is required (CFG-3a).
+A value from a variable file or the command line is always a literal: a
+table there that looks like a kind (`{ shell = "..." }`) is a table, not a
+definition.
+
+Relative paths (the config, variable files, seed files, a log file, a pid
+file) are resolved against the directory pinout was started in, also after
+`--daemon` has changed the working directory.
 
 ### 4.3 Kinds, levels and the dependency graph
 
@@ -619,15 +776,20 @@ pairs are strings, which are converted where a number is required (CFG-3a).
 |---|---|---|---|
 | literal | any TOML value; strings are templates | no | from deps |
 | shell | `{ shell = "…", type = "string" \| "integer" \| "lines", timeout = "30s" }` | no | from deps |
-| counter | `{ counter = { start = int*, step = int* = 1 } }` | yes | `instance` |
+| counter | `{ counter = { start = int* = 0, step = int* = 1 } }`; `step` is not 0 | yes | `instance` |
 | cycle | `{ cycle = [ … ] \| "${list}" }` | yes | `instance` |
 | map | `{ map = "${key}", pairs = { … } \| "${table}", default = … }` | no | from deps |
 | expr | `{ expr = "…" }` | no | from deps |
 | file (P2) | `{ file = "path template" }` | no | from deps |
 
 Any entry may add `per = "instance" | "group" | "stage" | "global"`
-(NS-7c) and `secret = true` (P-11d). A table literal that has one of the
-kind keys as its only key must be written `{ literal = { … } }`.
+(NS-7c) and `secret = true` (P-11d). A table with exactly one of the kind
+keys (`shell`, `counter`, `cycle`, `map`, `expr`, `file`, `literal`) is a
+definition of that kind; a table with none of them is a table literal. A
+table literal that has the name of a kind among its keys must be written
+`{ literal = { … } }`, which is also how a literal is given `per` or
+`secret`. A shell variable's `timeout` is a literal duration, not a
+template.
 
 **Level computation** (at load time, per variable *v*, NS-7b):
 
@@ -658,12 +820,12 @@ Each scope has a **pin table**: values evaluated at that scope's level.
 
 ```
 resolve(name, S):                      # S = the scope asking (often an instance)
-    D ← innermost scope from S outward that defines `name`
-    L ← level(name as defined in D)
-    T ← the scope at level L on the path from S to D   (T = D if L is D's own level)
+    D <- innermost scope from S outward that defines `name`
+    L <- level(name as defined in D)
+    T <- the scope at level L on the path from S to D   (T = D if L is D's own level)
     if T.pins has (D, name): return it
-    v ← evaluate(definition, in context T)   # refs resolved via resolve(·, T)
-    T.pins[(D, name)] ← v
+    v <- evaluate(definition, in context T)   # refs resolved via resolve(., T)
+    T.pins[(D, name)] <- v
     return v
 ```
 
@@ -688,7 +850,15 @@ resolve(name, S):                      # S = the scope asking (often an instance
 - **Evaluation time.** Global, stage and group values are evaluated during
   startup, before any object is created. So a bad shell variable or an
   undefined name stops startup before anything has been created (CFG-10).
-  Instance values are evaluated when the slot is created.
+  Instance values are evaluated when the slot is created, off the
+  supervisor, since they may run shell variables.
+- **Shell variables run once.** `pinout run` validates the config without
+  running shell variables (values that depend on one are treated as
+  unknown, as in `check` without `--run-shell`), then pins the global,
+  stage and group values, running each shell variable exactly once. An
+  error found only then is reported like a validation error, with exit 1.
+  Pinning happens after `--daemon` has detached, so `${pinout.pid}` is the
+  pid of the process that runs the application.
 
 ### 4.5 Values
 
@@ -788,31 +958,43 @@ split the name by matching `_<pid>` at the end.
 
 ### 5.2 Validation (part of §6.2 step 2)
 
-- Every rendered physical name must be a valid libshr name and must not
-  start with a reserved prefix (`pinout_`).
+- Every rendered physical name must be a valid libshr name (one file-name
+  component of at most 255 bytes) and must not start with the reserved
+  prefix `pinout_`.
 - owned and exported: the file must not exist (SO-2b), except for a
   `persist` export, which must, if it exists, be of the declared kind.
 - imported: must exist and be of the declared kind (SO-2).
 - Options must match the kind (SO-6d), and must resolve to values in range.
+- When the host cannot tell what a name is (it exists, but cannot be
+  examined), validation gives it the benefit of the doubt where a kind is
+  expected; creation then decides.
 
 ### 5.3 Creation and destruction (SO-3, SO-4)
 
 ```
-create order:   control queue → group control queues → objects in config order
-                (owned and exported; imported only opened and checked)
+create order:   control queue -> group control queues -> objects in config order
+                (owned and exported; imported only checked)
 destroy order:  exact reverse; control queue last
 ```
 
 - If creating any object fails, everything already created is destroyed,
   and pinout exits with code 3 if the name existed, or 2 otherwise (SO-4a).
+  A name that validation already finds taken is a validation error; if
+  such errors are the only ones, the exit code is 3 as well, otherwise 1
+  (§15.1).
+- A queue's settings (SO-6a) are applied by the kind right after creation.
+  If one of them fails, the queue is destroyed again.
 - Each destroy is attempted independently, and failures are logged
   (SO-4b).
 - A `persist` export is never destroyed. Imported objects are never
   destroyed.
-- Before creating anything: `statvfs("/dev/shm")`, and a test create and
-  unlink of a scratch file, give a clear error if `/dev/shm` isn't writable
-  (SO-7). Free space below `[app].shm_warn_free` (default `"256MiB"`) gives
-  a warning (SO-7a).
+- Before creating anything: a test create and unlink of a scratch file
+  gives a clear error if `/dev/shm` isn't writable (SO-7), and `statvfs`
+  gives the free space. Free space below `[app].shm_warn_free` (default
+  `"256MiB"`) gives a warning (SO-7a).
+- An imported object, and a `persist` export that already exists, is
+  checked again at this point: it must still exist and be of the declared
+  kind.
 
 ### 5.4 Run-time objects (SO-5)
 
@@ -824,20 +1006,45 @@ destroyed.
 
 ### 5.5 Manifest (supports CLI-1d, NF-7a)
 
-pinout keeps a text file `/dev/shm/pinout_ctl_<app_id>_<pid>.manifest`, one
-line per created object (`<kind> <physical name> <ownership> <logical name>`),
-one line per group and map it may access (`access <group> <map> r|rw`,
-§11.3), and one line per live process instance
-(`proc <group> <index> <pid>`), plus a header line with the application id,
-pinout's pid and start time. It is written atomically (write to a temporary
-file, then rename) whenever the set of objects changes, and when an
-instance is spawned or reaped. Process changes are coalesced, so the
+pinout keeps a text file `/dev/shm/pinout_ctl_<app_id>_<pid>.manifest`:
+
+```
+pinout demo_eu1 4242 1797069600            header: app id, pinout's pid, its start time
+queue pinout_ctl_demo_eu1_4242 control control
+queue work_q_4242 owned work_q              <kind> <physical name> <role> <logical name>
+map registry exported registry
+access workers registry rw                  access <group> <map> r|w|rw
+proc server 3 48211                         proc <group> <index> <pid>
+```
+
+- The **header** is the word `pinout`, the application id, pinout's pid,
+  and the start time of the pinout *process* in seconds since the epoch
+  (from `/proc/<pid>/stat` and the boot time). The start time tells a live
+  owner from an unrelated process that was later given the same pid.
+- One line per **object**. The role is `owned`, `exported`, `persist` (an
+  exported object marked `persist`), `imported`, `runtime` (SO-5, §5.4) or
+  `control` (a control queue). Cleanup destroys objects whose role is
+  `owned`, `exported`, `runtime` or `control`, the control queues last.
+- One **`access`** line per group and map the group may access (§11.3):
+  `r` (get, dump), `w` or `rw`. A group with a map in its `writes` but not
+  its `reads` gets `w`.
+- One **`proc`** line per live process instance. The tee children of
+  fan-outs and taps (§10.8, §11.5) have `proc` lines too, under the group
+  `pinout.tee`.
+- A line of a type this version does not know is skipped, so an older
+  `pinout clean` can read a newer manifest.
+
+The manifest is written **before** the first object is created, already
+listing every object the startup will create, so a crash half-way through
+creation can still be cleaned up. It is written atomically (write to a
+temporary file, then rename) whenever the set of objects changes, and when
+an instance is spawned or reaped. Process changes are coalesced, so the
 manifest is rewritten for them at most once per 100 ms.
 
-`pinout map` uses it to find a map's physical name (§11.3). `clean` uses
-it to know exactly what to destroy, including objects with
-custom names, which a pid-suffix scan would miss. Its `proc` lines tell
-`clean` which process groups to stop (§15.3), and they let pinout's
+`pinout map` uses it to find a map's physical name and the caller's access
+(§11.3). `clean` uses it to know exactly what to destroy, including objects
+with custom names, which a pid-suffix scan would miss. Its `proc` lines
+tell `clean` which process groups to stop (§15.3), and they let pinout's
 emergency cleanup (§15.2) stop every instance without the supervisor. If the
 manifest is missing, `clean` falls back to the control queue plus every
 `/dev/shm` name ending in `_<pid>`, and says so.
@@ -849,48 +1056,63 @@ manifest is missing, `clean` falls back to the control queue plus every
 ### 6.1 State machine
 
 ```
-Init ─► Validating ─► Creating ─► Starting(stage i) ─► Running ◄──► Degraded
-  │          │            │            │                  │            │
-  ▼          ▼            ▼            ▼                  ▼            ▼
- exit 64   exit 1      exit 2/3    Aborting ──────────► Stopping(stage i, reverse) ─► Destroying ─► exit
-                                  (signal, failure)
+Init -> Validating -> Creating -> Starting(stage i) -> Running <-> Degraded
+ |          |            |              |                 |            |
+ v          v            v              v                 v            v
+exit 64   exit 1     exit 2/3       Aborting --------> Stopping(stage i, reverse) -> Destroying -> exit
+                                (signal, failure)
 ```
 
 `Degraded` is `Running` with at least one failed instance in a non-critical
 group (S-5b). It returns to `Running` when no instance is failed any more.
 
+In the code the states are `Init`, `StartHooks`, `Creating`, `Starting`,
+`Running` (with a `degraded` flag), `Stopping`, `ExitHooks`, `Destroying`
+and `Exited`. Validation happens before the core exists, and `Aborting` is
+`Stopping` entered from `Starting`. Outside pinout the state is shown as
+`starting`, `running`, `degraded`, `stopping` or `exited`.
+
 ### 6.2 Startup sequence
 
 1. **Init.** Parse the CLI. Panics are permitted from here to step 5
    (NF-6a).
-2. **Validate.** Load the config and build the global scope (§4.2). Build
-   stage and group scopes, evaluating shell variables and so on. Run every
-   validation of §14.3 except the side-effect-free-only ones that `check`
-   skips. Collect all semantic errors (CFG-2a), print them, exit 1.
-   Validation runs **single-threaded, before the async runtime exists**:
-   shell variables are run with blocking waits, which is safe because
-   nothing else is running yet.
+2. **Validate.** Load the config and build the global scope (§4.2). Run
+   every validation of §14.3, including the check that owned objects do
+   not exist yet, which `check` skips. Collect all errors (CFG-2a), print
+   them, exit 1 (or 3, if the only errors are names already taken, §15.1).
+   Shell variables are not run in this step (§4.4). Validation runs
+   **single-threaded, before the async runtime exists**. Then look for
+   dead instances of the same application: warn about each, or clean up
+   after it with `--clean-stale` (§15.3).
 3. **Daemonize**, if `--daemon` (H-7a): double fork, `setsid`, `chdir /`,
-   stdio to `/dev/null`. Then write the pid file if configured (H-7b).
-   This happens before the runtime starts because forking a
-   multi-threaded process is unsafe: only the forking thread survives in
-   the child.
-4. **Host setup.** Take the singleton lock if configured (H-1, exit 3 if
-   held). Apply `[app.limits]` and `[app.env]` to pinout itself (H-3), still
-   single-threaded, since changing the environment is unsound once other
-   threads may read it (`std::env::set_var` is `unsafe` in edition 2024).
-   Only then build the tokio runtime. Set up logging (§12.1). Start the HTTP
-   endpoint, which reports `starting`.
+   stdio to `/dev/null`. This happens before the runtime starts because
+   forking a multi-threaded process is unsafe: only the forking thread
+   survives in the child.
+4. **Pin and set up the host.** Build the core: pin the global, stage and
+   group values, running shell variables with blocking waits, which is
+   safe because nothing else is running yet (§4.4). An error exits 1.
+   Write the pid file if configured (H-7b). Apply `[app.limits]` and
+   `[app.env]` to pinout itself (H-3), still single-threaded, since
+   changing the environment is unsound once other threads may read it
+   (`std::env::set_var` is `unsafe` in edition 2024). Set up logging
+   (§12.1). Only then build the tokio runtime (two worker threads), and
+   start the threads and tasks around the supervisor: signal streams, the
+   HTTP endpoint (which reports `starting`), the metric sampler, timers,
+   the manifest writer. A failure in this step exits 2. (The singleton
+   lock of H-1 would be taken here; it is P3 and not built.)
 5. **at_start hooks** (H-4). A required hook that fails gives exit 2.
-6. **Create objects** (§5.3). From this point, panics are forbidden, and
-   every error leads to an orderly abort (NF-6, NF-6a). Seed maps (§11.1),
-   then start fan-outs (§11.5).
-7. **Start control readers.** Commands other than `shutdown`, `abort`,
-   `status` and `describe` are rejected while starting.
+6. **Create objects** (§5.3): the manifest first, then the objects. From
+   this point, panics are forbidden, and every error leads to an orderly
+   abort (NF-6, NF-6a). Seed maps (§11.1), then start fan-outs (§11.5).
+7. **Start control readers**, as the last part of creating the objects.
+   `shutdown`, `abort`, `status`, `describe` and `loglevel` are accepted
+   in every state. Every other command is rejected while starting, with
+   the reply "the application is still starting".
 8. **Stages, in order** (ST-2): for stage *i*, create the slots of every
    group (`instances` of them), and start them all concurrently, within the
-   parallelism limit (`[app.control].parallel`, default 64, ST-4). The
-   stage is started when every slot is *ready*. Any failed start → **Aborting**
+   parallelism limit (`[app.control].parallel`, default 64, ST-4). A slot
+   beyond the limit waits its turn. The stage is started when every slot
+   is *ready*. Any failed start → **Aborting**
    (S-6). A stage whose groups all have 0 instances is started at once.
 9. **Running.** Send systemd `READY=1` (H-8), run the at_ready hooks, start
    jobs (first run one interval later, H-5) and watches, and set the HTTP
@@ -902,7 +1124,9 @@ group (S-5b). It returns to `Running` when no instance is failed any more.
 critical failure, or a fatal internal error):
 
 1. Enter `Stopping`. Notify systemd `STOPPING=1`. Drop pending commands
-   (C-3c). Stop jobs and watches, and end taps (untap, §10.7).
+   (C-3c). Abandon a reload in progress (§9). Stop jobs and watches. End
+   every queue tap and output tap; pinout waits for each tap's tee to be
+   gone and its queues destroyed before it destroys the objects (§10.7).
 2. Stop **tool** groups first (I-5), then stages in reverse order. All
    instances of a stage stop concurrently, each with its stop sequence (§7.5).
    The next stage up starts stopping only when every instance of this stage
@@ -914,22 +1138,31 @@ critical failure, or a fatal internal error):
    `spec/lifecycle.qnt`).
 3. Stop fan-outs, letting each forward what's left (§11.5).
 4. Run the at_exit hooks, while the objects still exist (H-4).
-5. Write map snapshots (§11.2).
-6. Destroy the objects (§5.3). Remove the manifest, the lock and the pid file.
-7. Exit 0 for `shutdown`, signals and a finish condition met without
-   failures; 2 for `abort`, a critical failure, a finish condition with
-   failures, a failed snapshot, or an internal error (CLI-3).
+5. Write map snapshots (§11.2), as the first part of the destroy step.
+6. Destroy the objects (§5.3). Remove the manifest and the pid file.
+7. Exit 0 for `shutdown`, a signal while running, and a finish condition
+   met without failures; 2 for `abort`, a signal during startup, a failed
+   start during startup, a critical failure, a finish condition with
+   failures, a failed snapshot, or an internal error (CLI-3). When several
+   causes meet, the highest code wins.
 
 **Abort during startup** (S-6, C-6): the same as above, but step 2 covers
-only the stages started so far, including the one in progress.
+only the stages started so far, including the one in progress. A `shutdown`
+*command* during startup stops what has started and exits 0: the operator
+asked for it. A *signal* during startup is an abort and exits 2. Before the
+first stage (hooks, object creation), either one lets the step in progress
+finish and then takes the same way out.
 
 **Escalation** (C-6a): a second SIGTERM or SIGINT while `Stopping` sends
-SIGKILL to the process group of every remaining instance, skips at_exit,
-destroys the objects, releases the lock, and exits 2.
+SIGKILL to the process group of every remaining instance, waits up to 5 s
+for them to be reaped (a survivor is reported as unkillable and left
+behind, P-10b), skips at_exit, destroys the objects, and exits 2. If the
+at_exit hooks are already running, pinout goes straight to destroying the
+objects.
 
 **Ceiling.** If one stage takes longer than `[app.control].stage_stop_timeout`
-(default `"10m"`) to stop, pinout sends SIGKILL to the rest of that stage
-and carries on.
+(default `"10m"`) to stop, pinout sends SIGKILL to the rest of that stage,
+gives them 5 s, and carries on.
 
 ---
 
@@ -938,21 +1171,42 @@ and carries on.
 ### 7.1 Instance state machine
 
 ```
-             ┌──────────── start / restart (command or policy) ─────────────┐
-             ▼                                                               │
-  Idle ─► PreCheck ─► Launch ─► Starting ─► OnReady ─► Ready ──exit──► Exited ─┤ policy: restart → Backoff ─► PreCheck
-             │fail      │fail     │fail/exit    │required fail  │stop          │ policy: none    → (stays Exited)
-             └──────────┴─────────┴─────────────┴───► StartFailed            ▼
-                                                        │                 Stopping ─► Stopped
-                                    count as restart (S-4c) → Backoff, or Failed (give up)
+          +--------------- start / restart (command or policy) ----------------+
+          v                                                                    |
+ Idle -> Queued -> Evaluating -> Launching -> Starting -> OnReady -> Ready     |
+                       |fail        |fail        |fail/exit  |required fail    |
+                       +------------+------------+-----------+                 |
+                                    v                            exit of a ready process
+                              failed start                                     |
+          (a process that is still running is stopped first)                   v
+                                    |                               exit decision (7.6):
+                                    v                                restart -> Backoff -> Queued
+               counted failure: Backoff, or Failed (give up)         none    -> Exited or Failed
+
+ stop (command, shutdown, scale-down) from any live state:  Stopping -> Stopped
+ a process that survives SIGKILL:                           Stopping -> Detached
 ```
 
-Displayed states (O-5): `starting` (PreCheck, Launch, Starting, OnReady),
-`ready`, `backoff`, `stopping`, `stopped`, `exited`, `failed`.
+- `Queued` is a launch waiting for a place under the parallelism limit
+  (ST-4). `Evaluating` is the slot's instance scope being evaluated, off
+  the supervisor (§4.4).
+- `Launching` covers the pre-check **and** the spawn. The earlier draft had
+  two states, PreCheck and Launch; the runtime performs both as one step
+  and answers once, with "spawned" or "no process", so the core has one
+  state. A pre-check behaves like a readiness check that runs before the
+  launch, which is also how `spec/lifecycle.qnt` treats it.
+- `Detached` is a slot whose process survived SIGKILL (P-10b). Its exit
+  watcher keeps running.
+
+Displayed states (O-5): `idle` (created, never launched: its stage has not
+started), `starting` (Queued, Evaluating, Launching, Starting, OnReady),
+`ready`, `backoff`, `stopping`, `stopped` (also a detached slot), `exited`,
+`failed`.
 
 ### 7.2 Launch (P-1, P-1a, P-11 to P-15a, MP-1)
 
-1. **argv.** `shell_words::split(prefix) ++ [exec] ++ shell_words::split(args)`.
+1. **argv.** `words(prefix) ++ [exec] ++ words(args)`, where `words` splits a
+   string into words by shell quoting rules (no expansion).
    With `shell = true`: `[app.shell, "-c", "exec " + prefix + " " + exec + " " + args]`.
 2. **Executable.** A path containing `/` is resolved against `working_dir`.
    A bare name is searched for on `PATH` from the child's environment.
@@ -964,8 +1218,10 @@ Displayed states (O-5): `starting` (PreCheck, Launch, Starting, OnReady),
 4. **Standard streams.** stdin is a pipe held by pinout, or `/dev/null`
    (P-13). stdout and stderr are pipes read by pinout, or as set by `output`
    (O-3).
-5. **Managed channel.** `socketpair(AF_UNIX, SOCK_STREAM)`. The child's end is
-   moved to fd 3 with close-on-exec cleared (MP-1).
+5. **Managed channel.** For a managed group: `socketpair(AF_UNIX,
+   SOCK_STREAM)`. The child's end is moved to fd 3 with close-on-exec
+   cleared (MP-1). pinout keeps the other end, and from the moment the
+   process is spawned forwards every line read from it to the core (§10.1).
 6. **`pre_exec`** in the child, before exec: `setpgid(0, 0)` (P-14); reset
    the signal mask and dispositions; `setpriority` (P-12); `setrlimit` for
    stack, core and nofile (P-12); `prctl(PR_SET_PDEATHSIG)` if
@@ -976,22 +1232,28 @@ Displayed states (O-5): `starting` (PreCheck, Launch, Starting, OnReady),
    managed group, the channel task (§10).
 
 P-10c: a slot is never launched while a previous generation of it is
-still alive. The exit watcher must have reported before Launch begins.
+still alive. The exit watcher must have reported before the launch begins.
+The exit watcher reports **exactly once for every process spawned**,
+whatever has happened to the slot since; the core relies on it.
 
 ### 7.3 Checks and readiness (P-5, P-6, MP-5)
 
-- **PreCheck**: run `pre_check.command`, with `timeout`. Success means
+- **Pre-check** (first part of Launching): run `pre_check.command`, with
+  `timeout`. Success means
   exit status == `expect_exit`. It runs before every launch (P-5a). With
   `retries`, the attempts are spaced `interval` apart (P-5b).
 - **Starting**, as soon as the process is launched:
   - with a `ready.command`: attempt 1 immediately, then up to `retries`
     more, `interval` apart, each with its `timeout` (P-6, P-6b);
   - with `ready.notify` (managed): wait for the `ready` message within
-    `notify_timeout` (MP-5). With both configured, both must succeed;
+    `notify_timeout` (MP-5). With both configured, both must succeed. The
+    runtime's readiness task handles the command and the settle time; the
+    `ready` message is the core's business, since it arrives on the
+    managed channel (§10.4);
   - with neither: the process must stay alive for `settle` (P-6c).
   - If the process exits during Starting, the start fails at once (P-6a).
 - **OnReady**: run the on-ready actions in order (P-7). A non-required
-  failure is logged (P-7c). A required failure means StartFailed (P-7d).
+  failure is logged (P-7c). A required failure is a failed start (P-7d).
   Queue writes use non-blocking `add`, so a full queue is a failure, not a
   wait.
 
@@ -1003,8 +1265,9 @@ still alive. The exit watcher must have reported before Launch begins.
 | map put (P2) | `map`, `key`, `value` | `put`. |
 | map remove (P2, on-stop only) | `map`, `remove` | `remove`. |
 
-On-stop actions run once the process has exited, for any reason, and
-before any restart or backoff (P-7b).
+On-stop actions run once the process has exited, for any reason and from
+any state (ready, starting, being stopped), and before any restart or
+backoff (P-7b). A map remove of a key that is not there counts as done.
 
 ### 7.5 Stop algorithm (P-8, P-9, P-10, P-14, MP-7)
 
@@ -1014,18 +1277,24 @@ stop(slot, steps):
         if exited: break
         if step.wait > 0 and wait_exit(step.wait): break
         run step:
-            terminate/kill/signal → pidfd_send_signal to the pid, or, if signal_group,
-                                    kill(-pgid, sig), because the group leader's pgid
-                                    stays valid until pinout reaps the leader
-            shell                 → run with timeout (P-8d)
-            queue                 → add(step.command) to step.queue
-            request               → send "stop" on the managed channel
+            terminate/kill/signal -> pidfd_send_signal to the pid, or, if signal_group,
+                                     kill(-pgid, sig), because the group leader's pgid
+                                     stays valid until pinout reaps the leader
+            shell                 -> run with timeout (P-8d)
+            queue                 -> add(step.command) to step.queue
+            request               -> send "stop" on the managed channel
         a failed step is logged; continue (P-8c)
-    grace = max(2 × max(step.wait), supervise.grace_min)
-    if not wait_exit(grace): SIGKILL (group); wait_exit(5 s)
+    grace = max(2 x max(step.wait), supervise.grace_min)
+    if not wait_exit(grace): SIGKILL (group, if signal_group); wait_exit(5 s)
     if still alive: log critical "unkillable"; keep the exit watcher running
                     in the background; report the slot as stopped-detached (P-10b)
 ```
+
+- A shell step runs to completion (or its timeout) even if the process
+  exits meanwhile; the exit is noticed before the next step.
+- The final SIGKILL honours `signal_group`, like every other signal.
+- A `request` step is left out when the process did not declare the `stop`
+  capability or its channel is closed (§10.5).
 
 Process-group signals stay safe from pid reuse because pinout doesn't reap
 the leader until its exit has been seen through the pidfd. Until then the
@@ -1034,7 +1303,7 @@ longer sent (P-10a).
 
 ### 7.6 Exit handling, backoff and give-up (S-1 to S-6)
 
-On exit of a slot in Ready or Starting that pinout didn't initiate:
+On exit of a slot in Ready or on the start path that pinout didn't initiate:
 
 1. Log the exit status, or the signal and whether it dumped core (S-1).
 2. Run the on-stop actions.
@@ -1042,19 +1311,35 @@ On exit of a slot in Ready or Starting that pinout didn't initiate:
 4. Otherwise apply `restart`:
    - `never`, or `on-failure` with exit 0: the slot becomes `exited`. If the
      exit was a failure under `never`, the slot is `failed` (S-5).
-   - otherwise: record the event in the slot's history. If `give_up_after`
+   - otherwise (`always` with any exit status, `on-failure` with a
+     failure): record the event in the slot's history. If `give_up_after`
      events fall within `give_up_window`, the slot becomes `failed` (S-4a).
      Otherwise go to Backoff for
-     `min(backoff_max, backoff_initial × 2^(k-1))`, where *k* is the number
-     of events in the window, then PreCheck.
-5. A start failure (StartFailed) at run time is an event of the same kind
-   (S-4c). If the process is still running (a failed ready-check or a
-   required on-ready action), it is **first stopped with the group's stop
-   sequence**. The failure is counted, and Backoff begins, only once the
-   exit has been seen, so a relaunch can never overlap it (P-10c).
+     `min(backoff_max, backoff_initial x 2^(k-1))`, where *k* is the number
+     of events in the window, then launch again.
+
+   **Every exit under `restart = "always"` counts, also one with status
+   0.** A process that exits cleanly again and again is still a process
+   that does not stay up, so it backs off and can give up like any other.
+   `spec/lifecycle.qnt` has it this way, and the code follows the model.
+5. A failed start at run time (a failed pre-check or spawn, a failed
+   readiness check, a required on-ready action that failed, a failed
+   evaluation of the instance's values) is an event of the same kind
+   (S-4c): **it is counted and backs off whatever the restart policy
+   is**, also under `never` and `on-failure`. The restart policy speaks
+   about exits of a process that was running; a start that failed is
+   retried, with backoff, until it succeeds or the slot gives up. (Again
+   the model's rule.) If the process is still running (a failed
+   ready-check or a required on-ready action), it is **first stopped with
+   the group's stop sequence**. The failure is counted, and Backoff
+   begins, only once the exit has been seen, so a relaunch can never
+   overlap it (P-10c).
 6. A slot that stays Ready for `backoff_reset` has its history cleared (S-4).
 7. A slot stopped because its `max_runtime` expired is handled like an
    unplanned failed exit, from step 2 on (BB-4, §11.4).
+
+An exit while the application is shutting down makes the slot `stopped`,
+whatever its policy (§6.3).
 
 **Criticality** is evaluated whenever a slot becomes `failed` (S-5):
 - `critical = true` → orderly shutdown, exit 2;
@@ -1070,7 +1355,9 @@ by command don't count against `min_ready`.
 
 - **Group restart:** slots in index order, in batches of `batch`. Each batch
   is stopped with the restart sequence and restarted concurrently. The next
-  batch begins when every slot of this batch is `ready` or `failed`.
+  batch begins when every slot of this batch has settled: `ready`, in
+  backoff, `failed`, `exited`, or detached. The same holds for when a
+  `start` or `restart` of one slot is complete and its reply is sent.
 - **Scale up:** create new slots (next indices; counters draw new values,
   NS-3b) and start them concurrently.
 - **Scale down:** stop the highest-indexed slots with their stop sequence,
@@ -1106,8 +1393,10 @@ envelope  := "@" key "=" value          (keys: id, reply, from)
 - Arguments are separated by single spaces. A `name=value` argument takes
   the value up to the next space. A value that needs spaces is
   percent-encoded (`%20`).
-- Lines longer than 4 KiB, invalid UTF-8, or unknown commands are rejected
-  and logged with the reason (C-1c). They get a reply if one was asked for.
+- Lines longer than 4 KiB (4096 bytes), invalid UTF-8, bad
+  percent-encoding, or unknown commands are rejected and logged with the
+  reason (C-1c). They get a reply if one was asked for and the envelope
+  could be read.
 
 ### 8.3 Replies (CLI-1h, O-5a, I-1)
 
@@ -1116,10 +1405,12 @@ command is **accepted**, and a second when it **completes**:
 
 ```json
 {"v":1,"id":17,"phase":"accepted"}
-{"v":1,"id":17,"phase":"done","ok":true,"message":"restarted server #3, pid 48211 → 48390","data":{…}}
+{"v":1,"id":17,"phase":"done","ok":true,"message":"log level of pinout is now debug"}
 ```
 
-`status` and `describe` put their JSON document in `data`. The requester
+A command that is refused gets one item: `done` with `ok: false` and the
+reason. `status` and `describe` put their JSON document in `data`, and the
+text form of the document in `message`. The requester
 creates and destroys the reply queue. The CLI uses
 `pinout_reply_<app_id>_<cli pid>_<seq>` with depth 16. A reply write that
 fails (missing or full queue) is logged and dropped, never retried.
@@ -1132,7 +1423,9 @@ qualifier := pid | "#" index | name "=" value
 ```
 
 `*` means every group (tool groups excluded). A pid matches the current
-generation's pid. `name=value` matches slots whose pinned value of `name`
+generation's pid. The pid form does not exist for `start`: there a number
+after the group is a count of new instances (§8.5), and a stopped slot has
+no pid to name anyway. `name=value` matches slots whose pinned value of `name`
 renders exactly as `value`. A selector that matches nothing is logged and
 ignored, and gets a reply of `ok: false` (C-1b).
 
@@ -1144,18 +1437,27 @@ ignored, and gets a reply of `ok: false` (C-1b).
 | `abort [reason…]` | P1 | Orderly shutdown, logged critical, exit 2 (C-2a). |
 | `stop <selector>` | P1 | Stop; slots stay stopped (C-2b). |
 | `start <selector>` | P1 | Start slots that are stopped, exited or failed (C-2c). |
-| `start <group> <count> [name=value…]` | P2 | Create and start `count` new slots with overrides (C-2d, P-16). |
+| `start <group> <count> [name=value…]` | P2 | Create and start `count` new slots with overrides (C-2d, P-16). A number after the group always has this meaning. |
 | `restart <selector>` | P1 | Restart with the restart sequence. A whole group goes in batches. Bypasses backoff and clears failed state (C-2e, S-4b). |
 | `scale <group> <n>` | P2 | Set the instance count (C-2f, S-9). |
 | `reload [<group>]` | P2 | §9 (C-2g). |
 | `status` | P2 | Status document (O-5). |
-| `describe` | P2 | Describe document (I-1). |
+| `describe [history]` | P2 | Describe document (I-1); with `history`, the metric samples too. |
 | `loglevel <level> [<group>]` | P2 | Change log level (O-1f). |
 | `set <selector> name=value…` | P2 | Managed settings (MP-4). |
 | `tap <object> [unordered]` / `untap <object> [unordered]` | P2 | Queue tap (MP-9, MP-9c). |
 | `tap-output <selector>` / `untap-output <tap id>` | P2 | Output tap (I-4). |
 | `snapshot <object> [path]` | P2 | Write a map snapshot (BB-2, §11.2). |
-| `approve <id>` / `deny <id>` | P3 | Held commands (I-7). |
+| `approve <id>` / `deny <id>` | P3 | Held commands (I-7). Parsed, and refused as "not supported yet". |
+
+`shutdown`, `abort`, `status`, `describe` and `loglevel` are accepted in
+every state. The others are refused unless the application is running
+(§6.2 step 7), with the reason in the reply.
+
+A pinout built without the `p2` cargo feature has the P2 commands in its
+grammar and refuses them, as it refuses the P2 subcommands of the CLI
+(§14.1) and the `/status` and `/describe` paths (§12.4). The config format
+is the same in both builds.
 
 ### 8.6 Scheduling (C-3)
 
@@ -1185,10 +1487,11 @@ ignored, and gets a reply of `ok: false` (C-1b).
 
 | Signal | State | Action |
 |---|---|---|
-| SIGTERM, SIGINT | Starting | abort startup (§6.3) |
+| SIGTERM, SIGINT | Starting | abort startup, exit 2 (§6.3) |
 | SIGTERM, SIGINT | Running, Degraded | shutdown |
 | SIGTERM, SIGINT | Stopping | escalate (C-6a) |
-| SIGHUP | Running, Degraded | reload (P2); before P2, logged and ignored (C-6b) |
+| SIGHUP | Running, Degraded | reload (C-6b) |
+| SIGHUP | any other | logged and ignored |
 | SIGPIPE | any | ignored |
 
 ---
@@ -1196,19 +1499,38 @@ ignored, and gets a reply of `ok: false` (C-1b).
 ## 9. Reload (C-7, P2)
 
 1. **Load.** Re-read the config file and variable files, re-apply the
-   original command-line vars (§4.2), and validate the whole result. On any
-   error, nothing changes, and the errors are logged and sent in the reply
-   (C-7).
+   original command-line vars (§4.2), and validate the whole result, off
+   the supervisor. On any error, nothing changes, and the errors are
+   logged and sent in the reply (C-7). The check that owned objects do not
+   exist yet is left out, since the running application's own objects
+   exist. Values pinned at the global, stage or group level are taken over
+   when the variable's definition, and everything it depends on, is
+   unchanged: an unchanged shell variable is not run again, and an
+   unchanged group-level counter keeps its value.
 2. **Diff** the old and new models by name:
    - objects: added, removed, or changed (options or physical name);
    - groups: added, removed, changed, or count-only;
    - stages: added, removed, reordered, membership changed.
 
-   A group's **fingerprint** is its definition with templates rendered at
-   the group level (instance-level values excluded) and `instances`
-   omitted. It changes when a variable it depends on changes (C-7c).
-3. **Reject** if an existing object's options or physical name changed
-   (C-7d), or if the new config changes `[app].id`.
+   A group's **fingerprint** is a hash (FNV-1a, 128 bits) of its
+   definition in a canonical text form: every field of the group except
+   `instances`, the name of its stage, the application-level settings that
+   go into a launch, and the definition of every variable it refers to,
+   directly or through other variables. No template is rendered for it.
+   Positions in the file are left out, so moving a group or adding a
+   comment changes nothing; changing a variable changes the fingerprint of
+   every group that uses it (C-7c). A value from a variable file or the
+   command line is part of the variable's definition, so a new value is a
+   change. A shell variable changes a fingerprint when its *command*
+   changes, not when its output would. The fingerprint only ever compares
+   two configurations inside one process; it is not stored or sent.
+3. **Reject** if an existing object's options, kind, ownership or physical
+   name changed (C-7d: it cannot be changed in place, because recreating it
+   would lose its contents), if a fan-out was added, removed or re-wired
+   (§11.5: fan-outs are started once, with the application), or if the new
+   config changes `[app].id`. The reply names what changed.
+   `reload <group>` looks only at its group, and is not rejected for a
+   changed fan-out.
 4. **Apply**, with `reload <group>` limited to that group (C-7b):
    1. create added objects (C-7d);
    2. stop removed groups (tool groups first, then in reverse stage order);
@@ -1222,6 +1544,20 @@ ignored, and gets a reply of `ok: false` (C-1b).
       them **and no live process does**, including processes still being
       stopped by an operator command with an older definition (C-7d);
    7. install the new stage order for future shutdowns.
+
+   **A group that moves to another stage** has a changed definition (its
+   stage is part of the fingerprint, and its stage variables may differ),
+   so it is restarted in place by the rolling restart of step 3. It is not
+   stopped and started again in the new stage's position; the new position
+   counts from the next shutdown on.
+
+   **Application-level settings.** A full reload installs the new hooks,
+   event hooks, jobs, watches, finish condition and parallelism limit.
+   Settings the runtime reads once at startup are **not** reloaded:
+   `[app.logging]`, `[app.health]`, `[app.lock]`, `pid_file` and the
+   control queue depth. If one of them differs, the reload logs a warning
+   that the change takes effect at the next start, and applies the rest.
+   (`loglevel` changes the log level while running, §12.1.)
 5. **Rules while applying** (checked by `spec/reload.qnt`):
    - **One reload at a time.** A `reload` (or SIGHUP, or watch) arriving
      during a reload is queued; further ones merge into it (C-3b). The queued
@@ -1243,9 +1579,14 @@ ignored, and gets a reply of `ok: false` (C-1b).
    - **Shutdown** during a reload abandons its remaining steps and drops a
      queued reload. Shutdown then proceeds as usual (§6.3) and destroys
      every object that exists, including ones the reload created.
-6. **Overlay** (C-7f, P3): `reload --overlay <file>` merges `[process.*]`
-   tables from the overlay over the config before step 2. A later
-   `reload` without `--overlay` returns to the plain config.
+   - **A backoff that fires for a slot the new configuration no longer
+     has.** A reload that shrinks a group installs the new count at once,
+     and deletes the surplus slots in its scale step. In between, the
+     backoff timer of such a slot may fire. The slot is then deleted, not
+     launched (`spec/reload.qnt`, `backoffFire`).
+6. **Overlay** (C-7f, P3; not built): `reload --overlay <file>` merges
+   `[process.*]` tables from the overlay over the config before step 2. A
+   later `reload` without `--overlay` returns to the plain config.
 
 ---
 
@@ -1258,6 +1599,18 @@ A stream socket on fd 3. Lines are UTF-8, end with `\n`, and are at most
 is free text (`<text>`, `<value>`, `<reason>`), it runs to the end of the
 line. Values can't contain newlines. Settings that need them must be encoded
 by the application.
+
+**Who does what.** The runtime owns the socket and nothing else. It gives
+the child one end as fd 3, forwards every line it reads to the core, in
+order and uninterpreted, reports end-of-file once, and writes the lines the
+core hands it. The grammar, the handshake, the rate limit, settings,
+readiness and liveness are all decided in the core, so they are covered by
+the core's tests and by `spec/tap.qnt`. Two details are the reader's: a
+line longer than 16 KiB is skipped up to its newline and logged, and bytes
+that are not UTF-8 are replaced. The runtime writes nothing on the channel
+by itself, with one exception: the `request` stop step writes `stop`
+(§10.5). A line written to the channel may hold a secret setting in clear,
+so it is never logged.
 
 ### 10.2 Messages
 
@@ -1278,12 +1631,16 @@ by the application.
 
 - A process must send `hello` within 10 s of launch, or the start fails.
   Version 1 is the only version defined.
-- Messages arriving faster than 50 per second per instance are dropped and
-  counted (MP-6).
+- `status`, `metric` and unknown messages arriving faster than 50 per
+  second per instance are dropped and counted (MP-6). Protocol answers
+  (`ack`, `nack`, `pong`, `ready`) are never dropped.
 - An unknown message is logged once per instance and ignored, so newer
   processes can run on older pinout versions.
 - When the channel reaches end-of-file without the process exiting, pinout
   logs a warning and treats the instance as unmanaged until its next launch.
+  There is one exception: if a queue tap has re-pointed the instance's
+  group, pinout restarts the instance, because a writer it cannot talk to
+  could never be pointed back to the original queue (§10.7).
 
 ### 10.3 Settings (MP-3, MP-4)
 
@@ -1306,19 +1663,28 @@ by the application.
   values.
 - A secret setting is sent to the process in clear, but redacted everywhere
   else (P-11e).
+- **Deviation from MP-3's example.** A setting's value is a template, so
+  it is written as a string, like a value of `env`: `batch = "50"`. The
+  example in MP-3 has a bare integer (`batch = 50`), which the validator
+  refuses as a value of the wrong type (`config::type`). On the channel
+  every value is text in either case.
 
 ### 10.4 Readiness and liveness (MP-5, MP-8)
 
 - `ready.notify = true` requires the `ready` capability and message.
 - With `[process.X.liveness]`, pinout sends `ping` every `interval`. A
   missing `pong` within `timeout` counts as a hang: the slot is restarted as
-  if by `restart` (MP-8). If the process didn't declare `ping`, that's a
-  validation error, raised at `hello`.
+  if by `restart` (MP-8). If the process didn't declare `ping`, it is
+  refused at `hello` (`reject <reason>`), which is a failed start. The
+  same holds for `ready.notify` without the `ready` capability, and for a
+  writer of a tapped queue that comes up without `hold` while an ordered
+  tap is active (§10.7).
 
 ### 10.5 Stop request (MP-7)
 
 The `request` step sends `stop`. If the process didn't declare the `stop`
-capability, the step is skipped, with a log line.
+capability, or its channel is closed, the step is skipped: the core leaves
+it out of the steps it hands to the runtime.
 
 ### 10.6 Status and metrics (MP-6)
 
@@ -1331,25 +1697,36 @@ detail when they change.
 `tap <object>`:
 
 1. **Check.** The object must be a queue, have at least one declared writer
-   (I-2), and every writer group must be managed. Unless the tap is
-   `unordered` (MP-9c), every running writer slot must have declared `hold`.
-   Otherwise the tap is refused with the reason (MP-9a).
+   (I-2), and every writer group must be managed and have a setting whose
+   template refers to the object (otherwise it could not be re-pointed).
+   Unless the tap is `unordered` (MP-9c), every running writer slot must
+   have declared `hold`. Otherwise the tap is refused with the reason
+   (MP-9a).
 2. Create **T**, the tap queue, and **C**, the copy queue, as run-time
-   objects (SO-5). Both have the original queue's depth. C uses `discard`, so
-   a slow observer can never block the data path.
+   objects (SO-5), recorded in the manifest before they exist. Both have
+   the original queue's depth. The tee writes to C without waiting, so a
+   slow observer can never block the data path: a copy that finds C full
+   is dropped and counted.
 3. Start the **tee**: `pinout tee --from T --to <original> --copy C`, as a
-   hidden internal instance (supervised, restart `always`, not shown as a
-   group).
+   child of pinout that the runtime supervises for the tap. It is **not an
+   instance**: it has no slot, no group in the configuration and no place
+   in the core's lifecycle. The runtime restarts it whenever it exits, logs
+   its output, and reports its count of dropped copies. (The earlier draft
+   made the tee a hidden instance of a built-in group. Giving the tap one
+   owner that holds both queues and the tee turned out simpler, and keeps
+   the instance lifecycle free of a special case.)
 4. Send every writer slot `set <id> <setting> <T>` for each setting whose
    template references the object, and wait for every `ack`. If any `nack`
-   arrives, revert the ones that switched and fail the command.
+   arrives, or an answer does not come in time, the tap fails: the writers
+   that switched are switched back, by the steps of an unordered untap, and
+   the command reports the failure.
 5. Reply with the tap id and the physical name of C, for the observer.
 
 `untap <object>` (ordered, the default):
 
 1. Send `hold` to every writer slot and wait for the `ack`s.
-2. Wait until T is empty and the tee has reported `idle` (§10.8), so it
-   has forwarded its last item.
+2. Wait until T has **drained**: T is empty and the tee has nothing in
+   hand (see below).
 3. Send `set` to switch the writers back to the original queue, then
    `release`.
 4. Stop the tee. Destroy T and C.
@@ -1359,12 +1736,25 @@ detail when they change.
 
 1. Send `set` to switch the writers back to the original queue, and wait for
    the `ack`s.
-2. Wait until T is empty and the tee has reported `idle` (§10.8).
+2. Wait until T has drained.
 3. Stop the tee. Destroy T and C.
 
 Items written before the switch-back may still be in T when later items
 reach the original queue directly, so a writer's items can be reordered.
 None is lost or duplicated (`spec/tap.qnt`, configuration `tap_nohold`).
+
+**Drained means observed after the request.** The earlier draft had the
+untap wait for T to be empty and for an `idle` line from the tee. That is
+unsound: an `idle` line says the tee was idle when it wrote it, and the tee
+may have taken an item since. The core therefore asks the runtime an
+explicit question ("tell me when the tap queue has drained") and waits for
+an explicit answer, which must rest on observations made *after* the
+question: T empty and the tee with nothing in hand. When the core asks, no
+writer writes to T any more (they are held, or switched back), so T stays
+empty once it is. The runtime answers by waiting until T is empty and then
+stopping the tee with SIGTERM: the tee forwards the item it holds before it
+exits, so its exit proves that nothing is in hand. T is looked at once more
+after the tee has gone, and the tee is not started again.
 
 **Ordering.** A writer switches between two items. Items it already wrote
 to the original queue are ahead of anything forwarded later, so per-writer
@@ -1372,35 +1762,65 @@ order is preserved when tapping. When untapping, the hold-drain-switch
 sequence ensures nothing written directly to the original can overtake
 items still in T (MP-9).
 
-If a writer slot restarts while tapped, it relaunches with its current
-settings, which still point to T (MP-4), so the tap stays intact.
+**A writer that restarts while tapped** relaunches with its desired
+settings, which still point to T (§10.3), so the tap stays intact. A
+writer whose channel is lost while tapped is restarted for the same reason
+(§10.2).
+
+**A refusal during an untap suspends it.** If a writer answers `nack` to
+`hold`, to the switch-back or to `release`, or does not answer in time,
+the untap does not fall back and does not carry on without that writer:
+either would break the order or strand items. The desired values stay as
+the untap set them, the command is answered as failed, and the untap goes
+on when the writer restarts (its handshake delivers the desired values,
+§10.3) or when `untap` is sent again.
+
+**Stopping the tee** (the last step, and every tap that is left at
+shutdown): SIGTERM, SIGKILL after 10 s, no restart; then both queues are
+destroyed and taken out of the manifest. The core waits for the runtime to
+confirm, for at most 20 s, after which it gives the tap up so that neither
+an `untap` nor a shutdown can hang; the queues are then destroyed with the
+application's objects at the latest.
 
 ### 10.8 The tee (MP-9b)
 
-`pinout tee --from A [--to B]… [--copy C]…` is a mode of the pinout binary.
-It loops: timed remove from A; `addv` to each `--to` queue **blocking**
-(preserving back-pressure); non-blocking `addv` to each `--copy` queue,
-with a count of dropped copies per queue. It keeps each item's type and
-vector layout. It exits on SIGTERM after forwarding the item in hand. A tap
-uses one `--to` (the original queue) and one `--copy`; a fan-out (§11.5)
-uses any number of each.
+`pinout tee --from A [--to B]... [--copy C]... [--drain <dur>]` is a mode
+of the pinout binary. It loops: timed remove from A; forward to each `--to`
+queue **waiting for room** (preserving back-pressure); forward to each
+`--copy` queue without waiting, with a count of dropped copies per queue.
+An item is forwarded as it lies in the receive buffer, so its type and
+vector layout are kept and nothing is copied on the heap. A tap uses one
+`--to` (the original queue) and one `--copy`; a fan-out (§11.5) uses any
+number of each.
 
 The tee is single-threaded and uses blocking libshr calls only. Its waits
-are timed (250 ms) so it notices SIGTERM (NF-4). A blocking `--to` write is
-a loop of timed `addv` attempts. It reports to pinout on stdout, which
-pinout reads like any instance's output, with two kinds of line:
+are timed (250 ms) so it notices SIGTERM (NF-4). A waiting `--to` write is
+a loop of timed attempts. On SIGTERM:
 
-- `drops <queue>=<n> …`: dropped copies per `--copy` queue, at most once a
+- without `--drain` (a tap), it forwards the item in hand, however long a
+  `--to` queue makes it wait, and exits. It never drops that item; whoever
+  stops the tee kills it if that takes too long;
+- with `--drain <dur>` (a fan-out), it goes on forwarding what is left in A
+  for at most that long, without waiting for more, and exits.
+
+It reports on stdout, which pinout reads, with two kinds of line:
+
+- `drops <queue>=<n> ...`: dropped copies per `--copy` queue, at most once a
   second and only when a count changed. These feed status (§11.5).
 - `idle`: written once the tee has nothing in hand and its timed remove
-  from A has come back empty twice in a row. It is written again after
-  each later item, once the tee is idle again. Untap's drain step relies on
-  it (§10.7).
+  from A has come back empty twice in a row. It is informational: nothing
+  relies on it (§10.7).
 
-The tee runs as a hidden slot of a built-in group, `pinout.tee`, with
-restart `always` and the stop sequence `terminate`, then `kill` after
-10 s. Hidden slots aren't matched by selectors, aren't part of any stage,
-and are listed under `internal` in `describe`.
+A tee takes an item off A before it offers it. A tee that ends on SIGTERM
+therefore loses nothing; a tee that is killed (SIGKILL, or a crash) loses
+at most the one item it held, and never duplicates one. Its successor goes
+on with what is in A.
+
+Every tee child, of a tap or of a fan-out, carries the instance marker
+`PINOUT_INSTANCE` in its environment and has a `proc` line in the manifest
+under the group name `pinout.tee`, so `clean` and the emergency cleanup
+find it like any instance (§5.5, §15.3). `pinout.tee` is only that label:
+it is not a group, is not matched by selectors and is in no stage.
 
 ---
 
@@ -1417,7 +1837,7 @@ interprets the board's contents.
 kind      = "map"
 seed      = { "problem" = "${problem}", "roster" = ["planner", "critic"] }
 seed_file = "${base}/board_seed.toml"      # path template
-snapshot  = "${base}/runs/board_${pinout.pid}.json"   # §11.2
+snapshot  = "${base}/runs/board_${pinout.pid}.json"   # section 11.2
 ```
 
 - `seed` (inline) and `seed_file` may both be given. The file is written
@@ -1427,11 +1847,17 @@ snapshot  = "${base}/runs/board_${pinout.pid}.json"   # §11.2
 
   | Value | Written as |
   |---|---|
-  | string | one `SH_UTF8_T` item, with `put` |
+  | string | one `SH_UTF8_T` field, with `putv` |
   | array of strings | a vector of `SH_UTF8_T` fields, with `putv` |
   | `{ base64 = "…", type = "<sh_type name>" }` (exactly these keys) | raw bytes of that libshr type |
-  | number, boolean | its decimal or `true`/`false` text, as one `SH_UTF8_T` item |
-  | any other table, or an array not entirely of strings | **compact JSON text**, keys sorted, as one `SH_UTF8_T` item |
+  | number, boolean | its decimal or `true`/`false` text, as one `SH_UTF8_T` field |
+  | any other table, or an array not entirely of strings | **compact JSON text**, keys sorted, as one `SH_UTF8_T` field |
+
+  A single string is written as a vector of one field because libshr's
+  plain `put` takes no type and stores the value as `SH_OBJ_T` (§1.4);
+  the one-field vector is how a value keeps the type "UTF-8 string". A
+  number that JSON cannot express (`inf`, `nan`) is an error. libshr
+  stores no zero-length key or value.
 
   For example
   `seed = { "task/1" = { status = "open", goal = "triage logs", budget = 20 } }`
@@ -1440,20 +1866,22 @@ snapshot  = "${base}/runs/board_${pinout.pid}.json"   # §11.2
   strings. This conversion is a convenience for writing seeds by hand, and
   happens only on the way in: pinout never parses or validates board values
   (non-goal: payload formats), and agents may use any format they like.
-- A seed file is TOML (`.toml`) or JSON (`.json`) with the shape
+- A seed file is TOML or JSON (by its name, else by its content) with the shape
   `{ format = 1, entries = [ { key = "…", value = … }, … ] }`. In TOML,
   `[entries]` may instead be a plain table of key = value, for
-  hand-written files.
+  hand-written files. A file whose `format` is newer than this pinout
+  supports is refused (X-3).
 - Seeding runs at §6.2 step 6, right after the map is created and before any
   process starts. A failed write aborts startup with exit 2 (BB-1). Seeding
   applies to owned and exported maps, and to a `persist` export only when
-  it's created, never when it already exists.
+  it's created, never when it already exists. A map added by a reload is
+  seeded in the same way when it is created (§9).
 
 ### 11.2 Snapshots (BB-2)
 
 - `snapshot` (a path template) on a map writes it at shutdown: after every
   stage and every fan-out (§11.5) has stopped and the at_exit hooks have run,
-  and before the objects are destroyed (§6.3). `snapshot <object> [path]` does
+  as the first part of the step that destroys the objects (§6.3). `snapshot <object> [path]` does
   the same on command, for any map, while the application runs.
 - Values are written back **exactly as stored**, never re-parsed: a value
   seeded from a table appears as its JSON text string. Re-encoding JSON
@@ -1473,16 +1901,18 @@ snapshot  = "${base}/runs/board_${pinout.pid}.json"   # §11.2
   is complete, since every process has stopped by then.
 - A failed snapshot at shutdown is logged as an error and doesn't stop the
   shutdown. The exit code becomes 2.
-- Uses libshr's map key scan (§2.12 dependencies), which libshr will provide
-  before this work starts.
+- Uses libshr's map key scan (REQUIREMENTS §2.12 dependencies), which
+  libshr 0.20.0 provides. Entries are written in the order the scan gives
+  them.
+- The reply to the `snapshot` command gives the number of entries written.
 
 ### 11.3 `pinout map` (BB-3)
 
 ```
 pinout map <target> <object> get    <key>                    [--json]
-pinout map <target> <object> add    <key> <value…>           [--stdin | --file <path>]
-pinout map <target> <object> put    <key> <value…>           [--stdin | --file <path>]
-pinout map <target> <object> update <key> <token> <value…>   [--stdin | --file <path>]
+pinout map <target> <object> add    <key> <value...>           [--stdin | --file <path>]
+pinout map <target> <object> put    <key> <value...>           [--stdin | --file <path>]
+pinout map <target> <object> update <key> <token> <value...>   [--stdin | --file <path>]
 pinout map <target> <object> delete <key> [<token>]
 pinout map <target> <object> dump   [<prefix>]               [--json]
 ```
@@ -1503,15 +1933,21 @@ pinout map <target> <object> dump   [<prefix>]               [--json]
   prints `key<TAB>value` lines, or the snapshot JSON (§11.2) with `--json`.
   `dump` uses libshr's key scan.
 - **Exit codes** (CLI-3): 0 success; 4 target or object not found; 5 key
-  not found (`get`, `update`, `delete`), key exists (`add`), or token
-  mismatch (`update`, `delete`). In the mismatch case, the current token is
-  printed so the caller can retry.
+  not found (`get`, `update`, `delete`), key exists (`add`), token
+  mismatch (`update`, `delete`), or access denied by the guard. In the
+  mismatch case, the current token is printed so the caller can retry.
+  64 for a usage error: an unknown operation, wrong arguments, or a value
+  from `--stdin` or `--file` that is not valid UTF-8. 2 for a failure of
+  the map itself, including a write to a full map created with
+  `when_full = "fail"`.
 - **Access guard** (BB-3a). When the CLI runs inside an instance of the
   target application (its environment has `PINOUT_INSTANCE` equal to the
   target's `<app_id>_<pid>`), it applies that instance's group's map access,
   taken from `PINOUT_GROUP` and the manifest (§5.5):
   - `control.maps` gives the access explicitly: `r` (get, dump) or `rw`
     (everything);
+  - the access is read from the manifest's `access` lines, which a reload
+    rewrites when it installs a new configuration;
   - without it, a group may read the maps in its `reads` and write those in
     its `writes` (I-2), and has no access to other maps;
   - a refused operation exits 5 with `access denied: group worker has r on
@@ -1564,18 +2000,28 @@ to       = ["ev_planner", "ev_workers", "ev_audit"]
 blocking = ["ev_planner"]                  # outputs that apply back-pressure
 ```
 
-- pinout runs `pinout tee --from <from> --to <q>… --copy <q>…` as a
-  hidden internal instance (like the tap tee, §10.8). Outputs listed in
+- pinout runs `pinout tee --from <from> --to <q>… --copy <q>… --drain 5s`
+  as a child that the runtime supervises (like the tap tee, §10.8). It is
+  not an instance and not part of the core's lifecycle. Outputs listed in
   `blocking` are `--to`: the tee waits for room in them. The others are
   `--copy`: a full queue drops that copy, and the drops are counted per
-  output and shown in status.
+  output, logged, and shown in status (`fanout_drops`, §12.5).
 - Each item is copied whole: its type and vector layout are unchanged.
   Each output sees the items in `from`'s order. Ordering between different
   outputs is not defined.
 - **Lifecycle.** Fan-outs start after the objects are created and before
-  the first stage (§6.2 step 6). They are supervised with restart `always`.
-  They stop after the last stage has stopped: each fan-out forwards what's
-  left in `from` (for at most 5 s), then exits.
+  the first stage (§6.2 step 6). A tee that exits is restarted, after a
+  backoff that starts at 1 s and doubles up to 30 s, and starts over once
+  a tee has run for 10 s. They stop after the last stage has stopped: each
+  tee gets SIGTERM, forwards what's left in `from` (for at most 5 s), then
+  exits; one that has not exited after 10 s is killed. Fan-outs are read
+  at startup and a reload does not restart them, so a full reload whose
+  config adds, removes or changes a fan-out (its `from`, `to` or
+  `blocking`) is **rejected** with that explanation, and nothing changes
+  (§9 step 3). Otherwise the old tees would go on running under a config
+  that no longer describes them, and a removed queue could be destroyed
+  under a running tee. Changing the fan-outs takes a restart of the
+  application.
 - **Validation.** `from` and every output are queues. Outputs are
   distinct and don't include `from`. No queue is the `from` of two fan-outs,
   or of a fan-out and a tap, since their readers would split its items. A
@@ -1594,7 +2040,8 @@ which they see and can handle.
 
 ### 11.7 MCP map tools (BB-9, P3)
 
-`pinout mcp` (I-8) exposes, for each map on the calling group's allow-list,
+Not built: `pinout mcp` exists as a subcommand and answers "not implemented
+yet". As specified, `pinout mcp` (I-8) exposes, for each map on the calling group's allow-list,
 the tools `map_get`, `map_add`, `map_put`, `map_update` (with a token),
 `map_delete` and `map_scan` (by prefix). The
 allow-list is `control = { maps = { board = "rw", facts = "r" } }`, where
@@ -1607,7 +2054,9 @@ delivered before the rest of `pinout mcp`.
   process runs as pinout's user, can open every object, and that allow-lists
   are a policy and not a security boundary. Agents that execute generated
   code need their own sandbox.
-- **Read-only maps** (P3, using libshr's read-only open): a group key
+- **Read-only maps** (P3, using libshr's read-only open, which libshr
+  0.20.0 provides; only the validation and the environment variable are
+  built): a group key
   `read_only = ["facts"]` lists maps the group must only read. They must
   also be in its `reads`. pinout passes the list to the instances as
   `PINOUT_READ_ONLY=facts` and, for managed groups, as a setting, and the
@@ -1620,17 +2069,29 @@ delivered before the rest of `pinout mcp`.
 
 ### 12.1 pinout's log (O-1)
 
-- `tracing` with these fields on every instance-related event: `stage`,
-  `group`, `index`, `pid` (O-1c).
+- A small purpose-built logger: five fixed levels, the fields `stage`,
+  `group`, `index`, `pid` on every instance-related record (O-1c), one
+  output, and a level that can be changed while running. A logger is a
+  handle passed to whatever needs to log; there is no global state.
+  Writing a record takes a lock and writes to the output directly, which
+  suits pinout's own sparse records. Child output never takes that path
+  from the task that reads the pipe (§12.2).
 - `[app.logging]`: `level` (default `info`); `output` = `console` (stderr) |
-  `file` | `syslog` | `journald` (P2) | `null`; `path`, `max_size`
-  (`"10MiB"`), `keep` (3) for file output (O-1a); `facility` (`"local0"`)
-  and `ident` (default app id) for syslog (O-1b); `format` = `text` |
-  `json` (P2, O-1e).
+  `file` | `syslog` | `journald` | `null`; `path`, `max_size`
+  (`"10MiB"`), `keep` (3, at most 1000) for file output (O-1a); `facility`
+  (`"local0"`) for syslog, `ident` (default app id) for syslog and
+  journald (O-1b); `format` = `text` | `json` (O-1e; journald ignores it).
+- syslog and journald are written directly, as datagrams to `/dev/log`
+  and to `/run/systemd/journal/socket`. journald gets the instance fields
+  as journal fields (O-1d).
 - Levels map to syslog priorities as: critical → `LOG_CRIT`, error →
   `LOG_ERR`, warning → `LOG_WARNING`, info → `LOG_INFO`, debug →
   `LOG_DEBUG`.
-- `loglevel <level> [<group>]` swaps a reloadable filter at run time (O-1f).
+- `loglevel <level> [<group>]` changes the level at run time (O-1f): of
+  pinout's log, or, with a group, of that group's output lines only. It is
+  accepted in every application state.
+- The log layer scrubs known secret values from every record (§4.9), and
+  a newline inside a message cannot forge a record.
 - Text format:
   `2026-12-12T10:00:00.123Z INFO  workers/server#3[48211] ready (port=29001)`.
 
@@ -1640,21 +2101,35 @@ delivered before the rest of `pinout mcp`.
   lines, and holds a partial line until its newline or the end of the stream.
   A line longer than 64 KiB is emitted in pieces marked `…` (O-2b). Bytes
   are decoded lossily.
-- Lines go to a bounded channel (4096 lines) feeding the log writer. When
+- Lines go to a bounded channel (4096 lines) feeding the log writer, which
+  blocks on the log and so runs on a thread of its own. When
   it's full, lines are **dropped and counted**, and the reader never stops
   reading. A summary `dropped N lines from server#3` is logged once the
   channel drains (O-2c).
 - Levels come from `stdout_level` and `stderr_level` (O-2a).
 - `output = "null"` sends the stream to `/dev/null`; `"inherit"` passes
   pinout's own descriptors; a path template opens a rotating file per slot
-  (O-3).
+  (O-3): pinout still reads the stream through a pipe and writes the file
+  itself, with the rotation settings of `[app.logging]`.
 
 ### 12.3 Instance and object metrics (I-3)
 
 Every `[app.control].sample_interval` (default `"10s"`), pinout samples each
-object's metrics (queue depth, idle time, head age once available, map
-count) and keeps the last 60 samples per object. Status shows the latest
-value; `describe --history` shows the samples.
+object's metrics (queue depth, idle time, age of the head item, map entry
+count) and keeps the last 60 samples per object. Status shows a fresh
+sample; `describe` with history shows the kept samples.
+
+- **Idle time has a resolution of one second.** libshr has no call that
+  returns it, only a test of whether a queue has been idle for longer than
+  a given time. pinout finds the value by bisection on that test, in whole
+  seconds. A queue that has never been added to reports no idle time.
+- **Head age** comes from libshr's head peek (0.20.0). It is absent for an
+  empty queue.
+- A map reports its entry count and its size (`size_bytes`, I-3). libshr
+  0.20.0 has no call that returns a map's size or the bytes in use, so the
+  size is the extent of the map's shared memory: the length of its file in
+  `/dev/shm`, in whole pages. Queues report no size.
+- Sampling opens each object through a handle that cannot change it.
 
 ### 12.4 HTTP endpoint (O-4, O-5, I-1)
 
@@ -1664,15 +2139,30 @@ O-4a).
 
 | Request | Served on | Response |
 |---|---|---|
-| `GET /health` | `address` | `200 OK` when Running; `503` with the state name when starting, stopping, or degraded (configurable) |
+| `GET /health` | `address` | `200 OK` when Running; `503` with the state name when starting or stopping; `degraded_status` when degraded |
 | `GET /status` | `detail_address` | status JSON |
-| `GET /describe` | `detail_address` | describe JSON |
+| `GET /describe`, `GET /describe?history` | `detail_address` | describe JSON, with the metric samples if asked |
 | anything else | | `404` |
 
 The server is a minimal HTTP/1.1 implementation on a tokio `TcpListener`:
-one request per connection, headers capped at 8 KiB, 5 s read timeout. The
-detail paths run on a second listener when `detail_address` differs from
-`address`.
+one request per connection, headers capped at 8 KiB, 5 s read timeout. A
+request for a document is handed to the supervisor, which builds it from
+the core's state between two events.
+
+**Which connections get the detail paths** (O-5b). Both addresses use the
+one `port`:
+
+- `detail_address` equal to `address`: one listener, which serves
+  everything.
+- `address` unspecified (`0.0.0.0` or `::`) and `detail_address` a
+  specific IP address, which is the default: one listener on every
+  address. A second one could not bind the same port. The detail paths are
+  served only to connections that **arrived at** `detail_address` (the
+  connection's local address); on any other they answer `404`.
+- otherwise: two listeners, `/health` on `address` and everything on
+  `detail_address`.
+
+A pinout built without the `p2` feature answers `404` on the detail paths.
 
 ### 12.5 Status and describe documents (O-5, I-1, I-2)
 
@@ -1686,21 +2176,47 @@ detail paths run on a second listener when `detail_address` differs from
       {"name": "server", "critical": {"min_ready": 16}, "instances": 32, "ready": 32,
        "slots": [
          {"index": 3, "state": "ready", "pid": 48390, "generation": 2, "uptime_s": 610,
-          "restarts": 1, "last_exit": "signal SIGSEGV (core dumped)",
+          "restarts": 1, "last_exit": "signal 11 (core dumped)",
           "vars": {"port": 29003, "id": 4}, "status": null, "metrics": {}}
        ]}
     ]}
   ],
-  "tools": [ … ],
+  "tools": [ ... ],
   "objects": [
     {"logical": "output_q", "kind": "queue", "physical": "output_q_48121",
-     "ownership": "owned", "count": 12, "idle_ms": 3, "head_age_ms": null}
-  ]
+     "ownership": "owned", "count": 12, "idle_ms": 3000, "head_age_ms": 40},
+    {"logical": "registry", "kind": "map", "physical": "registry_48121",
+     "ownership": "owned", "count": 32, "idle_ms": null, "head_age_ms": null,
+     "size_bytes": 16384}
+  ],
+  "taps": [
+    {"id": 2, "kind": "output", "of": "server #3", "phase": "active",
+     "queue": "pinout_rt_demo_eu1_48121_2", "dropped": 5}
+  ],
+  "fanout_drops": [ {"fanout": "board_events", "output": "ev_audit", "dropped": 17} ]
 }
 ```
 
+`app.state` is `starting`, `running`, `stopping` or `exited`; `degraded` is
+a separate flag. A slot's `state` is one of the displayed states of §7.1.
+`last_exit` is text: `exit status 3`, `signal 11`, or
+`signal 11 (core dumped)` (the signal by number). An object that could not
+be sampled has `null` metrics; `size_bytes` is present for maps only
+(§12.3). `taps` and `fanout_drops` are left out when empty;
+`fanout_drops` has one entry per fan-out output that has dropped a copy.
+Each entry of `taps` has the tap's `id`, its `kind` (`queue` or
+`output`), what it is `of` (the tapped queue, or the selector of an
+output tap), its `phase`, the `queue` an observer reads and, for a queue
+tap, the `tap_queue`. `dropped` counts what the tap lost because its
+observer was not reading fast enough: copies the tee of a queue tap
+could not write, or lines an output tap could not add (§12.6). The text
+form of the document shows the taps and the three kinds of drop count
+(notifications, fan-out copies, tap copies and lines) at its head.
+
 `describe` adds to each slot its resolved `argv`, `working_dir`, `env` and
-current managed `settings`, all with secrets as `"***"`. It adds object
+current managed `settings`, all with secrets as `"***"`. `env` lists the
+variables the configuration sets (the group's `env` and pinout's own
+`PINOUT_*`), not the environment the process inherits. It adds object
 options, and a `graph` array of `{"from": "reader", "object": "query_q",
 "to": "handler", "declared": true}` edges (I-2). Edges inferred from
 template use, with direction unknown, have `"declared": false` and no
@@ -1708,9 +2224,13 @@ template use, with direction unknown, have `"declared": false` and no
 
 ### 12.6 Output taps (I-4)
 
-`tap-output <selector>` creates a run-time queue (SO-5, `discard` on) and
-copies every output line of the selected slots onto it, as a vector
-`[stage, group, index, pid, "out"|"err", line]`. Writes are non-blocking.
+`tap-output <selector>` creates a run-time queue (SO-5) and copies every
+output line of the selected slots onto it, as a vector
+`[stage, group, index, pid, "out"|"err", line]`. The tap follows a slot
+across restarts. Writes are non-blocking: a line that finds the queue full
+is dropped and counted, so reading a process's output never waits for an
+observer. The count is logged, at the first drop and at every tenfold,
+and shown in status as the tap's `dropped` (§12.5).
 The reply carries the tap id and the queue's physical name.
 `untap-output <id>` ends the tap and destroys the queue. Taps also end at
 shutdown.
@@ -1723,6 +2243,17 @@ shutdown.
   `failed`, `stopped`, `stage-started`, `stage-stopped`, `app-state`,
   `degraded`, `recovered`. Writes are non-blocking. Drops are counted and
   shown in status (O-7a).
+  - A field that does not apply (the group of a stage event, the pid of a
+    slot without a process) is written as `-`: libshr has no empty field.
+  - `app-state` is published when the application becomes `running` and
+    when it becomes `stopping`, with the state as detail. `degraded` and
+    `recovered` have events of their own; the notification queue does not
+    exist yet while starting, nor any more once the application has
+    exited.
+  - `exited` is published for every exit of a process, whatever follows.
+  - The supervisor hands a notification to a writer thread through a
+    bounded channel (1024) and never waits for the queue; what does not
+    fit in the channel or in the queue is dropped and counted.
 - `[[app.on_event]]`: `events = [ … ]`, `command` (shell template),
   `timeout` (`"30s"`). The command may use `${event.name}`,
   `${event.stage}`, `${event.group}`, `${event.index}`, `${event.pid}` and
@@ -1736,9 +2267,10 @@ shutdown.
 
 ### 13.1 Limits and environment (H-3)
 
-`[app.limits]`: `core` (size* or `"unlimited"`), `stack`, `nofile`. These
-are set with `setrlimit` on pinout itself at §6.2 step 4, and children
-inherit them unless a group sets its own `limits`. `[app.env]` is applied to
+`[app.limits]`: `core`, `stack`, `nofile`, each a size* or `"unlimited"`.
+These are set with `setrlimit` on pinout itself at §6.2 step 4, as soft
+limits (the hard limit is raised only if it is below the value asked
+for), and children inherit them unless a group sets its own `limits`. `[app.env]` is applied to
 pinout's own environment at the same step. Its templates are rendered
 against the global scope.
 
@@ -1746,7 +2278,7 @@ against the global scope.
 
 ```toml
 [app.hooks]
-at_start = ["/opt/demo/bin/dumpstats &", { command = "…", required = true, timeout = "2m" }]
+at_start = ["/opt/demo/bin/dumpstats &", { command = "...", required = true, timeout = "2m" }]
 at_ready = ["register-lb ${pinout.host}"]
 at_exit  = ["pkill dumpstats"]
 ```
@@ -1761,8 +2293,8 @@ fails aborts startup with exit 2 (H-4a). at_ready hooks run after systemd
 ```toml
 [job.<name>]
 interval    = "60s"          # dur*!
-working_dir = "…"            # !
-command     = "…"            # shell template !
+working_dir = "..."            # !
+command     = "..."            # shell template !
 timeout     = "30s"          # default 60s (H-5a)
 ```
 
@@ -1775,7 +2307,10 @@ timeout     = "30s"          # default 60s (H-5a)
   `group = "job:<name>"`. A non-zero exit is logged as a warning (H-5b).
 - Jobs stop when shutdown begins. A running job is sent SIGTERM, then
   SIGKILL after 5 s.
-- `schedule = "cron expr"` (P3, H-5c) is an alternative to `interval`.
+- `schedule = "cron expr"` (P3, H-5c) is an alternative to `interval`. A
+  job has one of the two, not both. The key is accepted with a warning
+  (`config::not_implemented`): calendar schedules are not built yet, and
+  such a job never runs.
 
 ### 13.4 Watches (H-6)
 
@@ -1790,13 +2325,15 @@ poll   = "2s"
 Every `poll`, pinout records `(inode, mtime, size, symlink target)` for the
 path. A change arms the watch. If no further change arrives within `settle`,
 the action is injected as a control command with source `watch:<name>`
-(H-6a). Polling rather than inotify is deliberate: it works for symlink
+(H-6a). The runtime only polls and reports each difference; the settle time
+is kept by the core, so it is tested on the virtual clock. Polling rather than inotify is deliberate: it works for symlink
 swaps and network filesystems alike.
 
 ### 13.5 Daemon mode and pid file (H-7)
 
 `--daemon` performs §6.2 step 3. `[app].pid_file` (template) is written
-after daemonizing, and removed at exit (H-7b).
+after daemonizing, and removed at exit (H-7b). Messages printed before
+logging is set up still reach the terminal the daemon was started from.
 
 ### 13.6 systemd (H-8)
 
@@ -1804,15 +2341,22 @@ If `NOTIFY_SOCKET` is set: `READY=1` when Running; `STATUS=running`,
 `STATUS=degraded: 2 failed (server#3, handler#0)` and so on, on state
 changes; `STOPPING=1` when shutdown begins; `WATCHDOG=1` at half of
 `WATCHDOG_USEC`, sent from the supervisor loop, so a stuck supervisor stops
-petting the watchdog. The documentation ships a template unit
-`pinout@.service` running
-`pinout run /etc/pinout/%i.toml region=%i` (H-8a).
+petting the watchdog. The messages are datagrams written directly to the
+socket; a name in the abstract namespace (`@name`) is supported. Two
+example units ship in `examples/systemd/` (H-8a): `app.service` for one
+application, and the template unit `app@.service`, installed under a name
+of the operator's choosing (`demo@.service`), which runs `pinout run
+/etc/pinout/app.toml region=%i`, so that `demo@eu1` and `demo@us2` are
+two instances of one application.
 
 ### 13.7 Singleton lock (H-1, P3)
 
+Not built. `[app.lock]` (`dir`, `name`, §3.3) is accepted by the
+validator, with a warning that it has no effect yet. As specified:
+
 ```
 hfile = <dir>/<name>.<host>.<pid>;  lfile = <dir>/<name>.lock
-create hfile (O_EXCL), write "<host> <pid>"; link(hfile, lfile); held ⇔ stat(hfile).nlink == 2
+create hfile (O_EXCL), write "<host> <pid>"; link(hfile, lfile); held <=> stat(hfile).nlink == 2
 else if lfile names this host and that pid is not alive: warn, unlink lfile, retry once (H-1a)
 else unlink hfile; exit 3
 release: unlink lfile, unlink hfile
@@ -1825,29 +2369,44 @@ release: unlink lfile, unlink hfile
 ### 14.1 Synopsis
 
 ```
-pinout run      <config> [vars…] [--daemon] [--clean-stale]
-pinout check    <config> [vars…] [--run-shell] [--preflight] [--show] [--strict]
-pinout ctl      <target> <command> [args…] [--no-wait] [--timeout <dur>]
+pinout run      <config> [vars...] [--daemon] [--clean-stale]
+pinout check    <config> [vars...] [--run-shell] [--preflight] [--show] [--strict]
+pinout ctl      <target> <command> [args...] [--no-wait] [--timeout <dur>]
 pinout list     [--json]
 pinout clean    <target> [--force]
-pinout status   <target> [--json]                               (P2)
-pinout describe <target> [--json] [--history]                   (P2)
-pinout schema                                                   (P2)
-pinout map      <target> <object> <op> [args…] [--json]          (P2, §11.3)
-pinout tee      --from <q> [--to <q>]… [--copy <q>]…            (P2, internal)
-pinout mcp      <target>                                        (P3)
+pinout status   <target> [--json]                                (P2)
+pinout describe <target> [--json] [--history]                    (P2)
+pinout schema                                                    (P2)
+pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
+                                           [--stdin | --file <path>]   (P2, 11.3)
+pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>]   (P2, internal)
+pinout mcp      <target>                                         (P3, not built)
 ```
+
+`[vars...]` are variable files and `name=value` pairs, in any order; later
+wins (§4.2). `pinout --version` prints pinout's version and the version
+of libshr the binary was built against and links (NF-2a): `pinout 0.1.0
+(libshr 0.20.0)`. `tee` is hidden
+from the command list of `--help`. A pinout built without the `p2` cargo
+feature keeps the P2 subcommands in its `--help` and refuses them with a
+message.
 
 `<target>` is `<app_id>` or `<app_id>:<pid>`. If an app id matches several
 live instances, the command lists them and exits 4 (CLI-1g).
 
 ### 14.2 Finding instances (CLI-1c, CLI-1g)
 
-`list` scans `/dev/shm` for `pinout_ctl_*` names that are not `.manifest`
-files. It splits each into an app id and a pid, checks whether the pid is
-alive (`kill(pid, 0)`, and whether `/proc/<pid>/exe` is a pinout binary),
-reads uptime from `/proc/<pid>/stat`, and prints id, pid, alive or dead,
-and uptime.
+`list` scans `/dev/shm` for `pinout_ctl_*` names (a control queue, or a
+manifest whose queue is gone). It splits each into an app id and a pid and
+decides whether the owner is alive: the pid exists, `/proc/<pid>/exe` is a
+pinout binary, and, when the instance's manifest can be read, the process
+started when the manifest's header says it did, so a reused pid is not
+mistaken for the owner. It reads uptime from `/proc/<pid>/stat`, and prints
+id, pid, alive or dead, and uptime.
+
+Commands that talk to an instance (`ctl`, `status`, `describe`, `map`)
+resolve a bare `<app_id>` among the live instances; `clean` resolves it
+among the dead ones.
 
 ### 14.3 `check` (CLI-2)
 
@@ -1876,21 +2435,36 @@ Validation runs in this order, collecting errors (CFG-2a):
    `read_only` maps are also in `reads`.
 10. Warnings: secrets in `args` or `prefix` (P-11f); `/dev/shm` free space;
    maps with `max_size` used by groups (BB-8); fan-out outputs that groups
-   also write.
+   also write; `required = true` on an on_stop action, which has no effect
+   (`group::on_stop_required`; only an on_ready action can be required,
+   P-7d); and every key that is accepted but not implemented in this
+   version (`config::not_implemented`): `[app.lock]`, a job's `schedule`,
+   a non-empty `read_only`, and `control.approve = true`. They are P3
+   (§17), and the warning says what happens instead, so that nobody
+   relies on them silently; `--strict` makes them fail the check.
 
 `--preflight` then runs each startup slot's pre-check and reports the
-results (CLI-2b). `--show` prints the resolved application, with secrets
+results (CLI-2b). It is skipped if the config has errors, and a pre-check
+that depends on a value not known without running shell variables is
+reported as not run. `--show` prints the resolved application, with secrets
 redacted (CLI-2c). Exit 0 unless there are errors, or warnings with
 `--strict` (CLI-2d).
 
 ### 14.4 `ctl` (CLI-1b, CLI-1h)
 
-The CLI creates a reply queue (§8.3), sends
-`@id=1 @reply=<q> @from=cli:<pid> <command…>`, and waits for `done` (default
-timeout 10 min for restart and reload, 30 s otherwise). It prints the
-message, and exits 0 if `ok`, 5 if not, 4 if the target is wrong. With
-`--no-wait`, it sends without `@reply` and exits 0 once the command is
-queued (P1 behaviour before replies exist).
+The CLI parses the command first, with the core's own parser; a command
+that is not understood is a usage error (exit 64) and is never sent. It
+then creates a reply queue (§8.3), sends
+`@id=1 @reply=<q> @from=cli:<pid> <command...>`, and waits for `done` (default
+timeout 10 min for restart and reload, 30 s otherwise; `--timeout <dur>`
+overrides it). It prints the message, and exits 0 if `ok`, 5 if not, 4 if
+the target is not found or ambiguous, and 2 if no answer came in time or
+the instance exited before the command was done. With `--no-wait`, it
+sends without `@reply` and exits 0 once the command is queued.
+
+`pinout status <target>` and `pinout describe <target>` are `ctl` with the
+`status` and `describe` commands: they print the text form of the document,
+or the JSON document with `--json`.
 
 ---
 
@@ -1902,82 +2476,115 @@ queued (P1 behaviour before replies exist).
 |---|---|
 | 0 | Success; for `run`, a clean shutdown. |
 | 1 | Configuration or validation error; nothing started. |
-| 2 | Runtime failure: startup aborted, a critical group failed, `abort`, escalated shutdown, a finish condition met with failures, a failed snapshot, internal error. |
+| 2 | Runtime failure: startup aborted (also by a signal), a critical group failed, `abort`, escalated shutdown, a finish condition met with failures, a failed snapshot, internal error. For `ctl`: no answer in time, or the instance exited first. For `clean`: the instance is alive and `--force` was not given, or something could not be removed. For `pinout map`: the map operation itself failed, including a full map. |
 | 3 | Conflict: lock held, or an object to be created already exists. |
 | 4 | Target not found or ambiguous. |
-| 5 | Control command delivered but failed; for `pinout map`, key missing or present, or token mismatch. |
-| 64 | Usage error. |
+| 5 | Control command delivered but refused or failed; for `pinout map`, key missing or present, token mismatch, or access denied. |
+| 64 | Usage error, including a control command that `ctl` cannot parse. |
+
+**Validation and code 3.** That a name to be created is already taken is
+found by validation, before anything is created (SO-2b). Strictly that is
+a validation error, code 1; but scripts want to tell "the config is wrong"
+from "another instance holds the name". So: if every error of a validation
+is of that one kind (the name of an owned or exported object exists),
+`run` exits 3; if the config has any other error as well, it exits 1. A
+name that is taken between validation and creation gives 3 through SO-4a
+(§5.3).
 
 ### 15.2 Panic boundary and cleanup (NF-6, NF-6a, NF-7)
 
-- `main` installs a panic hook that prints a clear message and exits 1 or 2.
-  Until §6.2 step 6 (object creation), that is the whole story: nothing
-  exists yet to clean up.
+- `main` installs a panic hook that prints a clear message, on stderr and
+  in the log. Until §6.2 step 6 (object creation), that is the whole
+  story: nothing exists yet to clean up.
 - From step 6 on, all work runs in code paths that return `Result`.
-  `clippy::unwrap_used`, `expect_used` and `panic` are denied in the crates
-  outside initialization, and indexing is checked in review. Every task is
+  `clippy::unwrap_used`, `expect_used`, `panic`, `indexing_slicing` and
+  `arithmetic_side_effects` are denied across the workspace (tests
+  excepted). Every task is
   spawned through one wrapper that catches a panic (`catch_unwind`) and
   reports it to the supervisor, which turns it into an orderly abort
   (exit 2).
 - If the supervisor itself panics, its state is lost, so an orderly
   shutdown is impossible. `main` then runs an **emergency cleanup** from its
   copy of the manifest (§5.5): SIGKILL to each instance's process group in
-  the `proc` lines, destroy the manifest's objects, remove the manifest,
-  the lock and the pid file, and exit 2. This path needs no supervisor.
+  the `proc` lines, destroy the manifest's objects, remove the manifest
+  and the pid file, and exit 2. This path needs no supervisor. It is
+  tested by injecting a panic into the supervisor of a debug build.
 - Cleanup does not rely on `Drop` during unwinding. It's an explicit
   shutdown path (§6.3) that every exit route takes. The only exits that skip
   it are those pinout can't catch, which `clean` covers (NF-7a).
 
 ### 15.3 `clean` (CLI-1d, P-15a, NF-7a, NF-7b)
 
-1. Resolve the target to `(app_id, pid)`. If the pid is alive and is pinout,
-   refuse (exit 2) unless `--force` is given.
+1. Resolve the target to `(app_id, pid)`. A bare `<app_id>` means the
+   application's only dead instance. If nothing is found, there is nothing
+   to clean: `clean` says so and exits 0, so that cleaning twice, or after
+   an interrupted clean, is harmless. `<app_id>:<pid>` is cleaned even if
+   nothing of it shows in `list` any more, since processes may still carry
+   its marker. If the owner is alive (§14.2), refuse (exit 2) unless
+   `--force` is given. **With `--force`, the live pinout is killed first**
+   (SIGKILL through a pidfd, after checking again that it is the owner):
+   otherwise it would restart what the next step stops.
 2. Find surviving processes: the `proc` lines of the manifest (§5.5),
    kept only if `/proc/<pid>/environ` still contains
    `PINOUT_INSTANCE=<app_id>_<pid>` (the pid may have been reused), plus every
    other `/proc/<n>/environ` readable by this user that contains it, to
    catch processes the manifest missed. Send each process group SIGTERM,
-   wait 10 s, then SIGKILL.
+   wait 10 s, then SIGKILL, and wait 5 s more.
 3. Destroy every object in the manifest that's owned, non-persistent
    exported, or run-time (§5.5); then the control queues; then the manifest.
    Without a manifest, use the fallback of §5.5.
-4. Remove a lock that this host and pid held.
+4. Exit 0, or 2 if a process survived SIGKILL or an object could not be
+   removed.
+
+Every step tolerates the thing already being gone. (Removing a singleton
+lock that the dead instance held belongs here once the lock is built,
+§13.7.)
 
 `run --clean-stale` (NF-7b) runs this for every dead instance with the same
-app id before validating. Without it, `run` only warns about them.
+app id, after validating and before anything is created. Without it, `run`
+only warns about them.
 
 ---
 
 ## 16. Testing (NF-8)
 
-This section summarises the layers. The full plan, including
+This section summarises the layers as built. The full plan, including
 traceability, fuzzing, model conformance, soak and chaos testing, and the
-CI pipelines, is [TESTING.md](TESTING.md).
+CI pipeline, with what is still planned, is [TESTING.md](TESTING.md).
 
 | Layer | Coverage |
 |---|---|
-| `shr` | Create, open, add, addv, remove, destroy, metrics on real `/dev/shm`, with unique names per test; map put, get, remove; timeouts. |
-| config | Golden parse tests; one negative test per error class, with `insta` snapshots of the diagnostics (CFG-2). |
-| vars | Table tests for §4.4: shadowing, levels, pinning, counters across groups, `per`, command-line overrides re-deriving dependents, secrets taint. Property tests for templates and expressions (NF-8b). |
-| core | State-machine tests of `pinout-core` with a virtual clock and no processes: events in, effects and states checked. Most scenarios below run here first. |
-| conformance | Each invariant of the Quint models (`spec/`) is a Rust check over the core, run after every event in debug tests. Random traces from the models (`quint run --mbt --out-itf`) are replayed against the core, and the core's abstract state must match each step. The models' mutants are re-created in the core, and each must fail a conformance test. |
-| supervisor | Integration tests with `pinout-testproc`, a helper binary driven by flags: `--crash-after`, `--exit-code`, `--hang`, `--ignore-term`, `--ready-after` (opens a port, or sends `ready` when managed), `--flood-lines`, `--send-command <q> <cmd>`, `--managed` (speaks §10 and records settings). |
-| scenarios (NF-8a) | Stage order on startup and shutdown; crash restart, backoff timing, give-up; critical and `min_ready` shutdown; degraded state; rolling restart batches; stop-step escalation and grace kill; startup abort cleanup; process-group kill of a `sh -c` wrapper; `PR_SET_PDEATHSIG`; `clean` after `kill -9` of pinout; command merging; reload diffs; tap and untap with ordered sequence numbers. |
-| CI (NF-8c) | GitHub Actions or equivalent on native x86_64 and aarch64 runners. Integration tests are `#[ignore]`d by default and run with `--include-ignored` in CI. |
+| `shr` | Unit tests on real `/dev/shm`, with a unique name per test and a guard that destroys it: create, open, add, addv, forward, remove, destroy, metrics, head age; map add, put, update, delete, get, scan, change notification; timeouts; error mapping; the `sh_vec_s` layout. |
+| config | `crates/pinout-core/tests/`: one test per key and per error class (`config_keys.rs`, `diagnostics.rs`), the example configs (`example.rs`), and the key table held against the validator and against a JSON Schema validator (`schema.rs`). |
+| vars | `variables.rs`: shadowing, levels, pinning, counters across groups, `per`, command-line overrides re-deriving dependents, secrets taint. Property tests for templates and expressions (`props.rs`, NF-8b). |
+| core | State-machine tests of `pinout-core` with a virtual clock and no processes, through the harness of `pinout_core::testing`: events in, effects and states checked (`lifecycle.rs`, `reload.rs`, `managed.rs`, `tap.rs`, `board.rs`, `observe.rs`). The exit decision of §7.6 is tested over every combination of its inputs (`core_props.rs`). |
+| conformance | Each invariant of the three Quint models (`spec/`) is a Rust check over the core, run after every event by the test harness. Traces of the models (`quint run --mbt --out-itf`) are replayed against the core, and the core's state, reduced to the model's variables, must match each step: 120 fixed traces of `lifecycle.qnt`, 124 of `reload.qnt` and 144 of `tap.qnt` are in the repository and run with `cargo test`; `cargo xtask replay --fresh <n>` replays new ones. The models' mutants exist in the core as `cfg(mutant)` switches (19), and `cargo xtask mutants` checks that each is caught, or survives if the model says it is harmless. |
+| fuzzing | `fuzz/`: eleven `cargo-fuzz` targets (config, template, expression, control line, core events, manifest, seed file, snapshot, HTTP request, managed line, tee items), run by hand. |
+| soak and chaos | `crates/pinout/tests/it/soak.rs`, run by hand with `cargo xtask soak [seconds]`: the quotes example under load with a random operator action several times a second, and the same with instances and tees killed and frozen while the board example runs beside it. Results of the 300 s runs are in TESTING.md §10.2 and §10.3. |
+| runtime | Unit tests in the binary's modules against real processes, pipes and `/dev/shm`, and integration tests in `crates/pinout/tests/` that run the real binary with `pinout-testproc`, a helper that plays every kind of component, driven by flags (crash, exit code, hang, ignore SIGTERM, become ready late, flood output, send a control command, produce, relay and consume queue items, speak the managed protocol). The helper is built on first use. |
+| scenarios (NF-8a) | `crates/pinout/tests/it/`: stage order on startup and shutdown; crash restart, backoff, give-up; critical and `min_ready` shutdown; degraded state; rolling restart batches; stop-step escalation and grace kill; startup abort cleanup; process-group kill of a `sh -c` wrapper; `PR_SET_PDEATHSIG`; `clean` after `kill -9` of pinout; the lost-supervisor path; command merging; reload; maps, seeds, snapshots, fan-out; the example applications end to end; the managed channel; tap and untap under load, ordered and unordered; output taps; tool groups; group control queues. TESTING.md §8.3 has the catalogue. |
+| CI (NF-8c) | `cargo xtask ci` is the gate: format, clippy, `cargo doc` with warnings denied, the tests, the fixed-trace replay, the P1-only build and its tests, the performance measurements in a release build, the compile check for the static target, and `cargo xtask trace --require P2`. It passes on the development machine. `.github/workflows/ci.yml` runs it on native x86_64 and aarch64 runners with Rust stable and 1.85, plus a musl build. The workflow has not run yet: so far everything has been run on one x86_64 machine (PLAN.md, known deviations). |
+
+`cargo xtask trace` prints which requirements have a tagged test
+(TESTING.md §3.2): all 152 P1 and all 98 P2 requirements do. A tag that
+names no requirement fails it.
 
 ---
 
 ## 17. Milestones
 
-| # | Content | Exit criterion |
-|---|---|---|
-| M1 | `libshr-sys`, `shr` (queue), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI |
-| M2 | Config model, variables, templates, expressions, `check` | Example config (§3.8) validates, with complete error reports |
-| M3 | Objects, stages, instance lifecycle, checks, stop, restart policy, backoff, criticality, logging, child output | Integration scenarios for stages, restart and stop pass |
-| M4 | Control queue, selectors, scheduler, `ctl --no-wait`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version |
-| M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core |
-| M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed |
+| # | Content | Exit criterion | Status |
+|---|---|---|---|
+| M1 | `libshr-sys`, `shr` (queue, map), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI | Built against libshr 0.20.0; x86_64 only so far. No `bindgen` feature; skiplist not bound. |
+| M2 | Config model, variables, templates, expressions, `check` | Example config (§3.8) validates, with complete error reports | Built. |
+| M3 | Objects, stages, instance lifecycle, checks, stop, restart policy, backoff, criticality, logging, child output | Integration scenarios for stages, restart and stop pass | Built. |
+| M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
+| M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
+| M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. No guide (NF-9), no static musl binary (NF-1a is compile-checked only), and nothing has run on aarch64. |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | Not built, apart from parsing and validating some of the keys, each with a warning that it has no effect (§14.3). |
+
+The detailed status of every work package, and the list of known
+deviations and open items, is in [PLAN.md](PLAN.md).
 
 ---
 
@@ -1987,21 +2594,42 @@ CI pipelines, is [TESTING.md](TESTING.md).
    `unordered` option skips it for tolerant consumers (MP-9c, §10.7).
 2. **Tee latency.** While tapped, every item takes one extra queue hop
    through the tee. Is that acceptable for latency-sensitive queues, or
-   should tap be refused on queues marked latency-critical?
+   should tap be refused on queues marked latency-critical? Still open; no
+   measurement has been made yet.
 3. **Envelope syntax.** `@id=`, `@reply=` and `@from=` prefixes (§8.2) are
-   the only addition to the plain command line. Is the `@` prefix
-   acceptable, given that a group or variable value can't start with `@`?
+   the only addition to the plain command line. Built as specified; the
+   question whether the `@` prefix is acceptable stays open until the
+   interfaces are frozen for 1.0.
 4. **Manifest file in `/dev/shm`.** It's the one non-libshr file pinout
-   writes there (§5.5). Is a tmpfs file fine, or should the manifest live in
-   a libshr map once maps are available?
-5. **Head-item peek and age in libshr.** The exact API (§1.4) is to be agreed
-   in libshr. pinout only needs the timestamp of the head item, and
-   optionally a copy of it.
-6. **Skiplist options** (SO-6c) wait until libshr defines the structure.
-7. ~~1.0 depends on a libshr key scan~~ — resolved: libshr adds the map
-   key scan (and the other §2.12 dependencies) before pinout needs them.
+   writes there (§5.5), apart from the scratch file of the writability
+   test. Built as a tmpfs text file. Whether it should live in a libshr
+   map instead stays open; a text file has the advantage that `clean` and
+   the emergency cleanup can read it without libshr.
+5. ~~Head-item peek and age in libshr~~ — resolved: libshr 0.20.0 provides
+   the head peek, with the time the head item was added (§1.4, §12.3).
+6. **Skiplist options** (SO-6c). libshr 0.20.0 has the skiplist; pinout
+   does not bind it yet, and its options are still to be defined.
+7. ~~1.0 depends on a libshr key scan~~ — resolved: libshr 0.20.0 provides
+   the map key scan and the other REQUIREMENTS §2.12 dependencies (change
+   notification, fail-when-full, read-only open).
 8. ~~Board value encoding~~ — resolved: seeds accept TOML tables and
    mixed arrays and store them as compact JSON text with sorted keys.
    Snapshots write values back exactly as stored (§11.1, §11.2).
 9. ~~`pinout map` bypasses allow-lists~~ — resolved: inside the application,
    the CLI applies the caller's group map access as a guard (§11.3, BB-3a).
+10. **A killed tee loses the item in its hand** (§10.8). A tee that ends on
+    SIGTERM loses nothing, but SIGKILL or a crash between taking an item
+    off the tap queue and adding it to the original loses that one item.
+    MP-9 asks for no loss. Closing the gap needs a non-destructive peek
+    and a remove-by-id in the tee, which libshr's head peek may allow.
+11. **Idle time by bisection** (§12.3). A getter in libshr for a queue's
+    last-add time would replace about 32 calls per sample by one and give
+    better than one-second resolution.
+12. ~~Status of P3 keys that are accepted and do nothing~~ — resolved:
+    the validator warns (`config::not_implemented`) for `[app.lock]`, a
+    job's `schedule`, `read_only` and `control.approve = true`, and
+    `--strict` turns the warning into a failure (§14.3).
+13. **A map's size** (§12.3). pinout reports the extent of the map's
+    shared memory, since libshr has no call for a map's size or the bytes
+    in use. A getter in libshr would let status show how full a
+    size-limited map is.

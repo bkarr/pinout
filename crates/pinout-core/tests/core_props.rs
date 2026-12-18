@@ -545,6 +545,54 @@ interval = "7s"
 working_dir = "/"
 command = "j"
 "#,
+    // Managed writers of a queue that gets tapped, a managed group with
+    // liveness and self-reported readiness, a tool with a control queue.
+    r#"
+[app]
+id = "p4"
+[app.supervise]
+give_up_after = 4
+[objects]
+q = {}
+[[stage]]
+name = "s0"
+groups = ["a", "b"]
+[[stage]]
+name = "s1"
+groups = ["c"]
+[process.a]
+instances = 2
+working_dir = "/"
+exec = "/bin/a"
+managed = true
+settings = { out = "${q}", level = "info" }
+writes = ["q"]
+max_instances = 4
+stop = [{ action = "request" }, { action = "terminate", wait = "2s" }, { action = "kill", wait = "5s" }]
+[process.b]
+instances = 1
+working_dir = "/"
+exec = "/bin/b"
+managed = true
+settings = { out = "${q}" }
+writes = ["q"]
+[process.b.ready]
+notify = true
+notify_timeout = "20s"
+[process.b.liveness]
+interval = "15s"
+timeout = "5s"
+[process.c]
+instances = 1
+working_dir = "/"
+exec = "/bin/c"
+reads = ["q"]
+[process.t]
+tool = true
+working_dir = "/"
+exec = "/bin/t"
+control = { allow = ["status", "tap", "untap", "tap-output"] }
+"#,
 ];
 
 #[derive(Debug, Clone)]
@@ -565,6 +613,62 @@ enum Step {
     StopDetaches(bool),
     OnReadyFails(bool),
     Panic,
+    /// Change the config file (each bit of the mask is one change to
+    /// the original) and reload everything, or one group.
+    Reload(u8, Option<&'static str>),
+    LoadDelay(u64),
+    /// A line on a managed channel, sent by nobody in particular.
+    ManagedLine {
+        group: usize,
+        index: u32,
+        text: String,
+    },
+    ManagedClosed {
+        group: usize,
+        index: u32,
+    },
+    /// How managed processes behave from now on: bit 0 no `ack`, bit 1
+    /// no `pong`, bit 2 no `ready`, bits 3 and 4 choose the `hello`.
+    ManagedAnswers(u8, u64),
+    /// How long the runtime takes over a tee or an output tap.
+    TapDelay(u64),
+    /// An answer about a tap the runtime was not asked for, or gives twice.
+    TapEvent(u8, u64),
+    /// A command on the tool group's own control queue.
+    FromTool(String),
+}
+
+/// A variant of a config: bit 0 changes group `a`, bit 1 gives `b` one
+/// more instance, bit 2 adds a group `n` with an object of its own, bit 3
+/// makes the file invalid.
+fn variant(base: &str, mask: u8) -> String {
+    let mut s = base.to_owned();
+    if mask & 1 != 0 {
+        s = s.replacen(
+            "exec = \"/bin/a\"",
+            "exec = \"/bin/a\"\nargs = \"changed\"",
+            1,
+        );
+    }
+    if mask & 2 != 0 {
+        for n in 1..4 {
+            let from = format!("[process.b]\ninstances = {n}\n");
+            if s.contains(&from) {
+                s = s.replacen(&from, &format!("[process.b]\ninstances = {}\n", n + 1), 1);
+                break;
+            }
+        }
+    }
+    if mask & 4 != 0 {
+        s = s.replacen("groups = [\"a\"", "groups = [\"n\", \"a\"", 1);
+        s.push_str(
+            "[objects.nq]\n[process.n]\ninstances = 2\nworking_dir = \"/\"\nexec = \"/bin/n\"\nreads = [\"nq\"]\n",
+        );
+    }
+    if mask & 8 != 0 {
+        s.push_str("[process.n2]\nexec = 7\n");
+    }
+    s
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -576,6 +680,12 @@ fn step() -> impl Strategy<Value = Step> {
         2 => (group.clone(), 0u32..7).prop_map(|(g, n)| format!("scale {g} {n}")),
         2 => (group, 1u32..3).prop_map(|(g, n)| format!("@reply=r start {g} {n}")),
         1 => Just("reload".to_owned()),
+        4 => (prop::sample::select(vec!["tap", "untap"]), prop::sample::select(vec!["q", "q", "nq", "x"]), any::<bool>())
+            .prop_map(|(v, o, u)| format!("@reply=r {v} {o}{}", if u { " unordered" } else { "" })),
+        3 => (prop::sample::select(vec!["a", "a #0", "b", "c", "*"]), prop::sample::select(vec!["level=debug", "out=elsewhere", "level=a out=b", "nosuch=1"]))
+            .prop_map(|(g, p)| format!("@reply=r set {g} {p}")),
+        1 => prop::sample::select(vec!["a", "*", "c #0"]).prop_map(|g| format!("@reply=r tap-output {g}")),
+        1 => (0u64..6).prop_map(|n| format!("@reply=r untap-output {n}")),
         1 => Just("@id=1 @reply=r status".to_owned()),
         1 => Just("shutdown".to_owned()),
         1 => Just("abort why".to_owned()),
@@ -594,10 +704,37 @@ fn step() -> impl Strategy<Value = Step> {
         1 => any::<bool>().prop_map(Step::StopDetaches),
         1 => any::<bool>().prop_map(Step::OnReadyFails),
         1 => Just(Step::Panic),
+        6 => (0u8..16, prop::sample::select(vec![None, None, None, Some("a"), Some("b"), Some("n")]))
+            .prop_map(|(mask, group)| Step::Reload(mask, group)),
+        1 => (0u64..20_000).prop_map(Step::LoadDelay),
+        6 => (0usize..4, 0u32..4, managed_text())
+            .prop_map(|(group, index, text)| Step::ManagedLine { group, index, text }),
+        1 => (0usize..4, 0u32..4).prop_map(|(group, index)| Step::ManagedClosed { group, index }),
+        3 => (0u8..32, prop_oneof![Just(0u64), 0u64..3_000, 0u64..15_000])
+            .prop_map(|(mask, delay)| Step::ManagedAnswers(mask, delay)),
+        1 => (0u64..5_000).prop_map(Step::TapDelay),
+        2 => (0u8..6, 0u64..5).prop_map(|(kind, id)| Step::TapEvent(kind, id)),
+        1 => prop::sample::select(vec!["tap q", "untap q", "stop a", "shutdown", "status", "tap-output a"])
+            .prop_map(|l| Step::FromTool(format!("@reply=r {l}"))),
     ]
 }
 
-fn apply(h: &mut Harness, step: &Step) {
+/// What a managed process might say, sensible or not.
+fn managed_text() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => (prop::sample::select(vec!["ack", "nack", "pong"]), 0u64..40)
+            .prop_map(|(v, n)| format!("{v} {n}")),
+        1 => (0u64..40).prop_map(|n| format!("nack {n} no")),
+        1 => prop::sample::select(vec![
+            "ready", "hello 1 ready hold ping stop", "hello 1", "hello 0", "hello 9 hold",
+            "status busy", "metric n=1 m=2.5", "metric n=", "frobnicate", "", "ack", "stop",
+            "settings-end", "hold 1",
+        ]).prop_map(str::to_owned),
+        1 => "\\PC{0,20}",
+    ]
+}
+
+fn apply(h: &mut Harness, base: &str, step: &Step) {
     let ms = Duration::from_millis;
     match step {
         Step::Command(line) => h.command(line),
@@ -670,6 +807,65 @@ fn apply(h: &mut Harness, step: &Step) {
             }
         }
         Step::Panic => h.event(Event::TaskPanicked("task".into())),
+        Step::Reload(mask, group) => {
+            h.config = variant(base, *mask);
+            match group {
+                Some(g) => h.command(&format!("@reply=r reload {g}")),
+                None => h.command("@reply=r reload"),
+            }
+        }
+        Step::LoadDelay(d) => h.respond.load = Some(ms(*d)),
+        Step::ManagedLine { group, index, text } => {
+            let group = ["a", "b", "c", "t"][*group];
+            if h.core.slot_view(group, *index).is_some() {
+                let slot = h.slot(group, *index);
+                h.event(Event::ManagedLine(slot, text.clone()));
+            }
+        }
+        Step::ManagedClosed { group, index } => {
+            let group = ["a", "b", "c", "t"][*group];
+            if h.core.slot_view(group, *index).is_some() {
+                let slot = h.slot(group, *index);
+                h.event(Event::ManagedClosed(slot));
+            }
+        }
+        Step::ManagedAnswers(mask, delay) => {
+            let m = &mut h.respond.managed;
+            m.ack = mask & 1 == 0;
+            m.pong = mask & 2 == 0;
+            m.ready = mask & 4 == 0;
+            m.hello = match mask >> 3 {
+                0 | 1 => Some("hello 1 ready hold ping stop".to_owned()),
+                2 => Some("hello 1 ready ping".to_owned()),
+                _ => None,
+            };
+            m.delay = ms(*delay);
+        }
+        Step::TapDelay(d) => h.respond.tap = Some(ms(*d)),
+        Step::TapEvent(kind, id) => {
+            let tap = *id;
+            h.event(match kind {
+                0 => Event::TapStarted {
+                    tap,
+                    result: Ok(()),
+                },
+                1 => Event::TapStarted {
+                    tap,
+                    result: Err("no".to_owned()),
+                },
+                2 => Event::TapDrained { tap },
+                3 => Event::TapStopped { tap },
+                4 => Event::TeeDrops { tap, dropped: 3 },
+                _ => Event::OutputTapStarted {
+                    tap,
+                    result: Err("no".to_owned()),
+                },
+            });
+        }
+        Step::FromTool(line) => {
+            let req = parse(line.as_bytes(), &Source::Group("t".to_owned()));
+            h.event(Event::Command(req));
+        }
     }
 }
 
@@ -688,7 +884,11 @@ proptest! {
     /// event (the harness checks them), nothing panics, and a shutdown
     /// always completes.
     ///
-    /// verifies: ST-3, SO-4, P-10c, S-4a, S-5, S-6, C-2b, C-3, C-3a, C-3b, C-3c, NF-6; spec: §6, §7.6, §8.6
+    /// With managed groups, the same goes for whatever a managed process
+    /// says or fails to say, and for every invariant of `spec/tap.qnt`
+    /// from the first tap on.
+    ///
+    /// verifies: ST-3, SO-4, P-10c, S-4a, S-5, S-6, C-2b, C-3, C-3a, C-3b, C-3c, C-7, C-7d, C-7g, C-7h, NF-6, MP-2, MP-4, MP-5, MP-8, MP-9, MP-9b, MP-9c, I-4, I-6; spec: §6, §7.6, §8.6, §9, §10
     #[test]
     fn random_events_keep_every_invariant_and_shutdown_completes(
         config in 0usize..CONFIGS.len(),
@@ -700,11 +900,11 @@ proptest! {
         h.respond.ready = Some((Duration::from_secs(2), CheckOutcome::Ok));
         h.start();
         for s in &early {
-            apply(&mut h, s);
+            apply(&mut h, CONFIGS[config], s);
         }
         h.advance(Duration::from_secs(5));
         for s in &steps {
-            apply(&mut h, s);
+            apply(&mut h, CONFIGS[config], s);
         }
         // Liveness: from here, with a cooperative world, a shutdown ends.
         h.respond = pinout_core::testing::Responders::default();

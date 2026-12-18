@@ -1,0 +1,52 @@
+# An example unit for one pinout application.
+#
+# Install as /etc/systemd/system/<name>.service, put the application's
+# config in /etc/pinout/app.toml, then:
+#
+#   systemctl daemon-reload
+#   systemctl enable --now <name>
+#
+# pinout speaks the notification protocol of Type=notify units itself
+# (no --daemon here: systemd keeps it in the foreground):
+#
+#   READY=1      when the application is running (every stage is up)
+#   STATUS=...   on every state change: running, degraded: 1 failed (server#3), stopping
+#   STOPPING=1   when shutdown begins
+#   WATCHDOG=1   at half of WatchdogSec, from the supervisor loop, so a
+#                stuck supervisor stops petting the watchdog
+
+[Unit]
+Description=pinout application
+Documentation=https://github.com/bkarr/pinout
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+# Validate first: a config error fails the start without touching anything.
+ExecStartPre=/usr/local/bin/pinout check /etc/pinout/app.toml
+# --clean-stale removes what an earlier run left in /dev/shm if it was
+# killed (the objects, the manifest, orphaned instances).
+ExecStart=/usr/local/bin/pinout run /etc/pinout/app.toml --clean-stale
+# SIGHUP is `reload`: the config is read again and applied.
+ExecReload=/bin/kill -HUP $MAINPID
+# SIGTERM to pinout only: it stops the stages in reverse order, each
+# process with its own stop sequence, and destroys the objects. What is
+# still there after TimeoutStopSec is killed by systemd.
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStartSec=120
+TimeoutStopSec=120
+WatchdogSec=30
+# Exit status 1 is a config error and 3 a conflict (an object to create
+# exists already): a restart would not help. 2 is a runtime failure.
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=1 3
+# Instances inherit pinout's limits unless the config sets its own.
+LimitNOFILE=65536
+LimitCORE=infinity
+
+[Install]
+WantedBy=multi-user.target

@@ -486,6 +486,21 @@ module rl_roll {
   ).*
 }
 
+// rl_roll with two operator commands. Every other configuration has
+// MAX_CMDS <= 1, and startCmd needs a slot that a stopCmd has already
+// stopped, so this is the only one in which startCmd can fire.
+module rl_cmds {
+  import reload(
+    GROUPS = Set("a"),
+    MAXC = 3,
+    CFGS = [
+      { objs: Set("q1"), groups: Set("a"), defs: Map("a" -> { ver: 0, uses: Set("q1"), count: 3 }) },
+      { objs: Set("q1"), groups: Set("a"), defs: Map("a" -> { ver: 1, uses: Set("q1"), count: 3 }) },
+    ],
+    BATCH = 1, MIN_READY = 2, MAX_FAULTS = 1, MAX_CMDS = 2,
+  ).*
+}
+
 // rl_two with two faults and an operator command. Larger state space.
 module rl_full {
   import reload(

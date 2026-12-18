@@ -5,4 +5,61 @@ here from the first usable version on.
 
 ## Unreleased
 
+Nothing has been released yet. The interfaces below exist and are not
+frozen; they may change before 1.0.
+
 - Workspace created; libshr pinned at 0.20.0 (`libshr.rev`).
+- **Config** (`format = 1`): `[app]` and its tables, `[vars]`,
+  `[objects.<name>]` (queues and maps), `[[stage]]`, `[process.<name>]`,
+  `[job.<name>]`, `[watch.<name>]`, `[fanout.<name>]`; variables with
+  templates, counters, cycles, lookups, shell results and integer
+  expressions. `pinout schema` prints its JSON Schema.
+- **CLI**: `run`, `check`, `ctl`, `list`, `clean`, `status`, `describe`,
+  `schema`, `map`, and the internal `tee`. Exit codes 0, 1, 2, 3, 4, 5
+  and 64 as in SPECIFICATION §15.1.
+- **Supervision**: stages started in order and stopped in reverse;
+  readiness checks; restart policies with backoff and give-up; critical
+  groups and `min_ready`; stop sequences with escalation; exits detected
+  through pidfds; a manifest of everything created, and `clean` to
+  recover from it.
+- **Control**: text commands on a shared-memory control queue, from the
+  CLI, from processes and from signals, with accepted/done replies:
+  `start`, `stop`, `restart`, `scale`, `reload`, `set`, `status`,
+  `describe`, `loglevel`, `snapshot`, `tap`, `untap`, `tap-output`,
+  `shutdown`, `abort`. Per-group control queues with allow-lists.
+- **Reload**: a changed config is applied group by group with rolling
+  restarts; objects are created and destroyed as the config asks.
+- **Maps and blackboards**: seeding, snapshots, `pinout map` with
+  compare-and-swap and an access guard, `max_runtime`, `max_instances`,
+  finish conditions, fan-out.
+- **Observability**: log to console, file (with rotation), syslog or
+  journald; child output with labels; status and describe documents, text
+  and JSON; object metrics with history; the HTTP endpoint; notifications
+  on a queue; `on_event` hooks.
+- **Host**: daemon mode, pid file, systemd notification and watchdog,
+  jobs, watches, start/ready/exit hooks, rlimits.
+- **Managed processes** (line protocol version 1 on fd 3): handshake,
+  live settings, self-reported readiness, liveness, requested stop,
+  status and metrics; queue taps and output taps.
+- **Validation**: a map `max_size` that is not 0 or a multiple of 4096
+  bytes is an error of `check` (it used to fail when the map was
+  created). New warnings: `group::on_stop_required` for `required =
+  true` on an on_stop action, which has no effect, and
+  `config::not_implemented` for keys that are read and not implemented
+  in this version (`[app.lock]`, a job's `schedule`, `read_only`,
+  `control.approve = true`). With `check --strict` they fail the check.
+- **Reload**: a full reload whose config adds, removes or changes a
+  fan-out is rejected with the reason; it used to be applied without the
+  fan-out change. `reload <group>` is not affected.
+- **Status and describe documents**: a map has `size_bytes`, the extent
+  of its shared memory; an output tap's entry in `taps` has `dropped`,
+  the lines it could not add to its queue, and its `of` is the selector
+  alone; the text form lists the taps.
+- **CLI**: `pinout --version` prints pinout's version and the libshr
+  version it was built against, as `pinout 0.1.0 (libshr 0.20.0)`.
+- **Build**: the cargo features `journald`, `head-age` and `skiplist` of
+  the `pinout` crate are gone; they never had an effect. `p2` is the
+  only feature.
+- Not built yet: skiplist objects, the singleton lock, calendar
+  schedules, approval of commands, reload overlays, the MCP server, a
+  static musl binary.

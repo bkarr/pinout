@@ -55,6 +55,7 @@ impl ExitStatus {
 
     /// The signal that killed the process, if one did.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub const fn signal(self) -> Option<i32> {
         match self {
             Self::Exited(_) => None,
@@ -283,6 +284,7 @@ impl Process {
     /// The child's pid. Once [`Process::exit_status`] is `Some` the number
     /// may belong to another process.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn pid(&self) -> u32 {
         self.fd.get_ref().pid()
     }
@@ -295,6 +297,7 @@ impl Process {
 
     /// A channel that changes to `Some(status)` when the child is reaped.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn subscribe(&self) -> watch::Receiver<Option<ExitStatus>> {
         self.exited.subscribe()
     }

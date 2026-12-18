@@ -14,7 +14,8 @@ use crate::model::{
     Num, ObjectSpec, Ownership, SizeField, Step, StepAction, Supervise, Text, WhenFull,
 };
 use crate::objects::{
-    ObjectKind, ObjectOptions, control_queue_name, group_control_queue_name, physical_name_problem,
+    MAP_SIZE_UNIT, ObjectKind, ObjectOptions, control_queue_name, group_control_queue_name,
+    physical_name_problem,
 };
 use crate::plan::{
     ActionPlan, ActionPlanKind, Collector, LatePlan, LaunchOptions, StepPlan, StepPlanAction,
@@ -762,6 +763,24 @@ pub(super) fn dry_run(app: &App, cx: &Cx<'_>, host: &dyn Host, options: Options)
         let ObjectOptions::Map(m) = &o.options else {
             continue;
         };
+        // libshr sizes a map in whole pages and refuses anything else at
+        // creation (SO-6b): found here, not when the application starts.
+        if m.max_size.checked_rem(MAP_SIZE_UNIT) != Some(0) {
+            if let Some(model) = app.object(o.id) {
+                let at = match &model.spec {
+                    ObjectSpec::Map(spec) => &spec.max_size.at,
+                    _ => &model.at,
+                };
+                cx.report(
+                    "objects::option",
+                    at,
+                    format!(
+                        "max_size is {} bytes: a map's size limit must be 0 (no limit) or a multiple of {MAP_SIZE_UNIT} bytes",
+                        m.max_size
+                    ),
+                );
+            }
+        }
         let used = app
             .groups
             .iter()

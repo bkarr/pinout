@@ -171,9 +171,25 @@ fn main() {
         // What libshr's own makefiles link: 128-bit compare-and-swap may be
         // a call into libatomic; POSIX semaphores, shm_open and
         // clock_gettime live in pthread/rt on older C libraries.
-        println!("cargo:rustc-link-lib=dylib=atomic");
-        println!("cargo:rustc-link-lib=dylib=rt");
-        println!("cargo:rustc-link-lib=dylib=pthread");
+        if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "musl") {
+            // A static build (NF-1a): musl has semaphores, shm_open and
+            // clock_gettime in its libc, and a shared library must not
+            // be named. libatomic has to be a static archive built for
+            // musl; `LIBATOMIC_DIR` says where it is, if not next to
+            // libshr.a.
+            println!("cargo:rerun-if-env-changed=LIBATOMIC_DIR");
+            if let Some(dir) = env::var_os("LIBATOMIC_DIR").filter(|d| !d.is_empty()) {
+                println!(
+                    "cargo:rustc-link-search=native={}",
+                    PathBuf::from(dir).display()
+                );
+            }
+            println!("cargo:rustc-link-lib=static=atomic");
+        } else {
+            println!("cargo:rustc-link-lib=dylib=atomic");
+            println!("cargo:rustc-link-lib=dylib=rt");
+            println!("cargo:rustc-link-lib=dylib=pthread");
+        }
     }
 
     let mut cfgs: Vec<&str> = Vec::new();

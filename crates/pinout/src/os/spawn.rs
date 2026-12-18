@@ -53,6 +53,7 @@ impl Stdio {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Env {
     /// pinout's environment plus these variables.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     Inherit(Vec<(OsString, OsString)>),
     /// Exactly these variables.
     Exact(Vec<(OsString, OsString)>),
@@ -104,6 +105,7 @@ pub struct SpawnSpec {
 impl SpawnSpec {
     /// A spec that runs `argv` with every default: pipes for the three
     /// streams, pinout's environment and working directory.
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn command<I, S>(argv: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -215,6 +217,7 @@ pub enum SpawnError {
 impl SpawnError {
     /// The underlying OS error, if any.
     #[must_use]
+    #[allow(dead_code, reason = "used by tests and by later milestones")]
     pub fn os_error(&self) -> Option<i32> {
         match self {
             Self::Empty => None,
