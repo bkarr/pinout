@@ -1,6 +1,6 @@
 # pinout — Implementation Plan
 
-**Status:** Draft 3 · 2026-12-18
+**Status:** Draft 4 · 2026-12-19
 **Inputs:** [REQUIREMENTS.md](REQUIREMENTS.md) (what), [SPECIFICATION.md](SPECIFICATION.md)
 (exact behaviour), [DESIGN.md](DESIGN.md) (code structure),
 [TESTING.md](TESTING.md) (how each step is verified), [spec/](../spec/) (Quint models).
@@ -9,15 +9,16 @@ This document says **in what order** pinout is built, **what each step
 delivers**, and **when a step is done**. It adds no behaviour: where it
 and the specification disagree, the specification wins.
 
-Draft 3 records where the build stands. Every work package has a
+Draft 3 recorded where the build stands; Draft 4 adds the first CI runs. Every work package has a
 **Status** column, taken from the code and not from intentions: *done*,
 *partly* (with what is missing), *in progress*, or *not done*. Everything
 that is a gap rather than a decision is collected in §16.
 
 In one line: M0 to M6 are built, with the gaps of §16; nothing of M7 is
 built. Every P1 and P2 requirement has a tagged test, and `cargo xtask
-ci` passes on the one x86_64 machine the build has run on. No release has
-been made, CI has never run, and aarch64 has never been built.
+ci` passes in CI on native x86_64 and aarch64 runners, with Rust stable
+and 1.85; a static musl binary is built and the tests pass against musl.
+No release has been made.
 
 The milestones M1 to M7 are those of SPECIFICATION §17. Each is broken
 into work packages (`M3-4` is the fourth package of M3). A work package is
@@ -111,15 +112,14 @@ go, and a gate that already runs.
 | M0-1 | Workspace `Cargo.toml`: four crates plus `xtask` and `tests/testproc`; edition 2024; `rust-version`; `[workspace.lints]` (deny `unsafe_code` by default, allowed per crate; deny `unwrap`/`expect`/`panic` outside tests and init); `clippy.toml` with the disallowed clock calls for `pinout-core` | DESIGN §2, §14.3; NF-2 | Done, except that `clippy.toml` holds only the test allowances: the rule that the core reads no clock is kept by the crate having no such dependency and by review, not by a disallowed-methods list |
 | M0-2 | Pin libshr: record the commit pinout builds against in `libshr.rev`; `cargo xtask libshr` fetches and builds it at that commit into `target/libshr`, and sets `LIBSHR_DIR` | NF-2a | Done |
 | M0-3 | `cargo xtask ci`: fmt, clippy, tests, the Quint small configurations. One command runs the same gate locally and in CI | TESTING §13.1 | Partly: fmt, clippy, `cargo doc` with warnings denied, the tests, the fixed-trace replay, the P1-only build and its tests, two stress runs of the integration suite pinned to one CPU, the performance measurements in a release build, the compile check for the static target, and `trace --require P2`; it passes on the development machine. It does not run the Quint configurations (§16.6), and the soak and chaos runs are a separate `cargo xtask soak` |
-| M0-4 | CI workflow on native x86_64 and aarch64 runners, plus a musl build job | NF-1, NF-8c, NF-1a | Partly: the workflow is written (`.github/workflows/ci.yml`), with both architectures, Rust stable and 1.85, and a musl build. It has never run |
+| M0-4 | CI workflow on native x86_64 and aarch64 runners, plus a musl build job | NF-1, NF-8c, NF-1a | Done: `.github/workflows/ci.yml` runs the gate on `ubuntu-24.04` and `ubuntu-24.04-arm` with Rust stable and 1.85, and builds and tests a static musl binary on Alpine. All five jobs pass (first green run on 2026-12-19, about 7 to 8 minutes each) |
 | M0-5 | `cargo xtask trace` skeleton: reads the requirement tables and the `verifies:` tags, prints the matrix, and can fail on gaps for a given priority | TESTING §3.2 | Done |
 | M0-6 | `CHANGELOG.md`, pull-request template (asks "does this change a modelled protocol?") | TESTING §5.1 | Partly: `CHANGELOG.md` exists; no pull-request template |
 
 **Exit:** `cargo xtask ci` passes on an empty workspace on both
 architectures.
 
-**State:** not met as written: `cargo xtask ci` passes, but only x86_64
-has been run, on a development machine (§16.1).
+**State:** met: `cargo xtask ci` passes in CI on both architectures.
 
 ---
 
@@ -141,8 +141,8 @@ has been run, on a development machine (§16.1).
 **Exit (spec §17):** queue round trip on x86_64 and aarch64 CI. TESTING
 §15: layout tests, sanitizer job, bindgen diff.
 
-**State:** the round trip and the layout tests pass on x86_64. aarch64,
-the sanitizer job and the bindgen diff are open.
+**State:** the round trip and the layout tests pass on x86_64 and aarch64
+in CI. The sanitizer job and the bindgen diff are open.
 
 ---
 
@@ -223,7 +223,7 @@ pass. TESTING §15: core harness, lifecycle conformance (invariants,
 replay, mutant parity), exhaustive exit decision table, IT-01 to IT-03,
 IT-06 to IT-08, IT-10 to IT-16 and IT-34.
 
-**State:** met on x86_64. IT-10 checks the bystander process only where
+**State:** met on x86_64 and aarch64. IT-10 checks the bystander process only where
 the kernel lets the test choose a pid.
 
 ---
@@ -255,9 +255,9 @@ properties, control fuzz target, IT-04, IT-09, IT-17 to IT-20, IT-35,
 performance tests for NF-3 to NF-5, trace matrix with no P1 gaps.
 **Release 0.1.**
 
-**State:** the functions and the scenarios are built and pass on x86_64.
-The trace check with `--require P1` has no gaps. Not released: nothing
-has run on aarch64.
+**State:** the functions and the scenarios are built and pass in CI on
+x86_64 and aarch64. The trace check with `--require P1` has no gaps.
+Not released.
 
 ---
 
@@ -310,7 +310,7 @@ doesn't.
 the seed, snapshot and HTTP fuzz targets, IT-05, IT-21 to IT-23, IT-27 to
 IT-33, and the quotes and board example applications end to end.
 
-**State:** met on x86_64. The reload-diff and seed/snapshot checks are
+**State:** met on x86_64 and aarch64. The reload-diff and seed/snapshot checks are
 unit tests and fuzz targets rather than properties (TESTING §6.1).
 
 ---
@@ -338,15 +338,14 @@ are ready to freeze.
 conformance, managed fuzz target, IT-24 to IT-26, soak and chaos,
 compatibility corpus started. **Release 1.0.**
 
-**State:** met on x86_64, except for what only a second machine can show (§16.1). The protocol, the settings exchange
+**State:** met, in CI on x86_64 and aarch64 (§16.1 has what CI does not cover). The protocol, the settings exchange
 and the tap machines are built in `pinout-core` and held to
 `spec/tap.qnt`; the runtime's part (the channel on fd 3, the tap and
 output-tap effects, the tee supervision) is built; IT-24 (thirteen
 scenarios), IT-25 and IT-26 run it against the real binary, with
 scenarios for output taps, tool groups and group control queues beside
 them. The soak and chaos suites exist and have been run for 300 s each
-(TESTING §10.2, §10.3). No release has been made: 1.0 waits for CI on
-both architectures.
+(TESTING §10.2, §10.3). No release has been made.
 
 ---
 
@@ -373,7 +372,11 @@ built-in ready checks (P-6d), read-only maps (BB-11), skiplists (SO-6c).
 ## 11. What pinout needs from libshr
 
 Checked against libshr **0.20.0** (`libshr.rev`), which provides
-everything pinout asked for.
+everything pinout asked for. The pin is a commit after the `v0.20.0` tag
+(`VERSION` still reads 0.20.0) with two fixes the musl build needed:
+libshr compiles against musl, whose `limits.h` defines `PAGE_SIZE`, and
+the 16-byte compare-and-swap on x86_64 is inlined, where it had been a
+call into libatomic, which on musl takes a lock private to the process.
 
 | Need | Status in libshr 0.20.0 | First needed by |
 |---|---|---|
@@ -416,7 +419,7 @@ Nothing in libshr now holds up 1.0.
 
 | Risk | Early action |
 |---|---|
-| `sh_vec_s` layout or memory ordering on aarch64 | Native aarch64 CI is part of M0, not added later. **Still open:** the workflow exists but has never run |
+| `sh_vec_s` layout or memory ordering on aarch64 | Native aarch64 CI is part of M0, not added later. Done: the gate passes on an aarch64 runner. Memory ordering is exercised only as far as the tests reach (TESTING §9.4) |
 | The pure-core split costs more than it gives | M3-1 and the thin slice prove the event/effect shape on a real process before the core grows |
 | Conformance mapping to the Quint models is hard to keep exact | M3-6 starts as soon as M3-2 and M3-3 exist, on the smallest model configuration, so the mapping shapes the core rather than being fitted afterwards |
 | Spawn and exit races (pid reuse, relaunch before exit) | M3-10 is in the thin slice; IT-10 and IT-11 are written with it |
@@ -432,9 +435,8 @@ These were open in Draft 1. The build proceeds on the recommended answers,
 and each is cheap to change:
 
 1. **CI:** GitHub Actions on `ubuntu-24.04` and `ubuntu-24.04-arm`
-   (`.github/workflows/ci.yml`). It first runs when the repository is
-   pushed to GitHub. Until then, aarch64 is unverified, and
-   `cargo xtask ci` is the gate on the development machine.
+   (`.github/workflows/ci.yml`), plus an Alpine container for the musl
+   build; `cargo xtask ci` is the same gate locally.
 2. **libshr pin:** `libshr.rev` holds the tag and commit. `cargo xtask
    libshr` fetches and builds it. Local builds default to `../libshr`
    through `.cargo/config.toml`.
@@ -444,8 +446,7 @@ and each is cheap to change:
 
 ## 15. First steps
 
-These were the first steps as planned in Draft 1; all are done except the
-last, whose workflow is written and has not run. In order, each one pull
+These were the first steps as planned in Draft 1; all are done. In order, each one pull
 request:
 
 1. M0-1: workspace, lints, empty crates.
@@ -465,26 +466,27 @@ What the build has not done, or does differently from what the documents
 ask, as found in the code at this draft. Decisions that changed the
 specification or the design are recorded in those documents, not here.
 
-### 16.1 Not verified anywhere but one machine
+### 16.1 Platforms and CI
 
-1. **CI has never run.** The workflow is defined, but the repository has
-   no remote. Every result in these documents comes from one x86_64
-   development machine, where `cargo xtask ci` is the gate and passes.
-2. **aarch64 has never been built or tested** (NF-1, NF-8c). The
-   `sh_vec_s` layout tests that carry the NF-8c tag have only ever run on
-   x86_64.
-3. **There is no static musl binary** (NF-1a). The Rust sources compile
-   for `x86_64-unknown-linux-musl` (`cargo check`, a step of the gate),
-   but this machine has no musl C toolchain, libshr has not been built
-   for musl, and nothing has been linked or run. NF-1a is compile-checked
-   only.
-4. **The minimum Rust version, 1.85, is untested** (NF-2): the build has
-   only used a newer toolchain.
+1. **CI covers few environments.** It runs on GitHub's hosted Ubuntu
+   24.04 runners, x86_64 and aarch64, and in an Alpine container; the
+   development machine is WSL2. There is no kernel or distribution
+   matrix, and nothing runs on a schedule.
+2. **aarch64 is tested by the gate only** (NF-1, NF-8c). The gate,
+   integration tests and layout tests included, passes on a native
+   aarch64 runner. The soak and chaos runs, and the repeated tap and
+   fan-out runs of TESTING §9.4, have not been run there.
+3. **The static musl binary is x86_64 only** (NF-1a). CI builds it on
+   Alpine, checks that it is statically linked and runs, and runs the
+   whole test suite against musl (a debug build, as the gate does). There
+   is no aarch64 musl build, and no binary is published.
+4. **Rust 1.85 is tested** (NF-2): the gate passes with it in CI, on both
+   architectures. Clippy on the newest stable can still flag new lints at
+   any time and fail the gate.
 5. **Some tags are thin.** The test tagged NF-1 asserts the platform it
-   runs on (Linux, x86_64 or aarch64, kernel 5.3 or later), which here is
-   x86_64 only. The test tagged NF-1a is the compile check of item 3.
-   Both count in `cargo xtask trace`, and neither shows what the
-   requirement asks on a second platform.
+   runs on, now x86_64 and aarch64. The test tagged NF-1a is still the
+   compile check in the gate; the static binary itself is checked by the
+   CI job, which no tag points to.
 
 ### 16.2 libshr bindings
 

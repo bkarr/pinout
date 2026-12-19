@@ -119,11 +119,11 @@ without a tagged test fails the gate. The state at this draft:
 
 Some of these tags are thin, because the requirement is about the
 project as a whole. The test tagged NF-1 asserts the platform it runs on
-(Linux, x86_64 or aarch64, kernel 5.3 or later), which so far has been
-x86_64 only. The test tagged NF-1a checks that the sources compile for
-the static musl target; no static binary has been linked or run. The
-tests tagged NF-8c are the layout tests that matter on aarch64, where
-they have never run. A tag says that a test exists, not that the
+(Linux, x86_64 or aarch64, kernel 5.3 or later), which CI runs on both.
+The test tagged NF-1a checks that the sources compile for the static
+musl target; the static binary itself is built, checked and tested by
+the CI `musl` job, which no tag points to. The tests tagged NF-8c are the
+layout tests that matter on aarch64, where CI runs them. A tag says that a test exists, not that the
 requirement holds on every platform (PLAN.md §16.1).
 
 **Planned, not built:** writing the matrix and an orphan list to files
@@ -637,8 +637,7 @@ None of these jobs exists yet; all are planned.
 libshr's own lock-free correctness is libshr's to verify, with its own
 models and harnesses. pinout's part is to run every test, integration ones
 included, natively on aarch64 (NF-8c). The CI workflow has an aarch64
-runner for that, but the workflow has not run yet (§13.1), so **nothing
-has been run on aarch64 so far**. Repeating the tap and fan-out tests
+runner for that, and the gate passes there (§13.1). Repeating the tap and fan-out tests
 under load (IT-25, IT-27) 100 times nightly on aarch64 is planned.
 
 ---
@@ -819,12 +818,13 @@ each, in whatever build it was given.
 pull requests, in a matrix of native `ubuntu-24.04` (x86_64) and
 `ubuntu-24.04-arm` (aarch64) runners with stable Rust and with 1.85, the
 declared minimum, after building libshr at the pinned revision with
-`cargo xtask libshr`. A second job builds a release binary for
-`x86_64-unknown-linux-musl`.
+`cargo xtask libshr`. A second job, in an Alpine container (whose gcc
+has a libatomic built for musl), builds a release binary, checks that it
+is statically linked and runs, and runs `cargo test --workspace`.
 
-**The workflow has never run**: the repository has no remote yet. Until
-it does, the gate has only been run on one x86_64 development machine,
-and aarch64, musl and Rust 1.85 are unverified.
+All five jobs pass; each takes about 7 to 8 minutes, most of it the
+stress runs. GitHub-hosted Ubuntu 24.04 and Alpine are the only
+environments CI covers (PLAN.md §16.1).
 
 **Planned pipelines.** Everything below that is not in the list above is
 planned:

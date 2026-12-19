@@ -11,9 +11,9 @@ start, check, stop and restart them.
 > **Status: in development, not released.** Everything needed for a first
 > usable version is built (all P1 requirements), and so is what 1.0 needs
 > (P2): maps, reload, status, notifications, the blackboard features,
-> managed processes and taps, all tested end to end. Still missing for
-> 1.0: a second machine. So far pinout has been built and tested on one x86_64 Linux machine only:
-> aarch64, the musl build and CI have not run yet. See [Roadmap](#roadmap),
+> managed processes and taps, all tested end to end. CI runs the gate on
+> x86_64 and aarch64 with Rust stable and 1.85, and builds and tests a
+> static musl binary. No version has been released. See [Roadmap](#roadmap),
 > and the list of known deviations and open items in
 > [docs/PLAN.md](docs/PLAN.md).
 
@@ -204,11 +204,11 @@ tests, and traces drawn from the models are replayed against it.
 
 ## Requirements
 
-- Linux on x86_64 or aarch64, kernel 5.3 or later. (aarch64 is a target;
-  it has not been built or tested yet.)
+- Linux on x86_64 or aarch64, kernel 5.3 or later.
 - libshr 0.20.0, linked statically (`pinout --version` prints the
-  version it was built against). A fully static musl binary is not
-  offered yet.
+  version it was built against). A fully static binary can be built
+  against musl on x86_64 (see the `musl` job in
+  `.github/workflows/ci.yml`); none is published yet.
 - Rust 1.85 or later (stable, 2024 edition) to build.
 
 ## Roadmap
@@ -223,9 +223,8 @@ tests, and traces drawn from the models are replayed against it.
 | M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs |
 | M7 | MCP server, overlays, and other P3 items | Not built; the P3 config keys that are already read give a warning that they have no effect |
 
-Every P1 and P2 requirement has a tagged test, and the gate passes, on
-one x86_64 machine: CI has never run, and aarch64 has never been built.
-No version has been released. [docs/PLAN.md](docs/PLAN.md) has the status
+Every P1 and P2 requirement has a tagged test, and the gate passes in CI
+on x86_64 and aarch64. No version has been released. [docs/PLAN.md](docs/PLAN.md) has the status
 of every work package and, in its §16, what is still open.
 
 ## License

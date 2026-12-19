@@ -1959,7 +1959,7 @@ as built; [PLAN.md](PLAN.md) tracks the open items.
 
 | Risk | Mitigation |
 |---|---|
-| `sh_vec_s` layout or memory-ordering differences on aarch64 | A layout test per target; the CI workflow runs the gate on a native aarch64 runner (NF-8c). Until that workflow has run, aarch64 is untested. |
+| `sh_vec_s` layout or memory-ordering differences on aarch64 | A layout test per target; the CI workflow runs the gate on a native aarch64 runner (NF-8c), where it passes. |
 | Hand-written FFI declarations drift from the libshr headers | `libshr.rev` pins the revision; `build.rs` checks required symbols and detects optional ones. There is no automatic comparison with the headers (§3). |
 | Conformance mapping drifts from the models | Mutation parity (§15.3) fails when the mapping loses power; pinned traces cover paths the random set misses. |
 | Guided traces miss a region of a model | Fresh-seed runs (`cargo xtask replay --fresh`); every survivor among the mutants is investigated, which is how the pinned traces came about. |
