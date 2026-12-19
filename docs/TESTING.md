@@ -790,15 +790,20 @@ request that lowers coverage of `pinout-core` must say why.
 5. the fixed-trace replay on its own (`cargo xtask replay`, §5.2);
 6. `cargo build -p pinout --no-default-features` (the P1-only build) and
    `cargo test -p pinout --no-default-features`;
-7. the performance measurements of §11, in a release build, one at a
+7. the stress runs: the integration suite run again, twice, pinned to one
+   CPU with `taskset`, its tests still in parallel, so that the tests,
+   pinout and the processes it supervises contend for that CPU and
+   timing races show. `PINOUT_STRESS_RUNS` sets the number of runs (0
+   skips them). Without `taskset` the runs are not pinned, and the gate
+   says so;
+8. the performance measurements of §11, in a release build, one at a
    time;
-8. the compile check of the sources for the static musl target (NF-1a),
+9. the compile check of the sources for the static musl target (NF-1a),
    which skips itself where that Rust target is not installed;
-9. `cargo xtask trace --require P2` (§3.2).
+10. `cargo xtask trace --require P2` (§3.2).
 
-On the development machine the whole gate takes 1 min 40 s with a warm
-build cache, and about two and a half minutes after a change that
-rebuilds the workspace.
+On the development machine the whole gate takes about four and a half
+minutes with a warm build cache, three of them the stress runs.
 
 The `#[ignore]`d tests are run by name, each where it belongs: the
 performance measurements and the compile check by the gate, the soak and

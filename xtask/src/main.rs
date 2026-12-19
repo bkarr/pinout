@@ -2,9 +2,11 @@
 //!
 //! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
 //!   clippy, documentation, the tests, the fixed-trace replay, the P1-only
-//!   build and its tests, the performance measurements in a release
-//!   build, the compile check for the static target, and
-//!   `trace --require P2`.
+//!   build and its tests, the integration suite again on one CPU (the
+//!   stress runs), the performance measurements in a release build, the
+//!   compile check for the static target, and `trace --require P2`.
+//!   `PINOUT_STRESS_RUNS` sets how many stress runs there are (default 2;
+//!   0 skips them).
 //! - `trace` prints the requirement/test matrix (TESTING 3.2);
 //!   `--require P1` fails when a requirement of that priority
 //!   (or a more important one) has no test. A `verifies:` tag that names
@@ -145,6 +147,7 @@ fn ci(root: &Path) -> Result<(), String> {
             &["test", "-p", "pinout", "--no-default-features"],
         ),
     )?;
+    step("stress runs", stress(root))?;
     // The performance bounds (NF-3, NF-5) hold for a release build, one
     // measurement at a time.
     step(
@@ -191,6 +194,62 @@ fn ci(root: &Path) -> Result<(), String> {
         "traceability",
         trace(root, &["--require".into(), "P2".into(), "--missing".into()]),
     )
+}
+
+/// The integration suite again, its tests in parallel on one CPU, so that
+/// processes, pinout and the tests contend for it and timing races show
+/// (TESTING 13.1). `PINOUT_STRESS_RUNS` sets the number of runs.
+fn stress(root: &Path) -> Result<(), String> {
+    let runs = match env::var("PINOUT_STRESS_RUNS") {
+        Ok(s) if !s.trim().is_empty() => s
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| format!("PINOUT_STRESS_RUNS: `{s}` is not a number"))?,
+        _ => 2,
+    };
+    let test = ["cargo", "test", "-p", "pinout", "--test", "it"];
+    let cpu = first_allowed_cpu();
+    let pinned = cpu.as_ref().is_some_and(|c| {
+        Command::new("taskset")
+            .args(["-c", c, "true"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    });
+    if runs > 0 && !pinned {
+        eprintln!(
+            "==> stress runs: `taskset` is not available; the runs are not pinned to one CPU"
+        );
+    }
+    for n in 1..=runs {
+        eprintln!("==> stress run {n} of {runs}");
+        let result = match (&cpu, pinned) {
+            (Some(c), true) => {
+                let mut args = vec!["-c", c.as_str()];
+                args.extend(test);
+                run(root, "taskset", &args)
+            }
+            _ => run(root, test[0], &test[1..]),
+        };
+        result.map_err(|e| format!("stress run {n} of {runs}: {e}"))?;
+    }
+    Ok(())
+}
+
+/// The first CPU this process may run on, from `Cpus_allowed_list`: CPU 0
+/// may not be among them in a container.
+fn first_allowed_cpu() -> Option<String> {
+    let status = fs::read_to_string("/proc/self/status").ok()?;
+    let list = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Cpus_allowed_list:"))?;
+    let first: String = list
+        .trim()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (!first.is_empty()).then_some(first)
 }
 
 /// The soak and chaos runs (TESTING 10.2, 10.3) against a release build:
