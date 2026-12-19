@@ -391,7 +391,7 @@ grace_min = "400ms"
     let (term, r3) = run.wait_after(step2 + 1, "terminate", |r| msg(r) == "stop step: terminate");
     let (forced, r4) = run.wait_after(term + 1, "SIGKILL", |r| msg(r).contains("sending SIGKILL"));
     let (_, exit) = run.wait_after(forced, "exit", |r| msg(r).starts_with("exited:"));
-    assert_eq!(msg(&exit), "exited: signal 9");
+    assert_eq!(msg(&exit), "exited: signal 9 (SIGKILL)");
     run.wait_inst(mark, "a", 0, "stopped");
     // Each step waited for the exit first (P-8a) …
     assert!(ts_millis(&r2) - ts_millis(&r1) >= 145);

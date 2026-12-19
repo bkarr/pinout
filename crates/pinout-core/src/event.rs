@@ -152,15 +152,74 @@ impl ExitStatus {
     }
 }
 
+/// The names of the standard Linux signals, 1 to 31, numbered as on
+/// x86_64 and aarch64, which number them alike. The real-time signals
+/// above them have no fixed names (the C library reserves some of them).
+const SIGNAL_NAMES: [&str; 31] = [
+    "SIGHUP",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGILL",
+    "SIGTRAP",
+    "SIGABRT",
+    "SIGBUS",
+    "SIGFPE",
+    "SIGKILL",
+    "SIGUSR1",
+    "SIGSEGV",
+    "SIGUSR2",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGTERM",
+    "SIGSTKFLT",
+    "SIGCHLD",
+    "SIGCONT",
+    "SIGSTOP",
+    "SIGTSTP",
+    "SIGTTIN",
+    "SIGTTOU",
+    "SIGURG",
+    "SIGXCPU",
+    "SIGXFSZ",
+    "SIGVTALRM",
+    "SIGPROF",
+    "SIGWINCH",
+    "SIGIO",
+    "SIGPWR",
+    "SIGSYS",
+];
+
+/// The name of signal `n`, such as `SIGSEGV`, if it is a standard one.
+#[must_use]
+pub fn signal_name(n: i32) -> Option<&'static str> {
+    usize::try_from(n)
+        .ok()
+        .and_then(|i| i.checked_sub(1))
+        .and_then(|i| SIGNAL_NAMES.get(i))
+        .copied()
+}
+
+/// How a death by signal is written: `signal 11 (SIGSEGV)`,
+/// `signal 11 (SIGSEGV, core dumped)`, `signal 40` (spec §12.5).
+///
+/// # Errors
+///
+/// When the formatter does.
+pub fn write_signal(f: &mut std::fmt::Formatter<'_>, signal: i32, core: bool) -> std::fmt::Result {
+    write!(f, "signal {signal}")?;
+    match (signal_name(signal), core) {
+        (Some(name), false) => write!(f, " ({name})"),
+        (Some(name), true) => write!(f, " ({name}, core dumped)"),
+        (None, false) => Ok(()),
+        (None, true) => write!(f, " (core dumped)"),
+    }
+}
+
 impl std::fmt::Display for ExitStatus {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
+        match *self {
             Self::Code(c) => write!(f, "exit status {c}"),
-            Self::Signal {
-                signal,
-                core: false,
-            } => write!(f, "signal {signal}"),
-            Self::Signal { signal, core: true } => write!(f, "signal {signal} (core dumped)"),
+            Self::Signal { signal, core } => write_signal(f, signal, core),
         }
     }
 }
@@ -877,4 +936,53 @@ pub enum Effect {
         /// The tap.
         tap: u64,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExitStatus, signal_name};
+
+    /// verifies: O-5; spec: §12.5
+    ///
+    /// A death by signal is written with the number and the name; a
+    /// real-time signal has no name and keeps its number alone.
+    #[test]
+    fn exit_status_names_the_signal() {
+        let text = |status: ExitStatus| status.to_string();
+        assert_eq!(text(ExitStatus::Code(3)), "exit status 3");
+        assert_eq!(
+            text(ExitStatus::Signal {
+                signal: 15,
+                core: false
+            }),
+            "signal 15 (SIGTERM)"
+        );
+        assert_eq!(
+            text(ExitStatus::Signal {
+                signal: 11,
+                core: true
+            }),
+            "signal 11 (SIGSEGV, core dumped)"
+        );
+        assert_eq!(
+            text(ExitStatus::Signal {
+                signal: 40,
+                core: false
+            }),
+            "signal 40"
+        );
+        assert_eq!(
+            text(ExitStatus::Signal {
+                signal: 40,
+                core: true
+            }),
+            "signal 40 (core dumped)"
+        );
+        assert_eq!(signal_name(1), Some("SIGHUP"));
+        assert_eq!(signal_name(9), Some("SIGKILL"));
+        assert_eq!(signal_name(31), Some("SIGSYS"));
+        assert_eq!(signal_name(0), None);
+        assert_eq!(signal_name(32), None);
+        assert_eq!(signal_name(-1), None);
+    }
 }

@@ -375,7 +375,7 @@ fn a_crash_is_logged_and_restarted_with_doubling_backoff() {
         let _ = expect!(h, Effect::Launch { plan, .. } if plan.pre_check.is_some());
     }
     assert_eq!(delays, [1, 2, 4, 8, 10, 10]);
-    assert!(h.logged("exited: signal 11 (core dumped)"));
+    assert!(h.logged("exited: signal 11 (SIGSEGV, core dumped)"));
 }
 
 /// verifies: S-4; spec: §7.6

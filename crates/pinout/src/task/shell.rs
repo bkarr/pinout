@@ -108,7 +108,7 @@ impl ShellResult {
         self.code() == Some(expect)
     }
 
-    /// `exit status 3`, `killed by signal 9`, `timed out`.
+    /// `exit status 3`, `killed by signal 9 (SIGKILL)`, `timed out`.
     #[must_use]
     pub fn describe(&self) -> String {
         match self.end {
@@ -355,7 +355,7 @@ mod tests {
 
         let r = run(&sh("kill -TERM $$", TIMEOUT)).await.unwrap();
         assert_eq!(r.code(), None);
-        assert_eq!(r.describe(), "killed by signal 15");
+        assert_eq!(r.describe(), "killed by signal 15 (SIGTERM)");
     }
 
     /// verifies: P-5, H-4; spec: §7.3

@@ -70,12 +70,11 @@ impl fmt::Display for ExitStatus {
             Self::Exited(c) => write!(f, "exit status {c}"),
             Self::Signaled {
                 signal,
-                core_dumped: false,
-            } => write!(f, "killed by signal {signal}"),
-            Self::Signaled {
-                signal,
-                core_dumped: true,
-            } => write!(f, "killed by signal {signal} (core dumped)"),
+                core_dumped,
+            } => {
+                f.write_str("killed by ")?;
+                pinout_core::event::write_signal(f, *signal, *core_dumped)
+            }
         }
     }
 }
@@ -378,6 +377,51 @@ mod tests {
     use super::*;
     use crate::os::spawn::{SpawnSpec, Stdio, spawn};
     use crate::testutil::{self, TIMEOUT};
+
+    /// verifies: O-5; spec: §12.5
+    ///
+    /// The core's signal names match the C library's numbers on this
+    /// platform.
+    #[test]
+    fn signal_names_match_the_platform() {
+        let signals = [
+            (libc::SIGHUP, "SIGHUP"),
+            (libc::SIGINT, "SIGINT"),
+            (libc::SIGQUIT, "SIGQUIT"),
+            (libc::SIGILL, "SIGILL"),
+            (libc::SIGTRAP, "SIGTRAP"),
+            (libc::SIGABRT, "SIGABRT"),
+            (libc::SIGBUS, "SIGBUS"),
+            (libc::SIGFPE, "SIGFPE"),
+            (libc::SIGKILL, "SIGKILL"),
+            (libc::SIGUSR1, "SIGUSR1"),
+            (libc::SIGSEGV, "SIGSEGV"),
+            (libc::SIGUSR2, "SIGUSR2"),
+            (libc::SIGPIPE, "SIGPIPE"),
+            (libc::SIGALRM, "SIGALRM"),
+            (libc::SIGTERM, "SIGTERM"),
+            (libc::SIGSTKFLT, "SIGSTKFLT"),
+            (libc::SIGCHLD, "SIGCHLD"),
+            (libc::SIGCONT, "SIGCONT"),
+            (libc::SIGSTOP, "SIGSTOP"),
+            (libc::SIGTSTP, "SIGTSTP"),
+            (libc::SIGTTIN, "SIGTTIN"),
+            (libc::SIGTTOU, "SIGTTOU"),
+            (libc::SIGURG, "SIGURG"),
+            (libc::SIGXCPU, "SIGXCPU"),
+            (libc::SIGXFSZ, "SIGXFSZ"),
+            (libc::SIGVTALRM, "SIGVTALRM"),
+            (libc::SIGPROF, "SIGPROF"),
+            (libc::SIGWINCH, "SIGWINCH"),
+            (libc::SIGIO, "SIGIO"),
+            (libc::SIGPWR, "SIGPWR"),
+            (libc::SIGSYS, "SIGSYS"),
+        ];
+        for (number, name) in signals {
+            assert_eq!(pinout_core::event::signal_name(number), Some(name));
+        }
+        assert_eq!(pinout_core::event::signal_name(libc::SIGRTMIN()), None);
+    }
 
     fn sleeper() -> Process {
         let s = spawn(SpawnSpec::command(["/bin/sleep", "600"])).unwrap();

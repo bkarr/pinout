@@ -554,8 +554,9 @@ specification or the design are recorded in those documents, not here.
     isolation BB-10 asks for (§11); the config reference is
     `cargo xtask gen-reference`, which is not yet published as a
     document.
-19. **`last_exit` gives the signal as a number**: `signal 11 (core
-    dumped)`, where the specification's example shows a signal name.
+19. ~~**`last_exit` gives the signal as a number**~~: resolved; it gives
+    the number and the name, `signal 11 (SIGSEGV, core dumped)`
+    (SPECIFICATION §12.5).
 20. **No `--help` snapshots and no published schema for the status and
     describe documents** (TESTING §8.4). The documents are pinned by the
     compatibility corpus and by snapshot tests only.

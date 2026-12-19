@@ -2176,7 +2176,7 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
       {"name": "server", "critical": {"min_ready": 16}, "instances": 32, "ready": 32,
        "slots": [
          {"index": 3, "state": "ready", "pid": 48390, "generation": 2, "uptime_s": 610,
-          "restarts": 1, "last_exit": "signal 11 (core dumped)",
+          "restarts": 1, "last_exit": "signal 11 (SIGSEGV, core dumped)",
           "vars": {"port": 29003, "id": 4}, "status": null, "metrics": {}}
        ]}
     ]}
@@ -2199,8 +2199,10 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
 
 `app.state` is `starting`, `running`, `stopping` or `exited`; `degraded` is
 a separate flag. A slot's `state` is one of the displayed states of §7.1.
-`last_exit` is text: `exit status 3`, `signal 11`, or
-`signal 11 (core dumped)` (the signal by number). An object that could not
+`last_exit` is text: `exit status 3`, `signal 15 (SIGTERM)`, or
+`signal 11 (SIGSEGV, core dumped)`: the signal's number, then its name.
+A real-time signal, which has no fixed name, is given by number only
+(`signal 40`). An object that could not
 be sampled has `null` metrics; `size_bytes` is present for maps only
 (§12.3). `taps` and `fanout_drops` are left out when empty;
 `fanout_drops` has one entry per fan-out output that has dropped a copy.

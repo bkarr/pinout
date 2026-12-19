@@ -71,7 +71,7 @@ expression: pretty(&doc.to_json())
               "generation": 2,
               "uptime_s": 9,
               "restarts": 1,
-              "last_exit": "signal 11 (core dumped)",
+              "last_exit": "signal 11 (SIGSEGV, core dumped)",
               "vars": {
                 "port": 29000
               },

@@ -15,7 +15,7 @@ stage base: started
       env PINOUT_INDEX=0
 stage workers: started
   handler: 2/2 ready, min_ready 1
-    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (core dumped)
+    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (SIGSEGV, core dumped)
       vars: port=29000
       argv: /bin/handler --port 29000 --board board_4242
       working_dir: /srv/handler

@@ -9,7 +9,7 @@ stage base: started
     #0 ready pid 1001 up 10m10s
 stage workers: started
   handler: 2/2 ready, min_ready 1
-    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (core dumped)
+    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (SIGSEGV, core dumped)
       vars: port=29000
     #1 ready pid 1003 up 10m10s status: warming up
       vars: port=29001
