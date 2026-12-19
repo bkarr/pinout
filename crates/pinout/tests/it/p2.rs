@@ -36,8 +36,12 @@ pub fn group_slots(doc: &Value, group: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The status document, by the control command; valid against its
+/// schema (spec §12.5).
 pub fn status(run: &Run) -> Value {
-    json_of(&run.ctl_ok(&["status"]))
+    let doc = json_of(&run.ctl_ok(&["status"]));
+    crate::harness::assert_document_valid(pinout_core::docschema::Document::Status, &doc);
+    doc
 }
 
 /// verifies: P-9, P-9a, P-9b; spec: §7.7

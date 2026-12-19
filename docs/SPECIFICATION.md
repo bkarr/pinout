@@ -361,8 +361,8 @@ These refine the terms of REQUIREMENTS §1.3 for this document.
   an error (`unknown key`), as is a wrong type or a missing required key.
   All of them are collected, not just the first (CFG-2a).
 - **One key table.** Every table and key of the format is also listed in
-  one static table in the core (`schema.rs`). `pinout schema` prints the
-  JSON Schema generated from it (CFG-8), and `cargo xtask gen-reference`
+  one static table in the core (`schema.rs`). `pinout schema` (or
+  `pinout schema config`) prints the JSON Schema generated from it (CFG-8), and `cargo xtask gen-reference`
   prints the config reference. A test holds the table against the
   validator in both directions, so they cannot drift apart.
 - **Names.** Group, stage, job, watch and fan-out names match
@@ -2233,6 +2233,18 @@ options, and a `graph` array of `{"from": "reader", "object": "query_q",
 template use, with direction unknown, have `"declared": false` and no
 `from` or `to`.
 
+**Schemas.** `pinout schema status` and `pinout schema describe` print a
+JSON Schema (draft 7) of each document, built in the core
+(`docschema.rs`). Each member is listed with its type, whether it is
+always there, its values where they are a fixed set (the states, phases,
+object kinds and ownerships above), and a description. Members a schema
+does not list are allowed: a later release of format version 1 may add
+members, but never removes one or changes its type (X-4). A consumer that
+must refuse what it does not know checks `v`. The tests hold every
+document pinout writes to a strict form of the same schemas, which
+refuses unlisted members, so the schemas cannot fall behind the
+documents.
+
 ### 12.6 Output taps (I-4)
 
 `tap-output <selector>` creates a run-time queue (SO-5) and copies every
@@ -2387,7 +2399,7 @@ pinout list     [--json]
 pinout clean    <target> [--force]
 pinout status   <target> [--json]                                (P2)
 pinout describe <target> [--json] [--history]                    (P2)
-pinout schema                                                    (P2)
+pinout schema   [config | status | describe]                     (P2)
 pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
                                            [--stdin | --file <path>]   (P2, 11.3)
 pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>]   (P2, internal)

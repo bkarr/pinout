@@ -1,0 +1,19 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Describe a running application: groups, objects and wiring
+
+Usage: pinout describe [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>  `<app_id>` or `<app_id>:<pid>`
+
+Options:
+      --json     Print JSON
+      --history  Include the recent samples of each object's metrics
+  -h, --help     Print help
+  -V, --version  Print version
+
+Exit status: 0 on success; 4 if the target was not found or is ambiguous;
+5 if the application refused; 2 if no answer came in time.

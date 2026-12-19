@@ -23,6 +23,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "time", "net", "sync", "io-util"] }
 
 [dev-dependencies]
+insta = "1"
+jsonschema = { version = "0.66", default-features = false }
 tempfile = "3"
 shr = { path = "../shr", version = "0.1.0", features = ["testing"] }
 tokio = { version = "1", features = ["test-util"] }

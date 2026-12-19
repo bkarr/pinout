@@ -564,6 +564,8 @@ name = "pinout"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "insta",
+ "jsonschema",
  "libc",
  "pinout-core",
  "serde_json",

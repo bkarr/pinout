@@ -348,7 +348,7 @@ RFC 2119. Each requirement also has a priority:
 | CLI-1c | P1 | `pinout list`: show every application instance on the host, found from `/dev/shm` (SO-3a), with its id, pid, whether it's alive, and its uptime. |
 | CLI-1d | P1 | `pinout clean <target>`: for an instance whose pinout has died, stop its surviving processes (P-15a) and destroy its objects. It MUST refuse a live instance, unless `--force` is given. |
 | CLI-1e | P2 | `pinout status <target> [--json]`: show status (O-5). |
-| CLI-1f | P2 | `pinout schema`: print the config JSON Schema (CFG-8). |
+| CLI-1f | P2 | `pinout schema`: print the config JSON Schema (CFG-8), and with `status` or `describe` the JSON Schema of that document (O-5). |
 | CLI-1g | P1 | A **target** is an application id. If several instances of that application are running, the CLI MUST list them and require `<app_id>:<pid>` instead of guessing. |
 | CLI-1h | P2 | `ctl` MUST wait for the command's outcome and print it (e.g. "restarted sicstus #3, pid 48211 → 48390"), with `--no-wait` to return at once. Its exit status MUST reflect success or failure. |
 | CLI-2 | P1 | `check` MUST run every validation that needs no side effects: syntax and types, names, undefined variables, dependency cycles, values in range, working directories and executables, imported objects existing and exported objects not existing. It MUST NOT create objects, start processes or run shell commands. |

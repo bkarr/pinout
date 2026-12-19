@@ -10,6 +10,8 @@
     reason = "test code: a failed assumption should fail the test"
 )]
 
+mod common;
+
 use std::collections::VecDeque;
 use std::time::Duration;
 
@@ -906,9 +908,12 @@ proptest! {
         for s in &steps {
             apply(&mut h, CONFIGS[config], s);
         }
+        documents_match_their_schemas(&h)?;
         // Liveness: from here, with a cooperative world, a shutdown ends.
         h.respond = pinout_core::testing::Responders::default();
         h.command("shutdown");
+        h.advance(Duration::from_millis(1500));
+        documents_match_their_schemas(&h)?;
         h.advance(Duration::from_secs(4000));
         prop_assert!(
             h.exit_code().is_some(),
@@ -937,6 +942,26 @@ proptest! {
             prop_assert!(!late, "a launch after shutdown began");
         }
     }
+}
+
+/// The status and describe documents, wherever the run is, are valid
+/// against the strict form of their schemas (spec §12.5): every state,
+/// phase and member they show is one the schemas list.
+fn documents_match_their_schemas(h: &Harness) -> Result<(), TestCaseError> {
+    use pinout_core::docschema::Document;
+    use pinout_core::status::RuntimeInput;
+    let input = RuntimeInput::default();
+    for (kind, doc) in [
+        (Document::Status, h.core.status(h.now(), 1, &input)),
+        (
+            Document::Describe,
+            h.core.describe(h.now(), 1, true, &input),
+        ),
+    ] {
+        let errors = common::document_errors(kind, &doc.to_json());
+        prop_assert!(errors.is_empty(), "{} document: {errors:#?}", kind.name());
+    }
+    Ok(())
 }
 
 /// verifies: MP-9, MP-9a; spec: §10.7

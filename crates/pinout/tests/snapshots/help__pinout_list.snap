@@ -1,0 +1,12 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+List running application instances
+
+Usage: pinout list [OPTIONS]
+
+Options:
+      --json     Print JSON
+  -h, --help     Print help
+  -V, --version  Print version

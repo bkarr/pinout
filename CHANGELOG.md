@@ -66,6 +66,9 @@ frozen; they may change before 1.0.
   name after its number, `signal 15 (SIGTERM)` and
   `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
   `signal 11 (core dumped)`. A real-time signal keeps its number alone.
+- **CLI**: `pinout schema status` and `pinout schema describe` print the
+  JSON Schemas of the status and describe documents; `pinout schema`
+  alone, or `pinout schema config`, prints the config's as before.
 - **Config**: a managed group's `settings` take numbers and booleans as
   well as strings (`batch = 50`), sent as the text they read as; they
   used to be refused. `pinout schema` says so.

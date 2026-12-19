@@ -1,0 +1,24 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Copy items from one queue to others (internal: pinout runs it for taps and fan-outs)
+
+Usage: pinout tee [OPTIONS] --from <FROM>
+
+Options:
+      --from <FROM>    Source queue (physical name)
+      --to <TO>        Output that applies back-pressure
+      --copy <COPY>    Output that drops items when full
+      --drain <DRAIN>  After SIGTERM, forward what is left in the source for at most this long
+  -h, --help           Print help
+  -V, --version        Print version
+
+Queues are given by their physical names; at least one --to or --copy is
+needed. Reports go to standard output, one per line: `drops <queue>=<n> ...`
+(at most once a second, when a count changed) and `idle` (nothing in hand
+and the source empty). SIGTERM ends it once the item in hand has been
+forwarded.
+
+Exit status: 0 after SIGTERM; 2 if a queue cannot be opened or read; 64 for
+a usage error.

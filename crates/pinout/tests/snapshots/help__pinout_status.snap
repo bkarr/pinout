@@ -1,0 +1,18 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Show the status of a running application
+
+Usage: pinout status [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>  `<app_id>` or `<app_id>:<pid>`
+
+Options:
+      --json     Print JSON
+  -h, --help     Print help
+  -V, --version  Print version
+
+Exit status: 0 on success; 4 if the target was not found or is ambiguous;
+5 if the application refused; 2 if no answer came in time.

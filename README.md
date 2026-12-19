@@ -162,7 +162,9 @@ with `kill -9`, `pinout clean quotes` stops what it left running and
 removes its shared objects. `examples/board/` is a blackboard application
 with a seeded map and shell-script agents, and `examples/systemd/` has
 unit files. `pinout --help` and `pinout <command> --help` describe every
-command, and `pinout schema` prints the JSON Schema of the config.
+command, and `pinout schema` prints the JSON Schema of the config
+(`pinout schema status` and `pinout schema describe`: of the status and
+describe documents).
 
 To run the tests: `cargo test --workspace` (they use real processes and
 `/dev/shm`, and need `quint` only for regenerating model traces).

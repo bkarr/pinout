@@ -9,8 +9,13 @@
     reason = "test code: a failed assumption should fail the test"
 )]
 
+mod common;
+
 use std::collections::BTreeMap;
 use std::time::Duration;
+
+use common::assert_document_valid;
+use pinout_core::docschema::Document;
 
 use pinout_core::control::Reply;
 use pinout_core::event::{AppDisplay, CheckOutcome, Effect, Event, ExitStatus, Sig};
@@ -133,6 +138,7 @@ fn pretty(v: &serde_json::Value) -> String {
 fn the_status_document() {
     let h = lived_in();
     let doc = h.core.status(h.now(), 48121, &input());
+    assert_document_valid(Document::Status, &doc.to_json());
     insta::assert_snapshot!("status_json", pretty(&doc.to_json()));
     insta::assert_snapshot!("status_text", doc.to_text());
 }
@@ -158,10 +164,14 @@ fn fan_out_drops_are_shown_in_status() {
         fanout_drops: vec![drops("events", "slow_q", 7), drops("events", "fast_q", 0)],
         ..input()
     };
-    for doc in [
-        h.core.status(h.now(), 48121, &with),
-        h.core.describe(h.now(), 48121, false, &with),
+    for (kind, doc) in [
+        (Document::Status, h.core.status(h.now(), 48121, &with)),
+        (
+            Document::Describe,
+            h.core.describe(h.now(), 48121, false, &with),
+        ),
     ] {
+        assert_document_valid(kind, &doc.to_json());
         assert_eq!(
             doc.to_json()["fanout_drops"],
             serde_json::json!([{ "fanout": "events", "output": "slow_q", "dropped": 7 }])
@@ -196,11 +206,15 @@ fn a_map_is_shown_with_its_entry_count_and_size() {
         }],
         ..RuntimeInput::default()
     };
-    for doc in [
-        h.core.status(h.now(), 1, &input),
-        h.core.describe(h.now(), 1, false, &input),
+    for (kind, doc) in [
+        (Document::Status, h.core.status(h.now(), 1, &input)),
+        (
+            Document::Describe,
+            h.core.describe(h.now(), 1, false, &input),
+        ),
     ] {
         let json = doc.to_json();
+        assert_document_valid(kind, &json);
         let objects = json["objects"].as_array().unwrap();
         let board = objects.iter().find(|o| o["logical"] == "board").unwrap();
         assert_eq!(
@@ -223,6 +237,7 @@ fn a_map_is_shown_with_its_entry_count_and_size() {
 fn the_describe_document() {
     let h = lived_in();
     let doc = h.core.describe(h.now(), 48121, true, &input());
+    assert_document_valid(Document::Describe, &doc.to_json());
     insta::assert_snapshot!("describe_json", pretty(&doc.to_json()));
     insta::assert_snapshot!("describe_text", doc.to_text());
 }
@@ -249,6 +264,7 @@ fn secrets_never_appear_in_either_document() {
 fn the_graph_has_declared_edges_and_inferred_ones() {
     let h = running(APP);
     let doc = h.core.describe(h.now(), 1, false, &RuntimeInput::default());
+    assert_document_valid(Document::Describe, &doc.to_json());
     let edges: Vec<String> = doc
         .graph
         .unwrap()
@@ -298,6 +314,7 @@ fn status_and_describe_commands_ask_the_runtime_and_reply_with_the_document() {
     assert_eq!(data["v"], 1);
     assert_eq!(data["app"]["notifications_dropped"], 2);
     assert!(data.get("graph").is_none());
+    assert_document_valid(Document::Status, data);
     let line: serde_json::Value = serde_json::from_str(&reply.to_json(&to)).unwrap();
     assert_eq!(line["phase"], "done");
     assert_eq!(line["ok"], true);
@@ -317,6 +334,7 @@ fn status_and_describe_commands_ask_the_runtime_and_reply_with_the_document() {
         panic!("no document");
     };
     assert!(data["graph"].is_array());
+    assert_document_valid(Document::Describe, &data);
     assert_eq!(data["objects"][1]["history"].as_array().unwrap().len(), 2);
 
     // Without anyone to answer, nothing is gathered.
@@ -335,6 +353,7 @@ fn status_is_answered_in_every_state() {
     let Reply::Document { data, .. } = h.replies().pop().unwrap().1 else {
         panic!("no document");
     };
+    assert_document_valid(Document::Status, &data);
     assert_eq!(data["app"]["state"], "starting");
     assert_eq!(data["stages"][0]["state"], "starting");
     assert_eq!(data["stages"][1]["state"], "pending");
@@ -350,6 +369,7 @@ fn status_is_answered_in_every_state() {
     let Reply::Document { data, .. } = h.replies().pop().unwrap().1 else {
         panic!("no document");
     };
+    assert_document_valid(Document::Status, &data);
     assert_eq!(data["app"]["state"], "stopping");
 }
 

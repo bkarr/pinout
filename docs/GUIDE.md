@@ -8,7 +8,9 @@ blackboards and running in production.
 
 The guide teaches by example and leaves details out. The full rules are
 in [SPECIFICATION.md](SPECIFICATION.md), and section numbers like §7.6
-point to it. `pinout schema` prints the JSON Schema of the config, and
+point to it. `pinout schema` prints the JSON Schema of the config,
+`pinout schema status` and `pinout schema describe` those of the
+documents `status --json` and `describe --json` print, and
 `pinout <command> --help` describes each command.
 
 **Contents**

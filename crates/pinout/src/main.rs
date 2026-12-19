@@ -66,7 +66,7 @@ const fn is_p2(command: &Command) -> bool {
         command,
         Command::Status { .. }
             | Command::Describe { .. }
-            | Command::Schema
+            | Command::Schema { .. }
             | Command::Map { .. }
             | Command::Tee { .. }
     )
@@ -121,8 +121,13 @@ fn dispatch(cli: &Cli) -> ExitCode {
             &mut std::io::stdout().lock(),
             &mut std::io::stderr().lock(),
         ),
-        Command::Schema => {
-            let schema = pinout_core::schema::json_schema();
+        Command::Schema { of } => {
+            use pinout_core::docschema::{Document, json_schema};
+            let schema = match of {
+                cli::SchemaOf::Config => pinout_core::schema::json_schema(),
+                cli::SchemaOf::Status => json_schema(Document::Status, false),
+                cli::SchemaOf::Describe => json_schema(Document::Describe, false),
+            };
             let text = serde_json::to_string_pretty(&schema).unwrap_or_default();
             let _ = writeln!(std::io::stdout(), "{text}");
             ExitCode::Ok

@@ -390,6 +390,19 @@ Kind-specific map behaviour that pinout itself uses (seed, snapshot,
   directions: every key of the table is accepted by the validator, every
   key the validator reads is in the table, the schema is closed exactly
   where the validator is, and the schema accepts every example config.
+- **`docschema`** builds the JSON Schemas of the status and describe
+  documents (`pinout schema status|describe`, spec §12.5), by hand rather
+  than from the `status` types, so that each member gets its fixed values
+  and a description; the value sets come from the code where it has them
+  (slot display states, tap phases, object kinds, ownership). Each schema
+  has a published form, open to members added later in format version 1
+  (X-4), and a strict form that refuses unlisted members. The tests
+  validate every document they make against the strict form: the fixed
+  documents of `observe.rs`, the 1.0 corpus (whose stored documents must
+  also pass the published form), the documents of every random run of
+  `core_props`, and those a running application prints over the control
+  queue, the CLI and HTTP in the integration tests. A member added to
+  `status.rs` without its schema fails all of them.
 - **`model`** is the validated application. Names are interned into ids
   (`GroupId`, `StageId`, `ObjectId`), and templates and expressions are
   parsed. Numbers, durations and sizes are kept as fields that are either

@@ -25,6 +25,7 @@ use std::time::Duration;
 
 use pinout_core::control::Source;
 use pinout_core::control::parse::{parse, render};
+use pinout_core::docschema::{Document, json_schema};
 use pinout_core::event::{AppDisplay, Effect, Event, ExitStatus, NOTIFICATION_VERSION, Sig};
 use pinout_core::host::FakeHost;
 use pinout_core::managed::proto::{In, Out};
@@ -541,7 +542,9 @@ fn removals(stored: &Value, now: &Value, path: &str, out: &mut Vec<String>) {
 /// The status and describe documents of the same run still have every
 /// key the documents of 1.0 had, with values of the same type, and the
 /// same version number; and they are valid against today's check of
-/// themselves, so a consumer written for 1.0 reads them.
+/// themselves, so a consumer written for 1.0 reads them. Today's
+/// documents are valid against the strict form of today's schema, and
+/// the stored ones against the published form.
 #[test]
 fn the_documents_still_have_everything_they_had_in_1_0() {
     let mut h = lived_in();
@@ -552,20 +555,30 @@ fn the_documents_still_have_everything_they_had_in_1_0() {
     let docs = [
         (
             "documents/status.json",
+            Document::Status,
             h.core.status(h.now(), 4242, &input).to_json(),
         ),
         (
             "documents/describe.json",
+            Document::Describe,
             h.core.describe(h.now(), 4242, true, &input).to_json(),
         ),
     ];
-    for (file, now) in docs {
+    for (file, kind, now) in docs {
+        common::assert_document_valid(kind, &now);
         if blessing() {
             let text = serde_json::to_string_pretty(&now).unwrap();
             std::fs::write(corpus(file), format!("{text}\n")).unwrap();
             continue;
         }
         let stored: Value = serde_json::from_str(&read(file)).unwrap();
+        // The schema published today still accepts what 1.0 wrote.
+        let published = jsonschema::validator_for(&json_schema(kind, false)).unwrap();
+        let errors: Vec<String> = published
+            .iter_errors(&stored)
+            .map(|e| format!("{}: {e}", e.instance_path()))
+            .collect();
+        assert!(errors.is_empty(), "{file}: {errors:#?}");
         assert_eq!(stored["v"], 1, "{file}");
         assert_eq!(now["v"], stored["v"], "{file}: X-4");
         assert_eq!(now["app"]["id"], "compat");

@@ -583,10 +583,24 @@ guard (X-3), `list`, `clean` with and without a manifest, ambiguous and
 malformed targets. `crates/pinout-core/tests/schema.rs` validates configs
 against the generated JSON Schema.
 
-**Planned:** snapshots of each `--help` text (NF-9), and validating the
-status and describe documents against a published JSON Schema (O-5, I-1).
-Their shape is pinned today by the `insta` snapshots of
-`crates/pinout-core/tests/observe.rs`.
+`crates/pinout/tests/help.rs` snapshots every `--help` text (NF-9) with
+`insta`: `pinout --help` and each subcommand's, the hidden `tee`
+included. The subcommands are read from `pinout --help`, so a new one
+gets a snapshot without a change to the test.
+
+The status and describe documents are validated against the strict form
+of their JSON Schemas (`docschema.rs`, spec §12.5), which refuses any
+member the schema does not list, wherever documents are made: the fixed
+documents of `crates/pinout-core/tests/observe.rs` (whose shape the
+`insta` snapshots also pin), the current documents of the 1.0 corpus, the
+documents of every random run of `core_props.rs`, before and during
+shutdown, and in the integration tests every document a running
+application gives over the control queue (`p2::status`), the CLI and
+HTTP, where the published schema is taken from `pinout schema
+status|describe`. `crates/pinout-core/tests/docschema.rs` checks the
+schemas themselves: valid draft-7 schemas, open where published and
+closed where strict, and refusing a missing member, a wrong type, an
+unlisted value or another version.
 
 ---
 

@@ -1,0 +1,49 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Send a control command to a running application
+
+Usage: pinout ctl [OPTIONS] <TARGET> <COMMAND> [ARGS]...
+
+Arguments:
+  <TARGET>   `<app_id>` or `<app_id>:<pid>`
+  <COMMAND>  The control command
+  [ARGS]...  Its arguments
+
+Options:
+      --no-wait            Do not wait for the outcome
+      --timeout <TIMEOUT>  How long to wait for the outcome, e.g. `90s`. The default is 10 minutes for `restart` and `reload`, 30 seconds for the rest
+  -h, --help               Print help
+  -V, --version            Print version
+
+Examples:
+  pinout ctl demo restart server
+  pinout ctl demo restart server '#2'
+  pinout ctl demo:4242 shutdown --no-wait
+
+Commands:
+  shutdown                              shut down in order
+  abort [reason...]                     shut down in order, as a failure
+  stop <selector>                       stop instances; they stay stopped
+  start <selector>                      start stopped, exited or failed instances
+  start <group> <count> [name=value...] add and start new instances
+  restart <selector>                    restart, a whole group in batches
+  scale <group> <n>                     set the number of instances
+  reload [<group>]                      read the config again and apply it
+  status | describe [history]           print the status or describe document
+  loglevel <level> [<group>]            change the log level
+  set <selector> name=value...          change settings of managed instances
+  tap <object> [unordered]              observe a queue through a copy queue
+  untap <object> [unordered]            end a queue tap
+  tap-output <selector>                 copy output lines to a queue
+  untap-output <tap id>                 end an output tap
+  snapshot <object> [path]              write a snapshot of a map
+
+A selector is `*` (every group but the tool groups), `<group>`,
+`<group> '#<index>'`, `<group> <pid>` or `<group> <name>=<value>`.
+
+Exit status: 0 if the command was carried out (with --no-wait: delivered);
+4 if the target was not found or is ambiguous; 5 if the command was delivered
+and then refused or failed; 2 if no answer came in time; 64 for a command
+that is not understood.

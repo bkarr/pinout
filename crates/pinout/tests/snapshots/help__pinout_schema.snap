@@ -1,0 +1,28 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Print a JSON Schema: of the config format, or of the status or describe document
+
+Usage: pinout schema [KIND]
+
+Arguments:
+  [KIND]
+          What the schema is of
+
+          Possible values:
+          - config:   The config format
+          - status:   The status document (`pinout status --json`)
+          - describe: The describe document (`pinout describe --json`)
+          
+          [default: config]
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+  -V, --version
+          Print version
+
+The document schemas accept members they do not list: a later release of
+format version 1 may add members, but never removes or changes one.

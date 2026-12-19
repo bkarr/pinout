@@ -1,0 +1,40 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Read or change a shared map of a running application
+
+Usage: pinout map [OPTIONS] <TARGET> <OBJECT> <OP> [ARGS]...
+
+Arguments:
+  <TARGET>   `<app_id>` or `<app_id>:<pid>`
+  <OBJECT>   Logical name of the map
+  <OP>       The operation: get, add, put, update, delete, dump
+  [ARGS]...  Arguments of the operation
+
+Options:
+      --json         Print JSON
+      --no-guard     Do not apply the group's map access
+      --stdin        Read the value from standard input
+      --file <FILE>  Read the value from a file
+  -h, --help         Print help
+  -V, --version      Print version
+
+Operations:
+  get    <key>                    print the value (a vector: one field per line)
+  add    <key> <value…>           add a key that is not there
+  put    <key> <value…>           set a key
+  update <key> <token> <value…>   set a key if its token still matches
+  delete <key> [<token>]          remove a key (with a token: if it still matches)
+  dump   [<prefix>]               print every entry: key<TAB>value
+
+One value is written as a string, several as a vector of strings; --stdin
+and --file write the bytes read as one string. get, add, put and update
+print the entry's token on stderr (with --json: in the document).
+
+Inside an instance of the target application the group's map access
+applies (control.maps, or reads and writes); --no-guard lifts it.
+
+Exit status: 0 on success; 4 if the target or the map was not found; 5 if
+the key is missing (get, update, delete), exists (add), the token no longer
+matches (update, delete; the current token is printed), or access is denied.

@@ -1,0 +1,14 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Serve the Model Context Protocol for a running application (not implemented in this version)
+
+Usage: pinout mcp <TARGET>
+
+Arguments:
+  <TARGET>  `<app_id>` or `<app_id>:<pid>`
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

@@ -1,0 +1,24 @@
+---
+source: crates/pinout/tests/help.rs
+expression: top
+---
+A breadboard for processes: a process orchestrator over libshr shared-memory objects
+
+Usage: pinout <COMMAND>
+
+Commands:
+  run       Run an application until it is shut down
+  check     Validate a config without running anything
+  ctl       Send a control command to a running application
+  list      List running application instances
+  clean     Remove what a dead application instance left behind: its processes, its shared objects and its manifest
+  status    Show the status of a running application
+  describe  Describe a running application: groups, objects and wiring
+  schema    Print a JSON Schema: of the config format, or of the status or describe document
+  map       Read or change a shared map of a running application
+  mcp       Serve the Model Context Protocol for a running application (not implemented in this version)
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help     Print help
+  -V, --version  Print version

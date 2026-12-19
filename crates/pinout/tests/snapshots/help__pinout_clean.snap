@@ -1,0 +1,19 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Remove what a dead application instance left behind: its processes, its shared objects and its manifest
+
+Usage: pinout clean [OPTIONS] <TARGET>
+
+Arguments:
+  <TARGET>  `<app_id>` or `<app_id>:<pid>`
+
+Options:
+      --force    If the instance is still running, kill it first
+  -h, --help     Print help
+  -V, --version  Print version
+
+Exit status: 0 if everything was removed, or there was nothing to remove;
+2 if the instance is running and --force was not given, or something could
+not be removed; 4 if the target is ambiguous.

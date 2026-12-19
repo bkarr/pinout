@@ -405,9 +405,10 @@ fn every_subcommand_of_the_synopsis_is_declared() {
     }
 }
 
-/// verifies: CFG-8, CLI-1f; spec: §14.1
+/// verifies: CFG-8, CLI-1f, O-5, X-4; spec: §14.1, §12.5
 ///
-/// `pinout schema` prints a JSON Schema of the config format.
+/// `pinout schema` prints a JSON Schema of the config format, and
+/// `pinout schema status|describe` those of the documents.
 #[cfg(feature = "p2")]
 #[test]
 fn schema_prints_a_json_schema() {
@@ -429,6 +430,37 @@ fn schema_prints_a_json_schema() {
             "`{table}` missing from the schema"
         );
     }
+    assert_eq!(schema, json_of(&pinout(dir.path(), &["schema", "config"])));
+    // The schemas of the documents (spec §12.5): open to later members.
+    for (kind, title, extra) in [
+        ("status", "pinout status document", None),
+        ("describe", "pinout describe document", Some("graph")),
+    ] {
+        let out = pinout(dir.path(), &["schema", kind]);
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+        let schema = json_of(&out);
+        assert_eq!(schema["title"], title);
+        assert!(schema.get("additionalProperties").is_none(), "{kind}");
+        for member in ["v", "app", "stages", "tools", "objects"]
+            .into_iter()
+            .chain(extra)
+        {
+            assert!(
+                schema["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&member.into()),
+                "{kind}: `{member}` not required"
+            );
+        }
+    }
+    let out = pinout(dir.path(), &["schema", "board"]);
+    assert_eq!(out.status.code(), Some(64), "{}", text(&out.stderr));
+}
+
+#[cfg(feature = "p2")]
+fn json_of(out: &Output) -> serde_json::Value {
+    serde_json::from_slice(&out.stdout).unwrap()
 }
 
 /// verifies: CLI-2b; spec: §14.3

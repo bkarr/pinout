@@ -77,8 +77,16 @@ Exit status: 0 on success; 4 if the target was not found or is ambiguous;
         #[arg(long)]
         history: bool,
     },
-    /// Print the JSON Schema of the config format.
-    Schema,
+    /// Print a JSON Schema: of the config format, or of the status or
+    /// describe document.
+    #[command(after_help = "\
+The document schemas accept members they do not list: a later release of
+format version 1 may add members, but never removes or changes one.")]
+    Schema {
+        /// What the schema is of.
+        #[arg(value_enum, value_name = "KIND", default_value_t = SchemaOf::Config)]
+        of: SchemaOf,
+    },
     /// Read or change a shared map of a running application.
     #[command(after_help = "\
 Operations:
@@ -158,6 +166,17 @@ a usage error."
     },
 }
 
+/// What `pinout schema` prints the schema of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SchemaOf {
+    /// The config format.
+    Config,
+    /// The status document (`pinout status --json`).
+    Status,
+    /// The describe document (`pinout describe --json`).
+    Describe,
+}
+
 impl Command {
     /// The subcommand's name.
     #[must_use]
@@ -170,7 +189,7 @@ impl Command {
             Self::Clean { .. } => "clean",
             Self::Status { .. } => "status",
             Self::Describe { .. } => "describe",
-            Self::Schema => "schema",
+            Self::Schema { .. } => "schema",
             Self::Map { .. } => "map",
             Self::Tee { .. } => "tee",
             Self::Mcp { .. } => "mcp",

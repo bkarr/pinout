@@ -8,12 +8,13 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+use pinout_core::docschema::Document;
 use serde_json::Value;
 use shr::{Mode, Queue, RecvBuf};
 
 use crate::harness::{
-    Run, alive, fill, free_port, header, http_get, is_inst, kill, msg, pinout_bin, unique_id,
-    wait_file, wait_until,
+    Run, alive, assert_document_valid, fill, free_port, header, http_get, is_inst, kill, msg,
+    pinout_bin, unique_id, wait_file, wait_until,
 };
 use crate::more::{json_of, text};
 use crate::p2::status;
@@ -779,6 +780,7 @@ writes = ["work_q"]
     let out = cli(&["status", &run.target(), "--json"]);
     assert_eq!(code(&out), 0, "{}", text(&out.stderr));
     let from_cli = json_of(&text(&out.stdout));
+    assert_document_valid(Document::Status, &from_cli);
     assert_eq!(from_cli["v"], 1);
     assert_eq!(from_cli["app"]["id"], run.id.as_str());
     assert_eq!(from_cli["app"]["state"], "running");
@@ -841,6 +843,7 @@ writes = ["work_q"]
     let out = cli(&["describe", &run.target(), "--json"]);
     assert_eq!(code(&out), 0, "{}", text(&out.stderr));
     let described = json_of(&text(&out.stdout));
+    assert_document_valid(Document::Describe, &described);
     let graph = described["graph"].as_array().expect("a graph");
     assert!(
         graph
@@ -852,6 +855,7 @@ writes = ["work_q"]
     std::thread::sleep(Duration::from_millis(450));
     let out = cli(&["describe", &run.target(), "--json", "--history"]);
     let with_history = json_of(&text(&out.stdout));
+    assert_document_valid(Document::Describe, &with_history);
     let history = object(&with_history, "work_q")["history"]
         .as_array()
         .expect("a history")
@@ -871,12 +875,14 @@ writes = ["work_q"]
     // HTTP: the same documents.
     let (status_code, body) = http_get(port, "/status").unwrap();
     assert_eq!(status_code, 200);
+    assert_document_valid(Document::Status, &json_of(&body));
     assert_eq!(strip(json_of(&body)), strip(status(&run)));
     let (status_code, body) = http_get(port, "/describe").unwrap();
     assert_eq!(status_code, 200);
     assert!(json_of(&body)["graph"].is_array());
     assert!(object(&json_of(&body), "work_q")["history"].is_null());
     let (_, body) = http_get(port, "/describe?history=1").unwrap();
+    assert_document_valid(Document::Describe, &json_of(&body));
     assert!(object(&json_of(&body), "work_q")["history"].is_array());
     assert_eq!(http_get(port, "/nothing").map(|r| r.0), Some(404));
 
@@ -887,7 +893,9 @@ writes = ["work_q"]
         http_get(port, "/health") == Some((200, "degraded\n".to_owned()))
     });
     let out = cli(&["status", &run.target(), "--json"]);
-    assert_eq!(json_of(&text(&out.stdout))["app"]["degraded"], true);
+    let degraded = json_of(&text(&out.stdout));
+    assert_document_valid(Document::Status, &degraded);
+    assert_eq!(degraded["app"]["degraded"], true);
 
     // No such application.
     let out = cli(&["status", "no_such_app_anywhere"]);

@@ -519,3 +519,58 @@ pub fn msg(r: &Value) -> &str {
 pub fn is_inst(r: &Value, group: &str, index: u64) -> bool {
     r["group"] == group && r["index"] == index
 }
+
+/// The published and strict validators of a document, compiled once;
+/// the published one from what `pinout schema <kind>` prints.
+fn document_validators(
+    kind: pinout_core::docschema::Document,
+) -> &'static [(&'static str, jsonschema::Validator); 2] {
+    use pinout_core::docschema::{Document, json_schema};
+    type Pair = [(&'static str, jsonschema::Validator); 2];
+    static STATUS: OnceLock<Pair> = OnceLock::new();
+    static DESCRIBE: OnceLock<Pair> = OnceLock::new();
+    let cell = match kind {
+        Document::Status => &STATUS,
+        Document::Describe => &DESCRIBE,
+    };
+    cell.get_or_init(|| {
+        let out = Command::new(pinout_bin())
+            .args(["schema", kind.name()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "pinout schema {}", kind.name());
+        let published: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(
+            published,
+            json_schema(kind, false),
+            "`pinout schema {}` prints the published schema",
+            kind.name()
+        );
+        [
+            ("published", jsonschema::validator_for(&published).unwrap()),
+            (
+                "strict",
+                jsonschema::validator_for(&json_schema(kind, true)).unwrap(),
+            ),
+        ]
+    })
+}
+
+/// Panics unless `doc`, a status or describe document from a running
+/// application, is valid against the schema `pinout schema <kind>`
+/// prints, and against the strict form of it, which refuses members the
+/// schema does not list (spec §12.5).
+pub fn assert_document_valid(kind: pinout_core::docschema::Document, doc: &Value) {
+    for (form, validator) in document_validators(kind) {
+        let errors: Vec<String> = validator
+            .iter_errors(doc)
+            .map(|e| format!("{}: {e}", e.instance_path()))
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "the {} document is not valid against the {form} schema:\n  {}\n{doc:#}",
+            kind.name(),
+            errors.join("\n  ")
+        );
+    }
+}

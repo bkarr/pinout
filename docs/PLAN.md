@@ -557,9 +557,11 @@ specification or the design are recorded in those documents, not here.
 19. ~~**`last_exit` gives the signal as a number**~~: resolved; it gives
     the number and the name, `signal 11 (SIGSEGV, core dumped)`
     (SPECIFICATION §12.5).
-20. **No `--help` snapshots and no published schema for the status and
-    describe documents** (TESTING §8.4). The documents are pinned by the
-    compatibility corpus and by snapshot tests only.
+20. ~~**No `--help` snapshots and no published schema for the status and
+    describe documents**~~: resolved. Every `--help` text is snapshotted,
+    and `pinout schema status|describe` print the documents' JSON
+    Schemas, which every document the tests make is held to (TESTING
+    §8.4, SPECIFICATION §12.5).
 
 ### 16.6 Test machinery
 

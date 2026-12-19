@@ -23,6 +23,7 @@ pub mod conform;
 pub mod control;
 pub mod critical;
 pub mod diag;
+pub mod docschema;
 pub mod event;
 pub mod host;
 pub mod managed;

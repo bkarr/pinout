@@ -1,0 +1,25 @@
+---
+source: crates/pinout/tests/help.rs
+expression: "help(&[&name])"
+---
+Run an application until it is shut down
+
+Usage: pinout run [OPTIONS] <CONFIG> [VARS]...
+
+Arguments:
+  <CONFIG>   The config file
+  [VARS]...  Variable files and `name=value` pairs, in any order; later wins
+
+Options:
+      --daemon       Detach from the terminal
+      --clean-stale  Clean up after a dead instance of the same application first
+  -h, --help         Print help
+  -V, --version      Print version
+
+Exit status: 0 after a clean shutdown; 1 if the config is not valid (nothing
+was started); 2 after a runtime failure (startup aborted, a critical group
+failed, or a shutdown forced by a second signal); 3 if an object to be
+created already exists.
+
+SIGTERM or SIGINT shuts the application down in order; a second one kills
+what is left.

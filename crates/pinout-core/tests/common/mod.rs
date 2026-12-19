@@ -153,3 +153,42 @@ impl Session {
         out
     }
 }
+
+/// The strict schema of each document, compiled once.
+fn strict(doc: pinout_core::docschema::Document) -> &'static jsonschema::Validator {
+    use pinout_core::docschema::{Document, json_schema};
+    static STATUS: std::sync::LazyLock<jsonschema::Validator> = std::sync::LazyLock::new(|| {
+        jsonschema::validator_for(&json_schema(Document::Status, true)).unwrap()
+    });
+    static DESCRIBE: std::sync::LazyLock<jsonschema::Validator> = std::sync::LazyLock::new(|| {
+        jsonschema::validator_for(&json_schema(Document::Describe, true)).unwrap()
+    });
+    match doc {
+        Document::Status => &STATUS,
+        Document::Describe => &DESCRIBE,
+    }
+}
+
+/// Where a status or describe document departs from the strict form of
+/// its published schema (spec §12.5): an empty list if it does not.
+pub fn document_errors(
+    doc: pinout_core::docschema::Document,
+    json: &serde_json::Value,
+) -> Vec<String> {
+    strict(doc)
+        .iter_errors(json)
+        .map(|e| format!("{}: {e}", e.instance_path()))
+        .collect()
+}
+
+/// Panics unless the document is valid against the strict form of its
+/// schema: every member it has is one the schema lists.
+pub fn assert_document_valid(doc: pinout_core::docschema::Document, json: &serde_json::Value) {
+    let errors = document_errors(doc, json);
+    assert!(
+        errors.is_empty(),
+        "the {} document departs from its schema (docschema.rs):\n  {}\n{json:#}",
+        doc.name(),
+        errors.join("\n  ")
+    );
+}
