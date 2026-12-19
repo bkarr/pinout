@@ -587,7 +587,6 @@ specification or the design are recorded in those documents, not here.
     (SO-1b): besides `shr`'s `ObjectKind`, it needs a row in
     `pinout_core::objects::KINDS`, a reader in the validator, rows in the
     key table and a mapping in the binary (DESIGN §4.4).
-26. **A managed setting must be written as a string** (MP-3). The
-    example in MP-3 has `batch = 50`; the validator takes templates only,
-    so that is a type error, and the value is written `batch = "50"`
-    (SPECIFICATION §10.3).
+26. ~~**A managed setting must be written as a string**~~: resolved; a
+    number or boolean is taken as its text, so MP-3's `batch = 50` is
+    accepted (SPECIFICATION §10.3).

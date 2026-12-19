@@ -101,6 +101,8 @@ pub enum Ty {
     /// A variable definition (spec §4.3): a literal, or one of the
     /// tables of [`VAR_KINDS`].
     Var,
+    /// A string template, or a number or boolean taken as its text.
+    Scalar,
     /// Any TOML value.
     Any,
 }
@@ -823,7 +825,7 @@ pub static TABLES: &[Table] = &[
             opt("managed", Ty::Bool, "false", "A managed group.").refs("MP-1"),
             opt(
                 "settings",
-                TEMPLATES,
+                Ty::Map(&Ty::Scalar, None),
                 "{}",
                 "Settings sent to managed instances.",
             )
@@ -1289,6 +1291,7 @@ fn ty_schema(ty: &Ty) -> Value {
             json!({ "anyOf": types.iter().map(ty_schema).collect::<Vec<_>>() })
         }
         Ty::Var => reference("var"),
+        Ty::Scalar => json!({ "type": ["string", "number", "boolean"] }),
         Ty::Any => json!({}),
     }
 }
@@ -1444,6 +1447,7 @@ fn ty_text(ty: &Ty) -> String {
         Ty::Map(value, _) => match value {
             Ty::Str => "table of strings".to_owned(),
             Ty::Var => "table of variable definitions".to_owned(),
+            Ty::Scalar => "table of strings, numbers or booleans".to_owned(),
             Ty::Any => "table".to_owned(),
             Ty::Table(id) => format!("tables by name: {}", title_of(id)),
             Ty::Union(_) => format!("tables by name: {}", ty_text(value)),
@@ -1457,6 +1461,7 @@ fn ty_text(ty: &Ty) -> String {
             .join(" | "),
         Ty::AnyOf(types) => types.iter().map(ty_text).collect::<Vec<_>>().join(" | "),
         Ty::Var => "variable definition".to_owned(),
+        Ty::Scalar => "string | number | bool".to_owned(),
         Ty::Any => "any".to_owned(),
     }
 }

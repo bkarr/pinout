@@ -78,6 +78,16 @@ fn read_limits(table: Option<TableR<'_, '_, '_>>) -> Limits {
 }
 
 fn read_env(table: Option<TableR<'_, '_, '_>>) -> IndexMap<String, Text> {
+    read_named_texts(table, false)
+}
+
+/// A managed group's settings: like `env`, and a number or boolean is
+/// taken as the text it reads as (MP-3).
+fn read_settings(table: Option<TableR<'_, '_, '_>>) -> IndexMap<String, Text> {
+    read_named_texts(table, true)
+}
+
+fn read_named_texts(table: Option<TableR<'_, '_, '_>>, scalars: bool) -> IndexMap<String, Text> {
     let mut out = IndexMap::new();
     let Some(mut t) = table else { return out };
     let cx = t.cx();
@@ -90,7 +100,8 @@ fn read_env(table: Option<TableR<'_, '_, '_>>) -> IndexMap<String, Text> {
             );
             continue;
         }
-        if let Some(text) = v.text() {
+        let text = if scalars { v.scalar_text() } else { v.text() };
+        if let Some(text) = text {
             out.insert(name.to_owned(), text);
         }
     }
@@ -758,7 +769,7 @@ fn read_group(
         writes: names.objects(cx, &t.strings("writes")),
         control,
         managed,
-        settings: read_env(t.table("settings")),
+        settings: read_settings(t.table("settings")),
         vars: read_vars(t.table("vars")),
         pre_check,
         ready,

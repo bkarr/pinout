@@ -169,6 +169,76 @@ fn hello_is_answered_with_welcome_and_the_full_settings() {
     h.expect_state("w", 0, "ready");
 }
 
+/// verifies: MP-3; spec: §10.3
+///
+/// A setting may be written as a number or a boolean, as in MP-3's
+/// example; it is sent as the text it reads as.
+#[test]
+fn numbers_and_booleans_are_settings_too() {
+    let cfg = config(1, "").replace(
+        r#"settings = { output = "${q}", level = "info" }"#,
+        r#"settings = { batch = 50, rate = 0.5, big = 1e3, verbose = true, level = "info" }"#,
+    );
+    let mut h = Harness::new(&cfg);
+    h.respond.managed.hello = None;
+    h.start();
+    let Effect::Launch { slot, .. } =
+        expect!(h, Effect::Launch { plan, .. } if plan.group_name == "w")
+    else {
+        unreachable!()
+    };
+    line(&mut h, "w", 0, "hello 1");
+    assert_eq!(
+        sent_to(&h, slot),
+        [
+            "welcome 1",
+            "setting batch 50",
+            "setting rate 0.5",
+            "setting big 1000",
+            "setting verbose true",
+            "setting level info",
+            "settings-end",
+        ]
+    );
+}
+
+/// verifies: MP-3, CFG-2; spec: §10.3
+///
+/// A setting that is not a string, number or boolean is refused, and so
+/// is a float that has no text to pass on.
+#[test]
+fn a_setting_of_another_type_is_refused() {
+    let cfg = config(1, "").replace(
+        r#"settings = { output = "${q}", level = "info" }"#,
+        r#"settings = { list = [1, 2], odd = nan, nested = { a = "b" } }"#,
+    );
+    let host = pinout_core::testing::host();
+    let outcome = pinout_core::validate::validate(
+        &pinout_core::validate::Input {
+            config_name: "test.toml",
+            config_text: &cfg,
+            cli_vars: &[],
+            options: pinout_core::validate::Options::default(),
+        },
+        &host,
+    );
+    let text = outcome.diags.render_plain(&outcome.sources);
+    assert!(
+        text.contains("process.w.settings.list: expected a string, number or boolean, found array"),
+        "{text}"
+    );
+    assert!(
+        text.contains("process.w.settings.odd: NaN cannot be passed on as a value"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "process.w.settings.nested: expected a string, number or boolean, found table"
+        ),
+        "{text}"
+    );
+}
+
 /// verifies: MP-2; spec: §10.2
 #[test]
 fn a_newer_process_gets_version_1_and_unknown_capabilities_are_ignored() {

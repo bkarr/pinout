@@ -323,6 +323,34 @@ impl<'n, 'c, 'd> Val<'n, 'c, 'd> {
         })
     }
 
+    /// A string as a template, or an integer, float or boolean as the
+    /// literal text it reads as (`50`, `0.5`, `true`): a value that is
+    /// passed on as text whatever its type, like a managed setting (MP-3).
+    pub fn scalar_text(&self) -> Option<Text> {
+        let literal = match &self.node.kind {
+            NodeKind::Str(_) => return self.text(),
+            NodeKind::Int(i) => i.to_string(),
+            NodeKind::Bool(b) => b.to_string(),
+            NodeKind::Float(x) if x.is_finite() => x.to_string(),
+            NodeKind::Float(x) => {
+                self.cx.report(
+                    "config::value",
+                    &self.at,
+                    format!("{x} cannot be passed on as a value"),
+                );
+                return None;
+            }
+            _ => {
+                self.wrong("a string, number or boolean");
+                return None;
+            }
+        };
+        Some(Text {
+            tpl: Template::literal(&literal),
+            at: self.at.clone(),
+        })
+    }
+
     /// One of a fixed set of strings.
     pub fn choice<T: Copy>(&self, options: &[(&str, T)]) -> Option<T> {
         let s = self.str()?;

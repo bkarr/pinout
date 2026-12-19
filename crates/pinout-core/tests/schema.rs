@@ -211,6 +211,8 @@ fn sample(ty: &Ty) -> Value {
         Ty::Dur => json!("1s"),
         Ty::Size | Ty::Limit => json!("1MiB"),
         Ty::Bool => json!(true),
+        // A number: the case a plain template type would refuse.
+        Ty::Scalar => json!(50),
         Ty::Enum(values) => json!(values[0]),
         Ty::Choice(c) => json!(c.values()[0]),
         Ty::Format | Ty::Any | Ty::Var => json!(1),

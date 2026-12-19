@@ -517,7 +517,7 @@ group must appear in none (ST-1, I-5). A config needs at least one stage.
 | `tool` | bool | false | I-5 |
 | `control` | `{ allow = [cmd…], approve = bool, maps = { name = "r" \| "rw" } }` | — | I-6, I-7, BB-9 |
 | `managed` | bool | false | MP-1 |
-| `settings` | table of templates | {} | MP-3 |
+| `settings` | table of templates, numbers or booleans | {} | MP-3 |
 | `vars` | table | {} | group scope (§4) |
 
 Sub-tables:
@@ -1663,11 +1663,12 @@ so it is never logged.
   values.
 - A secret setting is sent to the process in clear, but redacted everywhere
   else (P-11e).
-- **Deviation from MP-3's example.** A setting's value is a template, so
-  it is written as a string, like a value of `env`: `batch = "50"`. The
-  example in MP-3 has a bare integer (`batch = 50`), which the validator
-  refuses as a value of the wrong type (`config::type`). On the channel
-  every value is text in either case.
+- A setting's value is a template, or a number or boolean, which is taken
+  as the text it reads as: `batch = 50` and `batch = "50"` send the same
+  line, `setting batch 50`. A float is sent in its shortest exact form
+  (`1e3` as `1000`); `nan` and `inf` are refused (`config::value`), and
+  so is any other type (`config::type`). On the channel every value is
+  text.
 
 ### 10.4 Readiness and liveness (MP-5, MP-8)
 
