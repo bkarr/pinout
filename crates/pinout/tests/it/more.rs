@@ -349,14 +349,23 @@ timeout = "150ms"
     let tick = |r: &Value| r["group"] == "job:tick" && msg(r) == "tick tock";
     let mut at = 0;
     let mut stamps = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..11 {
         let (i, r) = run.wait_after(at, "a tick", tick);
         stamps.push(ts_millis(&r));
         at = i + 1;
     }
-    // Fixed rate: five intervals of 200 ms, whatever a single run took.
-    let span = stamps[5] - stamps[0];
-    assert!((900..1150).contains(&span), "five intervals took {span} ms");
+    // Fixed rate: runs 200 ms apart. A stamp is when the run's output
+    // reached the log, so one run that was slow to start, on a busy
+    // machine, makes two gaps wrong; the median of ten is not moved by
+    // that. (The exact schedule is checked in the core, on a virtual
+    // clock.)
+    let mut gaps: Vec<_> = stamps.windows(2).map(|w| w[1] - w[0]).collect();
+    gaps.sort_unstable();
+    let median = gaps[gaps.len() / 2];
+    assert!(
+        (185..=215).contains(&median),
+        "gaps between runs: {gaps:?} ms"
+    );
     let here = wait_file(&run.path("where"));
     assert_eq!(
         std::fs::canonicalize(here.trim()).unwrap(),
