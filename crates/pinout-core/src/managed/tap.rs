@@ -476,7 +476,43 @@ impl Core {
                 t.phase = TapPhase::Tapping;
                 t.target_tap = true;
                 self.tap_send_all(id, TapMsg::Set, None, cx);
+                self.tap_restart_out_of_reach(id, cx);
             }
+        }
+    }
+
+    /// The model's `relaunch` at `startTap`: a writer whose channel closed
+    /// before the tap was left running unmanaged, and cannot be pointed at
+    /// the tap queue. The tap waits for it (`tap_writer_out_of_reach`), so
+    /// it is restarted, as a writer whose channel closes during a tap is.
+    fn tap_restart_out_of_reach(&mut self, id: u64, cx: &mut Cx<'_>) {
+        if cfg!(mutant = "tap_ignores_closed_writer") {
+            return;
+        }
+        let Some(groups) = self.mg.taps.get(&id).map(|t| t.groups.clone()) else {
+            return;
+        };
+        let mut out = Vec::new();
+        for (gid, _) in groups {
+            let slots = self
+                .group_rt(gid)
+                .map(|g| g.slots.clone())
+                .unwrap_or_default();
+            out.extend(slots.into_iter().filter(|slot| {
+                self.slots.get(slot).is_some_and(|s| {
+                    s.pid.is_some()
+                        && s.managed.channel == super::Channel::Closed
+                        && s.state != crate::slot::SlotState::Stopping
+                })
+            }));
+        }
+        for slot in out {
+            cx.log(
+                LogLevel::Warning,
+                "a tap controls this instance, and its managed channel is closed: restarting it to get its channel back".to_owned(),
+                self.label(slot),
+            );
+            self.restart_by_core(slot, cx);
         }
     }
 
@@ -605,11 +641,11 @@ impl Core {
             && !self.tap_writer_out_of_reach(t)
     }
 
-    /// True if a writer of the tap has a process whose channel has closed.
-    /// Its messages were settled when the channel closed (its next launch
-    /// gets the desired values), but until it exits it goes on writing
-    /// where it was last told to. The model's `restart` is one step; here
-    /// it is two, and no step of the tap may complete between them, or an
+    /// The model's `not(reachable(w))` for some writer of the tap: its
+    /// process runs on with a closed channel, and until it exits it goes
+    /// on writing where it was last told to, whatever the tap desires. Its
+    /// messages are completed when it exits (its next launch gets the
+    /// desired values), but no step of the tap may complete before, or an
     /// untap could stop the tee while the process still writes to the tap
     /// queue.
     fn tap_writer_out_of_reach(&self, t: &Tap) -> bool {

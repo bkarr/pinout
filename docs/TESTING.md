@@ -765,7 +765,7 @@ request that lowers coverage of `pinout-core` must say why.
 ### 12.2 Mutation testing
 
 - **Built:** the code twins of the model mutants, checked by
-  `cargo xtask mutants` (§5.2): 19 mutants, all caught at the last run.
+  `cargo xtask mutants` (§5.2): 20 mutants, all caught at the last run.
 - **Planned:** `cargo-mutants` weekly on `pinout-core`, and on any pull
   request that changes `crates/pinout-core/src/{slot,control,reload,managed}`
   (scoped to the changed files). Surviving mutants are triaged: a new

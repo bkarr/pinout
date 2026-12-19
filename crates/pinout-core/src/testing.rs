@@ -454,14 +454,17 @@ impl Harness {
 
     /// The tap environment moves before an event reaches the core: some
     /// traffic flows; a writer applies a message at the moment its `ack`
-    /// is delivered (the model's `handle`); a writer whose process exits
-    /// loses its mailbox; the tee empties T before `TapDrained`.
+    /// is delivered (the model's `handle`); a writer whose process exits,
+    /// or survives SIGKILL, loses its mailbox and writes no more; the tee empties T before `TapDrained`.
     fn tap_world_before(&mut self, event: &Event) {
         if self.tap_env.is_none() {
             return;
         }
         let writer = match event {
-            Event::ManagedLine(r, _) | Event::Exited(r, _) => self
+            Event::ManagedLine(r, _)
+            | Event::Exited(r, _)
+            | Event::ManagedClosed(r)
+            | Event::StopDetached(r) => self
                 .core
                 .slots()
                 .into_iter()
@@ -484,7 +487,10 @@ impl Harness {
                     _ => {}
                 }
             }
-            (Event::Exited(..), Some(w)) => env.down(&w),
+            // A process that survived SIGKILL never runs its own code
+            // again (the kill is pending), so it writes nothing more.
+            (Event::Exited(..) | Event::StopDetached(_), Some(w)) => env.down(&w),
+            (Event::ManagedClosed(_), Some(w)) => env.lose_channel(&w),
             // A message pinout gives up on is one the writer never
             // applies (spec §10.3 treats silence as a refusal).
             (Event::Timer(crate::event::TimerKey::ManagedAck(id), _), _) => {

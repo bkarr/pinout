@@ -61,6 +61,9 @@ pub struct Writer {
     pub alive: bool,
     /// The settings that name the tapped queue.
     pub settings: Vec<String>,
+    /// The model's `not(reachable)`: the process runs on, but its channel
+    /// to pinout has closed. Cleared by its next launch.
+    pub unreachable: bool,
     /// The target and hold state a handshake in progress has given so far.
     launching: Option<(bool, bool)>,
 }
@@ -171,6 +174,7 @@ impl Env {
                     w.target_tap = target;
                     w.held = held;
                     w.alive = true;
+                    w.unreachable = false;
                 }
                 true
             }
@@ -243,6 +247,16 @@ impl Env {
                 "hold" => w.held = true,
                 _ => w.held = false,
             }
+        }
+    }
+
+    /// The model's `loseChannel(w)`: the writer's channel closes and the
+    /// process runs on, writing where it was last told to. Its unread
+    /// messages are lost.
+    pub fn lose_channel(&mut self, writer: &str) {
+        if let Some(w) = self.writers.get_mut(writer) {
+            w.unreachable = true;
+            w.mailbox.clear();
         }
     }
 
@@ -373,6 +387,18 @@ pub struct AbstractTap {
 }
 
 impl Core {
+    /// The model's `reachable(w)` for the writer of instance `index` of
+    /// `group`: false while its process runs with a closed channel.
+    #[must_use]
+    pub fn writer_reachable(&self, group: &str, index: u32) -> bool {
+        let Some(v) = self.slot_view(group, index) else {
+            return true;
+        };
+        self.slots
+            .get(&v.slot.slot)
+            .is_none_or(|s| s.pid.is_none() || s.managed.channel != crate::managed::Channel::Closed)
+    }
+
     /// The projection of the tap on `object` onto the model's variables.
     #[must_use]
     pub fn abstract_tap(&self, object: &str) -> Option<AbstractTap> {
@@ -528,7 +554,8 @@ pub fn finished(core: &Core, env: &Env) -> bool {
 /// Some action other than a restart is enabled, or the run is finished:
 /// no stall, e.g. pinout waiting for ever for an acknowledgement. A
 /// writer between two launches counts as progress (its handshake is on
-/// the way), and so does an untap a writer has refused (it waits for the
+/// the way), so does a writer out of reach (pinout relaunches it), and so
+/// does an untap a writer has refused (it waits for the
 /// operator by design).
 #[must_use]
 pub fn canProgress(core: &Core, env: &Env) -> bool {
@@ -550,7 +577,7 @@ pub fn canProgress(core: &Core, env: &Env) -> bool {
         || env
             .writers
             .values()
-            .any(|w| !w.alive || !w.mailbox.is_empty())
+            .any(|w| !w.alive || w.unreachable || !w.mailbox.is_empty())
         || (env.tee && (env.in_hand.is_some() || !env.tap_q.is_empty()))
         || !env.orig.is_empty()
 }

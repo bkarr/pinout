@@ -26,17 +26,21 @@ quint run tap.qnt --main tap_nohold --invariant fifoPerWriter --max-steps 60
 The tap/untap protocol of SPECIFICATION.md §10.7, §10.8 and §10.3
 (REQUIREMENTS MP-9, MP-4): managed writers, the tee, the original consumer
 and pinout's controller. Writers may be restarted at any point, losing
-unread messages. Queues are ideal FIFOs; libshr's own models check those.
+unread messages, and may lose their channel to pinout while the process
+runs on (`loseChannel`): such a writer cannot be told anything until pinout
+relaunches it (`relaunch`), which pinout does while a tap controls it. The
+budget `restarts` counts both faults. Queues are ideal FIFOs; libshr's own
+models check those.
 
 ### Configurations
 
-| module         | writers x items | restarts | hold | distinct states | result |
+| module         | writers x items | restarts and lost channels | hold | distinct states | result |
 |----------------|-----------------|----------|------|-----------------|--------|
 | `tap_small`    | 1 x 2           | 0        | yes  | 242             | ok |
-| `tap_restarts` | 1 x 3           | 2        | yes  | 2,220           | ok |
-| `tap_3w`       | 3 x 1           | 1        | yes  | 23,760          | ok |
-| `tap_hold`     | 2 x 2           | 1        | yes  | 36,636          | ok |
-| `tap_2w3i`     | 2 x 3           | 2        | yes  | 1,120,038       | ok (≈30 s) |
+| `tap_restarts` | 1 x 3           | 2        | yes  | 4,008           | ok |
+| `tap_3w`       | 3 x 1           | 1        | yes  | 70,818          | ok |
+| `tap_hold`     | 2 x 2           | 1        | yes  | 83,250          | ok |
+| `tap_2w3i`     | 2 x 3           | 2        | yes  | 3,636,555       | ok (≈40 s) |
 | `tap_nohold`   | 2 x 2           | 1        | no   | —               | **fifoPerWriter violated** |
 
 ### Properties
@@ -50,7 +54,7 @@ unread messages. Queues are ideal FIFOs; libshr's own models check those.
 | `noStranded`      | items never sit in the tap queue without a running tee |
 | `cleanAfterUntap` | after untap: tap queue empty, every writer back on the original queue and not held |
 | `copyFromTee`     | copies are only of items that went through the tee |
-| `canProgress`     | some non-restart action is enabled, or the run is finished: no stall, e.g. pinout waiting forever for an acknowledgement |
+| `canProgress`     | some non-restart action is enabled (pinout's `relaunch` counts), or the run is finished: no stall, e.g. pinout waiting forever for an acknowledgement |
 
 `safety` bundles them all.
 
@@ -65,6 +69,14 @@ unread messages. Queues are ideal FIFOs; libshr's own models check those.
   `noStranded`, `cleanAfterUntap` and `canProgress`. Leaving messages to a
   dead process outstanding violates `canProgress`. SPECIFICATION §10.3
   states the rule.
+- **No step completes while a writer is out of reach.** A writer whose
+  channel has closed writes on to wherever it was last told to, so
+  `allAcked` requires every writer to be reachable. Without that, an untap
+  reaches `done` while the writer still writes to the tap queue
+  (`noStranded`, `cleanAfterUntap`; found within seconds in `tap_hold`,
+  `tap_3w` and `tap_2w3i`). The core's property tests found this first;
+  the model had only an atomic `restart` and could not show it.
+  SPECIFICATION §10.7 states the rule.
 
 ### Not modelled
 
@@ -292,10 +304,11 @@ details are in DESIGN.md §15.3 and TESTING.md §5.
   chosen with a bias towards bringing the application up and then
   exercising commands, faults and reloads. Every guided trace is a trace of
   the model.
-- **Mutants.** Each mutant in the tables above, and three for the tap
+- **Mutants.** Each mutant in the tables above, and four for the tap
   model (relaunching with the acknowledged settings, leaving messages to a
-  dead process outstanding, an untap without `hold`), exists in the core as
-  a `cfg(mutant = "<name>")` switch: 19 in all. `cargo xtask mutants` builds
+  dead process outstanding, an untap without `hold`, a tap step completing
+  while a writer is out of reach), exists in the core as a
+  `cfg(mutant = "<name>")` switch: 20 in all. `cargo xtask mutants` builds
   the core with each one switched on and runs the invariant and replay
   tests. A mutant an invariant catches in the model must fail them; the two
   that are harmless in the model (an exit during shutdown following the

@@ -965,3 +965,54 @@ fn untap_after_a_writer_s_channel_closed_strands_nothing() {
     h.advance(Duration::from_secs(4000));
     assert!(h.exit_code().is_some());
 }
+
+/// verifies: MP-9; spec: §10.7
+///
+/// A writer's channel closed before the tap: no tap controlled it then,
+/// so it was left running unmanaged. A tap cannot complete while such a
+/// writer runs (it could not be pointed anywhere), so the tap restarts
+/// it, and completes.
+#[test]
+fn tap_after_a_writer_s_channel_closed_restarts_it_and_completes() {
+    let config = CONFIGS[3];
+    let mut h = Harness::new(config);
+    h.respond.ready = Some((Duration::from_secs(2), CheckOutcome::Ok));
+    h.start();
+    h.advance(Duration::from_secs(5));
+    apply(&mut h, config, &Step::ManagedClosed { group: 0, index: 0 });
+    h.advance(Duration::from_secs(5));
+    apply(&mut h, config, &Step::FromTool("@reply=r tap q".to_owned()));
+    h.advance(Duration::from_secs(30));
+    let phase = h.core.abstract_tap("q").map(|t| t.phase);
+    assert_eq!(phase, Some("tapped"), "{:#?}", h.core.abstract_state());
+}
+
+/// verifies: MP-9, MP-9a; spec: §10.7
+///
+/// Found by the property above: during a tap, a writer's process survives
+/// SIGKILL and is left detached, then the queue is untapped. Such a
+/// process never runs its own code again (the kill is pending), so it
+/// writes nothing more, and the untap need not wait for it. The test
+/// environment once let it go on writing.
+#[test]
+fn untap_with_a_detached_writer_ends_clean() {
+    let config = CONFIGS[3];
+    let mut h = Harness::new(config);
+    h.respond.ready = Some((Duration::from_secs(2), CheckOutcome::Ok));
+    h.start();
+    h.advance(Duration::from_secs(5));
+    for s in [
+        Step::Reload(1, None),
+        Step::FromTool("@reply=r tap q".to_owned()),
+        Step::StopDetaches(true),
+        Step::Command("@reply=r start a 1".to_owned()),
+        Step::Advance(2000),
+        Step::Command("@reply=r untap q".to_owned()),
+    ] {
+        apply(&mut h, config, &s);
+    }
+    h.respond = pinout_core::testing::Responders::default();
+    h.command("shutdown");
+    h.advance(Duration::from_secs(4000));
+    assert!(h.exit_code().is_some());
+}

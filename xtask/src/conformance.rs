@@ -216,7 +216,15 @@ const TAP_GUIDED: &str = r#"
   action fault =
     nondet w = WRITERS.oneOf()
     restart(w)
-  action guided = any { traffic, traffic, traffic, traffic, protocol, protocol, protocol, fault, step }
+  action lose =
+    nondet w = WRITERS.oneOf()
+    loseChannel(w)
+  action recover =
+    nondet w = WRITERS.oneOf()
+    relaunch(w)
+  action guided = any {
+    traffic, traffic, traffic, traffic, protocol, protocol, protocol, fault, lose, recover, recover, step,
+  }
 "#;
 
 /// The mutants of `spec/README.md`, as `cfg(mutant = "…")` switches in

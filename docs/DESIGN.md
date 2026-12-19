@@ -1294,13 +1294,16 @@ for what spans slots: message ids, `set` commands, taps).
   this code (§15.3), and two mutants (`relaunch_acked_settings`,
   `dead_messages_outstanding`) check that the tests would notice.
 - **A writer out of reach** holds the tap. When a writer's channel closes
-  its outstanding messages are completed (its next launch gets the
-  desired values), but the process writes on until it exits, to wherever
-  it was last pointed. `allAcked` is therefore also false while any
-  writer of the tap has a live process with a closed channel. The model's
-  `restart` is atomic and cannot show the gap; `core_props` found it, and
-  the mutant `tap_ignores_closed_writer` checks that its regression test
-  would notice.
+  the process writes on, to wherever it was last pointed, until it
+  exits; its outstanding messages are completed then, and its next launch
+  gets the desired values. `allAcked` is therefore also false while any
+  writer of the tap has a live process with a closed channel (the
+  model's `reachable`), and the core restarts such a writer while a tap
+  controls it: when the channel closes during a tap, or when a tap starts
+  (the model's `loseChannel` and `relaunch`). `core_props` found the gap
+  before the model had these actions; with `allAcked` as it was, the
+  model finds it too (`noStranded`). The mutant
+  `tap_ignores_closed_writer` checks that the conformance replay notices.
 - A `request` step is left out of the steps handed to `Stop` when the
   process did not declare the `stop` capability or its channel is closed
   (§10.5).
@@ -1816,7 +1819,7 @@ for all three: `lifecycle.qnt`, `reload.qnt` and `tap.qnt`.
    generator reaches about once in a thousand runs, among them a backoff
    timer that fires on a slot beyond a shrunk group's new count.
 3. **Mutation parity.** The mutants listed in `spec/README.md` are
-   re-created as `cfg(mutant = "...")` switches in the core, 19 in all.
+   re-created as `cfg(mutant = "...")` switches in the core, 20 in all.
    `cargo xtask mutants` builds the core's tests with each switch on and
    requires that at least one test fails:
 

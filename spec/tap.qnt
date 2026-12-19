@@ -11,6 +11,10 @@
  *     items (set target, hold, release) and acknowledges them. A writer may
  *     be restarted at any point; its unread messages are lost, and the
  *     relaunched process gets pinout's *desired* settings (target and hold).
+ *     A writer's channel to pinout may also close while the process runs
+ *     on: it can no longer be told anything, and writes on to the queue it
+ *     was last told to, until pinout relaunches it (which pinout does while
+ *     a tap controls it).
  *   - tee: takes an item from the tap queue (one step), then forwards it to
  *     the original queue and, optionally, to the copy queue (another step),
  *     so an item can be "in hand" between the two.
@@ -28,7 +32,7 @@ module tap {
   const WRITERS: Set[str]
   const N_ITEMS: int        // items each writer produces
   const USE_HOLD: bool
-  const MAX_RESTARTS: int   // total writer restarts allowed in a run
+  const MAX_RESTARTS: int   // total writer restarts and lost channels allowed in a run
 
   type Item = { w: str, seq: int }
   type Msg = { kind: str, dest: str }   // kind: "set" | "hold" | "release"
@@ -45,6 +49,7 @@ module tap {
     nextSeq: str -> int,          // writer: next item sequence number
     mailbox: str -> List[Msg],    // pinout → writer messages not yet applied
     pending: str -> int,          // pinout: messages sent and not yet acknowledged
+    reachable: str -> bool,       // the writer's channel to pinout is open
     desiredTarget: str -> str,    // pinout's record of each writer's setting
     desiredHeld: str -> bool,     // pinout's record of hold
     phase: str,                   // pinout's tap/untap phase
@@ -59,10 +64,15 @@ module tap {
   pure def toSet(l: List[Item]): Set[Item] =
     l.foldl(Set(), (acc, x) => acc.union(Set(x)))
 
+  // A writer out of reach gets nothing: its relaunch delivers the desired
+  // settings.
   pure def sendAll(st: State, kind: str, dest: str): State = {
     ...st,
-    mailbox: st.mailbox.keys().mapBy(w => st.mailbox.get(w).append({ kind: kind, dest: dest })),
-    pending: st.pending.keys().mapBy(w => st.pending.get(w) + 1),
+    mailbox: st.mailbox.keys().mapBy(w =>
+      if (st.reachable.get(w)) st.mailbox.get(w).append({ kind: kind, dest: dest })
+      else st.mailbox.get(w)),
+    pending: st.pending.keys().mapBy(w =>
+      if (st.reachable.get(w)) st.pending.get(w) + 1 else st.pending.get(w)),
   }
 
   pure def applyMsg(st: State, w: str, m: Msg): State =
@@ -70,7 +80,9 @@ module tap {
     else if (m.kind == "hold") { ...st, held: st.held.set(w, true) }
     else { ...st, held: st.held.set(w, false) }
 
-  val allAcked: bool = WRITERS.forall(w => s.pending.get(w) == 0)
+  // Every message acknowledged, and no writer out of reach: one that is
+  // still writes where it was last told to, whatever pinout desires.
+  val allAcked: bool = WRITERS.forall(w => s.pending.get(w) == 0 and s.reachable.get(w))
   val tapEmpty: bool = s.tapQ.length() == 0 and s.inHand.length() == 0
 
   // --------------------------------------------------------------------- init
@@ -83,6 +95,7 @@ module tap {
     nextSeq: WRITERS.mapBy(_ => 0),
     mailbox: WRITERS.mapBy(_ => []),
     pending: WRITERS.mapBy(_ => 0),
+    reachable: WRITERS.mapBy(_ => true),
     desiredTarget: WRITERS.mapBy(_ => "orig"),
     desiredHeld: WRITERS.mapBy(_ => false),
     phase: "idle",
@@ -120,6 +133,37 @@ module tap {
       ...s,
       restarts: s.restarts + 1,
       mailbox: s.mailbox.set(w, []),
+      pending: s.pending.set(w, 0),
+      reachable: s.reachable.set(w, true),
+      target: s.target.set(w, s.desiredTarget.get(w)),
+      held: s.held.set(w, s.desiredHeld.get(w)),
+    },
+  }
+
+  // The writer's channel closes; the process runs on. Its unread messages
+  // are lost; pinout counts them outstanding until the relaunch, which
+  // delivers the desired settings. Its target and hold stay as they were.
+  action loseChannel(w: str): bool = all {
+    s.reachable.get(w),
+    s.restarts < MAX_RESTARTS,
+    s' = {
+      ...s,
+      restarts: s.restarts + 1,
+      reachable: s.reachable.set(w, false),
+      mailbox: s.mailbox.set(w, []),
+    },
+  }
+
+  // pinout relaunches a writer out of reach while a tap controls it: when
+  // its channel closes during a tap, or at startTap if it closed before.
+  // The new process starts with the desired settings, as after restart.
+  action relaunch(w: str): bool = all {
+    not(s.reachable.get(w)),
+    s.phase != "idle",
+    s.phase != "done",
+    s' = {
+      ...s,
+      reachable: s.reachable.set(w, true),
       pending: s.pending.set(w, 0),
       target: s.target.set(w, s.desiredTarget.get(w)),
       held: s.held.set(w, s.desiredHeld.get(w)),
@@ -250,6 +294,7 @@ module tap {
     finished,
     WRITERS.exists(w => not(s.held.get(w)) and s.nextSeq.get(w) < N_ITEMS),
     WRITERS.exists(w => s.mailbox.get(w).length() > 0),
+    WRITERS.exists(w => not(s.reachable.get(w))) and s.phase != "idle" and s.phase != "done",
     s.teeRunning and s.inHand.length() == 0 and s.tapQ.length() > 0,
     s.teeRunning and s.inHand.length() > 0,
     s.orig.length() > 0,
@@ -265,7 +310,7 @@ module tap {
 
   action step = any {
     nondet w = WRITERS.oneOf()
-    any { write(w), handle(w), restart(w) },
+    any { write(w), handle(w), restart(w), loseChannel(w), relaunch(w) },
     teeTake,
     nondet keep = Set(true, false).oneOf()
     teeForward(keep),
@@ -318,7 +363,7 @@ module tap {
 
 // ------------------------------------------------------------ configurations
 
-// Untap with hold, 2 writers x 2 items, one restart anywhere.
+// Untap with hold, 2 writers x 2 items, one restart or lost channel anywhere.
 module tap_hold {
   import tap(WRITERS = Set("a", "b"), N_ITEMS = 2, USE_HOLD = true, MAX_RESTARTS = 1).*
 }

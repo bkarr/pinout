@@ -9,6 +9,10 @@ Nothing has been released yet. The interfaces below exist and are not
 frozen; they may change before 1.0.
 
 - Workspace created; libshr pinned at 0.20.1 (`libshr.rev`), which builds against musl.
+- **Tap**: no step of a tap or untap completes while a writer's process
+  runs with a closed managed channel; such a writer is restarted when a tap
+  starts or its channel closes during one, so no item is left in a tap
+  queue that nothing reads.
 - **Config** (`format = 1`): `[app]` and its tables, `[vars]`,
   `[objects.<name>]` (queues and maps), `[[stage]]`, `[process.<name>]`,
   `[job.<name>]`, `[watch.<name>]`, `[fanout.<name>]`; variables with

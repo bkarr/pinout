@@ -17,6 +17,8 @@
 //!   the trace;
 //! - every invariant of the model, under its name in `conform::tap`,
 //!   holds (`fifoPerWriter` excepted in `tap_nohold`, as in the model);
+//! - `reachable` is the core's view of the writer's channel
+//!   ([`Core::writer_reachable`]);
 //! - `restarts` is the trace's own counter and is not compared.
 //!
 //! | model action | core and environment |
@@ -25,6 +27,8 @@
 //! | `write(w)`, `teeTake`, `teeForward(keep)`, `consume` | the environment only |
 //! | `handle(w)` | the writer applies its oldest message; `Event::ManagedLine(ack <id>)` |
 //! | `restart(w)` | `Event::Exited`, the backoff timer, `Event::Spawned`, `hello`: the handshake carries the settings and the hold state the new process starts with |
+//! | `loseChannel(w)` | `Event::ManagedClosed`; if a tap controls the writer, the core's restart of it is dispatched (`Effect::Stop`) |
+//! | `relaunch(w)` | the writer is stopping by the core's restart; `Event::Exited`, and the launch that follows, as for `restart(w)` |
 //! | `startTap` | `Event::Command(tap q)`, then `Event::TapStarted(Ok)` for its `Effect::StartTap` |
 //! | `tapComplete`, `holdComplete`, `switchComplete`, `releaseComplete` | the tap step of the same name ([`TapStep`]) |
 //! | `startUntap` | `Event::Command(untap q)`; `untap q unordered` where the model has `USE_HOLD = false` |
@@ -32,8 +36,11 @@
 //! | `stutter` | `Event::TapStopped`: the tap is gone |
 //!
 //! Each writer of the model is a managed group of one instance, with one
-//! setting that names the queue. The model's `restart` is one step; here
-//! the exit, the backoff and the new launch happen within it.
+//! setting that names the queue. The model's `restart` and `relaunch` are
+//! one step each; here the exit, the backoff and the new launch happen
+//! within it. The core's lifecycle actions (`Internal::Dispatch`,
+//! `Internal::OpDone`) are not steps of this model: they run, for the
+//! writer slots only, at the end of every step that can enable them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -110,6 +117,8 @@ const ACTIONS: &[&str] = &[
     "write",
     "handle",
     "restart",
+    "loseChannel",
+    "relaunch",
     "teeTake",
     "teeForward",
     "consume",
@@ -128,10 +137,16 @@ const ACTIONS: &[&str] = &[
 const HOLD_ONLY: &[&str] = &["holdComplete", "drainComplete", "releaseComplete"];
 const NOHOLD_ONLY: &[&str] = &["drainAfterSwitch"];
 
-/// The guided step takes `restart` through `fault`, which only picks the
+/// The guided step takes `restart` through `fault`, `loseChannel`
+/// through `lose` and `relaunch` through `recover`, which only pick the
 /// writer.
 fn action_name(a: &str) -> &str {
-    if a == "fault" { "restart" } else { a }
+    match a {
+        "fault" => "restart",
+        "lose" => "loseChannel",
+        "recover" => "relaunch",
+        _ => a,
+    }
 }
 
 fn config_for(trace: &str) -> &'static ModelCfg {
@@ -292,6 +307,51 @@ impl Replay {
         self.effects(fx, false);
     }
 
+    /// The core's lifecycle actions for the writer slots, until none is
+    /// enabled: an operation the core queued (its restart of a writer out
+    /// of reach) is carried out.
+    fn lifecycle(&mut self) {
+        loop {
+            let mut ran = false;
+            for w in self.cfg.writers {
+                let Some(slot) = self.core.slot_view(w, 0).map(|v| v.slot.slot) else {
+                    continue;
+                };
+                for action in [
+                    pinout_core::app::Internal::Dispatch(slot),
+                    pinout_core::app::Internal::OpDone(slot),
+                ] {
+                    if let Some(fx) = self.core.step_internal(Time::ZERO, action, &self.host) {
+                        ran = true;
+                        self.effects(fx, false);
+                    }
+                }
+            }
+            if !ran {
+                break;
+            }
+        }
+    }
+
+    /// The writer's process exits, and is launched again: by the backoff
+    /// timer after a crash, or by the restart the core is carrying out.
+    fn exit_and_relaunch(&mut self, name: &str) {
+        let group = name.split('#').next().unwrap().to_owned();
+        let slot = self.core.slot_view(&group, 0).unwrap().slot;
+        self.env.down(name);
+        self.event(Event::Exited(slot, ExitStatus::Code(1)));
+        self.lifecycle();
+        let key = TimerKey::Backoff(slot.slot);
+        if let Some(epoch) = self.timers.remove(&key) {
+            self.event(Event::Timer(key, epoch));
+            self.lifecycle();
+        }
+        assert!(
+            self.env.writers[name].alive,
+            "the writer was launched again and given its settings"
+        );
+    }
+
     fn tap_id(&self) -> u64 {
         self.tap.expect("a tap exists")
     }
@@ -321,21 +381,30 @@ impl Replay {
                 let ack = self.env.handle(&name).expect("`handle` is enabled");
                 self.event(Event::ManagedLine(slot, ack));
             }
-            "restart" => {
+            "restart" => self.exit_and_relaunch(&w()),
+            "loseChannel" => {
                 let name = w();
                 let group = name.split('#').next().unwrap().to_owned();
                 let slot = self.core.slot_view(&group, 0).unwrap().slot;
-                self.env.down(&name);
-                self.event(Event::Exited(slot, ExitStatus::Code(1)));
-                let key = TimerKey::Backoff(slot.slot);
-                let epoch = self.timers.remove(&key).expect("a backoff timer is armed");
-                self.event(Event::Timer(key, epoch));
-                assert!(
-                    self.env.writers[&name].alive,
-                    "the writer was launched again and given its settings"
-                );
+                self.env.lose_channel(&name);
+                self.event(Event::ManagedClosed(slot));
+                self.lifecycle();
             }
-            "startTap" => self.command("tap q"),
+            "relaunch" => {
+                let name = w();
+                let group = name.split('#').next().unwrap().to_owned();
+                let state = self.core.slot_view(&group, 0).unwrap().state;
+                assert_eq!(
+                    state,
+                    pinout_core::slot::SlotState::Stopping,
+                    "the model relaunches {name}, so the core must be restarting it"
+                );
+                self.exit_and_relaunch(&name);
+            }
+            "startTap" => {
+                self.command("tap q");
+                self.lifecycle();
+            }
             "startUntap" => {
                 if self.cfg.use_hold {
                     self.command("untap q");
@@ -459,6 +528,16 @@ impl Replay {
                 &format!("alive({w})"),
                 ours.alive.to_string(),
                 "true".to_owned(),
+            );
+            check(
+                &format!("reachable({w})"),
+                self.core.writer_reachable(w, 0).to_string(),
+                str_map(&v["reachable"])[*w].as_bool().unwrap().to_string(),
+            );
+            check(
+                &format!("unreachable in the environment ({w})"),
+                ours.unreachable.to_string(),
+                (!str_map(&v["reachable"])[*w].as_bool().unwrap()).to_string(),
             );
         }
         for (what, ours, model) in [
@@ -634,11 +713,23 @@ fn walk(cfg: &'static ModelCfg, seed: u64) -> BTreeMap<&'static str, String> {
                 enabled.push(state(name, Value::Null));
             }
         }
-        // A restart now and then, wherever the run is.
+        // pinout relaunches a writer out of reach while a tap controls it.
+        for w in cfg.writers {
+            if !r.core.writer_reachable(w, 0) && phase != "idle" && phase != "done" {
+                let pick = serde_json::json!({ "w": some(Value::from(*w)) });
+                enabled.push(state("relaunch", pick));
+            }
+        }
+        // A restart or a lost channel now and then, wherever the run is.
         let st = if restarts < cfg.max_restarts && rng.below(12) == 0 {
             restarts += 1;
             let w = cfg.writers[rng.below(cfg.writers.len())];
-            state("restart", serde_json::json!({ "w": some(Value::from(w)) }))
+            let action = if r.core.writer_reachable(w, 0) && rng.below(2) == 0 {
+                "loseChannel"
+            } else {
+                "restart"
+            };
+            state(action, serde_json::json!({ "w": some(Value::from(w)) }))
         } else if enabled.is_empty() {
             break;
         } else {
