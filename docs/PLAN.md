@@ -18,7 +18,8 @@ In one line: M0 to M6 are built, with the gaps of §16; nothing of M7 is
 built. Every P1 and P2 requirement has a tagged test, and `cargo xtask
 ci` passes in CI on native x86_64 and aarch64 runners, with Rust stable
 and 1.85; a static musl binary is built and the tests pass against musl.
-No release has been made.
+No release has been made; a tag `v<version>` makes one
+(docs/RELEASING.md).
 
 The milestones M1 to M7 are those of SPECIFICATION §17. Each is broken
 into work packages (`M3-4` is the fourth package of M3). A work package is
@@ -476,10 +477,13 @@ specification or the design are recorded in those documents, not here.
    integration tests and layout tests included, passes on a native
    aarch64 runner. The soak and chaos runs, and the repeated tap and
    fan-out runs of TESTING §9.4, have not been run there.
-3. **The static musl binary is x86_64 only** (NF-1a). CI builds it on
-   Alpine, checks that it is statically linked and runs, and runs the
-   whole test suite against musl (a debug build, as the gate does). There
-   is no aarch64 musl build, and no binary is published.
+3. **The static musl binary is tested on x86_64 only** (NF-1a). CI
+   makes the release archive on Alpine with `cargo xtask dist` (a static
+   release binary, checked) and runs the whole test suite against musl (a
+   debug build, as the gate does). The release workflow builds the
+   aarch64 archive too, natively, but only on a tag or by hand, and runs
+   no tests on aarch64 musl. No release has been made
+   (docs/RELEASING.md).
 4. **Rust 1.85 is tested** (NF-2): the gate passes with it in CI, on both
    architectures. Clippy on the newest stable can still flag new lints at
    any time and fail the gate.

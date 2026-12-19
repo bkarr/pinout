@@ -833,8 +833,17 @@ pull requests, in a matrix of native `ubuntu-24.04` (x86_64) and
 `ubuntu-24.04-arm` (aarch64) runners with stable Rust and with 1.85, the
 declared minimum, after building libshr at the pinned revision with
 `cargo xtask libshr`. A second job, in an Alpine container (whose gcc
-has a libatomic built for musl), builds a release binary, checks that it
-is statically linked and runs, and runs `cargo test --workspace`.
+has a libatomic built for musl), makes the release archive with `cargo
+xtask dist` (a static release binary that reports the workspace version,
+the licences of what is compiled into it, the schemas it prints;
+docs/RELEASING.md), and runs `cargo test --workspace`.
+
+`.github/workflows/release.yml` runs on a tag `v<version>`: the whole of
+`ci.yml` on the tagged commit, a check of the tag against the workspace
+version and CHANGELOG.md, and the archive built natively on an x86_64 and
+an aarch64 runner, which it publishes as a GitHub release. Run by hand,
+it does the same and publishes nothing. Of the release pipeline below,
+only that is built.
 
 All five jobs pass; each takes about 7 to 8 minutes, most of it the
 stress runs. GitHub-hosted Ubuntu 24.04 and Alpine are the only

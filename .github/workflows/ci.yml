@@ -2,6 +2,8 @@ name: ci
 on:
   push: { branches: [master] }
   pull_request:
+  # The release workflow runs the same gate on the tagged commit.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -38,17 +40,20 @@ jobs:
       # The 64 MB default is below the free space `check` warns about.
       options: --shm-size=1g
     steps:
-      - run: apk add --no-cache bash file gcc git linux-headers make musl-dev
+      - run: apk add --no-cache bash file gcc git linux-headers make musl-dev tar
       - uses: actions/checkout@v7
       - name: Build libshr at the pinned revision
         run: |
           cargo xtask libshr
           echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
           echo "LIBATOMIC_DIR=/usr/lib" >> "$GITHUB_ENV"
-      - run: cargo build --release -p pinout
-      - name: The binary is static and runs
+      # The release archive, as the release workflow makes it: the build
+      # is static and reports the workspace version, and the licences of
+      # what is compiled in are allowed (docs/RELEASING.md).
+      - name: Release archive
         run: |
+          cargo xtask dist
           file target/release/pinout | grep -q "static-pie linked\|statically linked"
-          target/release/pinout --version
+          tar -tzf target/dist/pinout-*.tar.gz
       - name: Tests against musl
         run: cargo test --workspace

@@ -20,3 +20,7 @@ shr = { path = "../../crates/shr", version = "0.1.0" }
 [dev-dependencies]
 shr = { path = "../../crates/shr", version = "0.1.0", features = ["testing"] }
 tempfile = "3"
+
+# Test and build tooling, not shipped: it does not take the workspace
+# lints, which forbid the unwraps and panics it uses to fail fast.
+[lints]

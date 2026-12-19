@@ -1,4 +1,4 @@
-//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference>`.
+//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference|dist|release-check|release-notes>`.
 //!
 //! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
 //!   clippy, documentation, the tests, the fixed-trace replay, the P1-only
@@ -22,8 +22,12 @@
 //! - `schema` prints the JSON Schema of the config format (CFG-8), and
 //!   `gen-reference` prints the config reference rendered from the same
 //!   table, as Markdown (NF-9).
+//! - `dist` builds the release archive; `release-check <tag>` and
+//!   `release-notes <version>` serve the release workflow
+//!   (docs/RELEASING.md).
 
 mod conformance;
+mod dist;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,6 +45,15 @@ fn main() -> ExitCode {
         Some("replay") => conformance::replay(&root, &args[1..]),
         Some("mutants") => conformance::mutants(&root, &args[1..]),
         Some("schema") => schema(),
+        Some("dist") => dist::dist(&root),
+        Some("release-check") => match args.get(1) {
+            Some(tag) => dist::release_check(&root, tag),
+            None => Err("usage: cargo xtask release-check <tag>".into()),
+        },
+        Some("release-notes") => match args.get(1) {
+            Some(version) => dist::release_notes(&root, version),
+            None => Err("usage: cargo xtask release-notes <version>".into()),
+        },
         Some("gen-reference") => {
             print!("{}", pinout_core::schema::reference_markdown());
             Ok(())
@@ -48,7 +61,8 @@ fn main() -> ExitCode {
         _ => Err(
             "usage: cargo xtask <ci | trace [--require P1|P2] [--missing] | libshr \
              | replay [--regen | --fresh <n>] [--seed <s>] | mutants [<name>…] \
-             | soak [<seconds>] | schema | gen-reference>"
+             | soak [<seconds>] | schema | gen-reference | dist \
+             | release-check <tag> | release-notes <version>>"
                 .into(),
         ),
     };
@@ -290,7 +304,10 @@ fn libshr(root: &Path) -> Result<(), String> {
         .ok_or("libshr.rev: second line must be a commit")?
         .trim()
         .to_string();
-    let dir = root.join("target/libshr");
+    // In the cargo target directory, so that a build for another C
+    // library (CARGO_TARGET_DIR set, docs/RELEASING.md) has its own.
+    let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let dir = target.join("libshr");
     let has_commit = |dir: &Path| {
         Command::new("git")
             .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
@@ -307,7 +324,7 @@ fn libshr(root: &Path) -> Result<(), String> {
     }
     if !dir.join(".git").exists() || !has_commit(&dir) {
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(root.join("target")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
         let d = dir.to_string_lossy().to_string();
         run(
             root,

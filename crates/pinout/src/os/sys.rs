@@ -322,7 +322,9 @@ pub struct LocalTime {
 /// Converts seconds since the epoch to local time.
 #[must_use]
 pub fn local_time(unix_secs: u64) -> Option<LocalTime> {
-    let t = libc::time_t::try_from(unix_secs).ok()?;
+    // `time_t`, by inference from `localtime_r`: naming the type is
+    // deprecated on musl (libc#1848).
+    let t = unix_secs.try_into().ok()?;
     // SAFETY: an all-zero `tm` is a valid value for localtime_r to fill.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are valid for the call; localtime_r is the

@@ -119,6 +119,24 @@ pinout list                                          # running instances
 A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md), and
 `examples/` has applications that run as they are.
 
+## Install
+
+No version has been released yet; until then, build from source (below).
+A release has a static binary for x86_64 and for aarch64 Linux: download
+the archive for your machine from the
+[releases](https://github.com/bkarr/pinout/releases), check it and unpack
+it.
+
+```sh
+sha256sum -c pinout-<version>-x86_64-unknown-linux-musl.tar.gz.sha256
+tar -xzf pinout-<version>-x86_64-unknown-linux-musl.tar.gz
+```
+
+The binary needs Linux 5.3 or later and nothing else: no particular glibc,
+and no libshr installed. The archive also has the guide, the JSON Schemas
+and the example systemd units. [docs/RELEASING.md](docs/RELEASING.md) says
+how releases are made.
+
 ## Build and try
 
 pinout needs Linux (kernel 5.3 or later), a stable Rust toolchain (1.85 or
@@ -184,6 +202,7 @@ performance measurements and the requirement trace. `cargo xtask soak
 | [docs/DESIGN.md](docs/DESIGN.md) | The Rust implementation: crates, the pure state-machine core and its runtime, tasks and threads, how each specified algorithm maps to code, and testing against the Quint models |
 | [docs/TESTING.md](docs/TESTING.md) | Testing and verification plan: spec-driven unit tests, property tests, fuzzing, model conformance, integration, soak, chaos and performance tests, CI |
 | [docs/PLAN.md](docs/PLAN.md) | Implementation plan: work packages for each milestone, their order and dependencies, exit criteria, what is needed from libshr, and open decisions |
+| [docs/RELEASING.md](docs/RELEASING.md) | How a release is made, what its archives hold, and how to check one |
 | [spec/](spec/README.md) | [Quint](https://quint-lang.org) models of the concurrent parts, checked with TLC |
 
 ### Formal models
@@ -242,7 +261,8 @@ at your option.
 
 pinout binaries link [libshr](https://github.com/bkarr/libshr) statically.
 libshr is MIT-licensed, and its copyright notice is included in binary
-distributions.
+distributions, with the licences of the Rust packages compiled in
+(`THIRD-PARTY-LICENSES.md` in each release archive).
 
 ### Contribution
 

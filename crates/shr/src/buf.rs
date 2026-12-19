@@ -361,7 +361,9 @@ pub(crate) fn system_time(ts: libc::timespec) -> Option<SystemTime> {
 pub(crate) fn timespec(d: Duration) -> libc::timespec {
     let secs = d.as_secs().min(i32::MAX.unsigned_abs().into());
     libc::timespec {
-        tv_sec: libc::time_t::try_from(secs).unwrap_or(libc::time_t::MAX),
+        // `time_t` is inferred: naming it is deprecated on musl
+        // (libc#1848). `secs` fits in an `i32`, so this cannot fail.
+        tv_sec: secs.try_into().unwrap_or(i32::MAX.into()),
         tv_nsec: d.subsec_nanos().into(),
     }
 }
@@ -423,7 +425,7 @@ mod tests {
         let ts = timespec(Duration::from_millis(1250));
         assert_eq!((ts.tv_sec, ts.tv_nsec), (1, 250_000_000));
         let long = timespec(Duration::MAX);
-        assert_eq!(long.tv_sec, libc::time_t::from(i32::MAX));
+        assert_eq!(long.tv_sec, i64::from(i32::MAX));
         assert!(long.tv_nsec < 1_000_000_000);
     }
 
