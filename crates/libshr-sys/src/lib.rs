@@ -618,16 +618,16 @@ mod tests {
             *mut c_long,
         ) -> sh_status_e = shr_q_head;
         #[cfg(libshr_key_scan)]
-        let _ = shr_map_scan as usize;
+        let _ = shr_map_scan as *const () as usize;
         #[cfg(libshr_notify)]
         let _ = (
-            shr_map_wait as usize,
-            shr_map_wake as usize,
-            shr_map_mark as usize,
+            shr_map_wait as *const () as usize,
+            shr_map_wake as *const () as usize,
+            shr_map_mark as *const () as usize,
         );
         #[cfg(libshr_when_full)]
-        let _ = shr_map_create_mode as usize;
+        let _ = shr_map_create_mode as *const () as usize;
         #[cfg(libshr_ro_open)]
-        let _ = shr_map_open_mode as usize;
+        let _ = shr_map_open_mode as *const () as usize;
     }
 }

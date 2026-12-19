@@ -184,7 +184,9 @@ impl Session {
         if let Some(every) = o.status_every {
             let (out, log) = (Arc::clone(&self.out), o.log.clone());
             std::thread::spawn(move || {
-                for n in 1u64.. {
+                let mut n = 0u64;
+                loop {
+                    n += 1;
                     std::thread::sleep(every);
                     send(&out, log.as_ref(), &format!("status tick {n}"));
                     send(&out, log.as_ref(), &format!("metric ticks={n}"));
@@ -243,14 +245,12 @@ impl Session {
                     self.send(&format!("pong {rest}"));
                 }
             }
-            "stop" => {
-                if !self.opts.ignore_stop {
-                    if self.opts.exit_on_stop {
-                        std::process::exit(0);
-                    }
-                    self.shared.stopping.store(true, Ordering::Release);
-                    self.change(|s| s.stop = true);
+            "stop" if !self.opts.ignore_stop => {
+                if self.opts.exit_on_stop {
+                    std::process::exit(0);
                 }
+                self.shared.stopping.store(true, Ordering::Release);
+                self.change(|s| s.stop = true);
             }
             _ => {}
         }

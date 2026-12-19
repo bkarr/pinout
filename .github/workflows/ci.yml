@@ -29,15 +29,21 @@ jobs:
       - name: Gate
         run: cargo xtask ci
 
+  # The static binary (NF-1a), built natively on Alpine: its gcc brings a
+  # libatomic.a made for musl, which a glibc distribution does not have.
   musl:
     runs-on: ubuntu-24.04
+    container: rust:alpine
     steps:
+      - run: apk add --no-cache bash file gcc git linux-headers make musl-dev
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with: { targets: x86_64-unknown-linux-musl }
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Build libshr for musl
+      - name: Build libshr at the pinned revision
         run: |
-          CC=musl-gcc cargo xtask libshr
+          cargo xtask libshr
           echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
-      - run: cargo build --release -p pinout --target x86_64-unknown-linux-musl
+          echo "LIBATOMIC_DIR=/usr/lib" >> "$GITHUB_ENV"
+      - run: cargo build --release -p pinout
+      - name: The binary is static and runs
+        run: |
+          file target/release/pinout | grep -q "static-pie linked\|statically linked"
+          target/release/pinout --version

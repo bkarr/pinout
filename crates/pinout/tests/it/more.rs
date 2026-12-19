@@ -16,6 +16,16 @@ pub fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// The log records, one to a line.
+fn record_lines(records: &[Value]) -> String {
+    let mut out = String::new();
+    for r in records {
+        out.push_str(&r.to_string());
+        out.push('\n');
+    }
+    out
+}
+
 /// Two groups; `{b_args}` is what a reload changes.
 const TWO: &str = r#"
 [[stage]]
@@ -222,7 +232,7 @@ settle = "20ms"
     assert!(!describe_text.contains(SECRET));
     assert!(!run.ctl_ok(&["status"]).contains(SECRET));
     std::thread::sleep(Duration::from_millis(100));
-    let log: String = run.records().iter().map(|r| format!("{r}\n")).collect();
+    let log: String = record_lines(&run.records());
     assert!(!log.contains(SECRET), "the secret is in the log");
     assert!(log.contains("my token is ***"));
     assert!(log.contains("TOKEN=***"));
@@ -620,10 +630,7 @@ settle = "20ms"
     assert_eq!(run.wait_exit(), Some(2));
     let said = format!(
         "{}\n{}",
-        run.records()
-            .iter()
-            .map(|r| format!("{r}\n"))
-            .collect::<String>(),
+        record_lines(&run.records()),
         run.other_output().join("\n")
     );
     assert!(said.contains("emergency cleanup"), "{said}");

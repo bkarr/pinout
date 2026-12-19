@@ -1442,7 +1442,11 @@ groups = ["keep"]
     assert_eq!(run.wait_exit(), Some(3));
     let squatter = format!("second_{}", run.pid);
     let (names, procs) = run.leftovers();
-    assert_eq!(names, [squatter.clone()], "only what was there before");
+    assert_eq!(
+        names,
+        std::slice::from_ref(&squatter),
+        "only what was there before"
+    );
     assert!(procs.is_empty());
     assert!(
         run.find(|r| msg(r).contains("created queue `first`"))

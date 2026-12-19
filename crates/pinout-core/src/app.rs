@@ -1555,20 +1555,14 @@ impl Core {
                 continue;
             }
             s.queued = false;
-            match s.state {
-                // Nothing is launched once shutdown has begun (§6.3): the
-                // slot waits for its stage to be stopped.
-                SlotState::Queued if !stopping => {
-                    if self.acquire(id) {
-                        self.begin_start(id, cx);
-                    }
-                }
-                SlotState::Stopping if s.pid.is_some() && !s.stop_issued => {
-                    if self.acquire(id) {
-                        self.issue_stop(id, cx);
-                    }
-                }
-                _ => {}
+            // Nothing is launched once shutdown has begun (§6.3): the
+            // slot waits for its stage to be stopped.
+            let start = matches!(s.state, SlotState::Queued) && !stopping;
+            let stop = matches!(s.state, SlotState::Stopping) && s.pid.is_some() && !s.stop_issued;
+            if start && self.acquire(id) {
+                self.begin_start(id, cx);
+            } else if stop && self.acquire(id) {
+                self.issue_stop(id, cx);
             }
         }
     }

@@ -23,10 +23,8 @@ pub fn testproc() -> &'static Path {
         if let Some(p) = std::env::var_os("PINOUT_TESTPROC") {
             return PathBuf::from(p);
         }
-        // target/<profile>/deps/pinout-<hash> → target/<profile>
-        let exe = std::env::current_exe().unwrap();
-        let profile_dir = exe.parent().unwrap().parent().unwrap();
-        let release = profile_dir.file_name().is_some_and(|n| n == "release");
+        let start = std::env::current_exe().unwrap();
+        let release = !cfg!(debug_assertions);
         let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
         let mut cmd = std::process::Command::new(cargo);
         cmd.args(["build", "--quiet", "-p", "pinout-testproc"])
@@ -38,9 +36,13 @@ pub fn testproc() -> &'static Path {
             .status()
             .expect("cargo is needed to build pinout-testproc");
         assert!(status.success(), "building pinout-testproc failed");
-        let path = profile_dir.join("pinout-testproc");
-        assert!(path.is_file(), "{} was not built", path.display());
-        path
+        // The binary is in the profile directory, which is an ancestor of
+        // `start`; how many levels up depends on cargo's layout.
+        start
+            .ancestors()
+            .map(|dir| dir.join("pinout-testproc"))
+            .find(|path| path.is_file())
+            .unwrap_or_else(|| panic!("pinout-testproc was not built above {}", start.display()))
     })
 }
 

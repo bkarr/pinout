@@ -243,7 +243,37 @@ fn libshr(root: &Path) -> Result<(), String> {
     }
     run(&dir, "git", &["fetch", "--tags", "origin"])?;
     run(&dir, "git", &["checkout", "--detach", &commit])?;
-    run(&dir, "make", &["-C", "src"])?;
+    // libshr's makefiles name `gcc` themselves, so another compiler (a musl
+    // or cross one) has to be given on make's command line, not only in the
+    // environment.
+    match std::env::var("CC") {
+        Ok(cc) if !cc.is_empty() => {
+            let ar = std::env::var("AR").unwrap_or_else(|_| "ar".into());
+            run(&dir, "make", &["-C", "src", "clean"])?;
+            run(&dir, "make", &["-C", "src", &format!("CC={cc}")])?;
+            // The shared library is linked with the host `gcc` by
+            // `lib/Makefile`; with another compiler only the archive is made.
+            let _ = fs::remove_file(dir.join("lib/libshr.a"));
+            let _ = fs::remove_file(dir.join("lib/libshr.so"));
+            run(
+                &dir,
+                &ar,
+                &[
+                    "rcs",
+                    "lib/libshr.a",
+                    "src/shared_q.o",
+                    "src/shared_map.o",
+                    "src/shared_skiplist.o",
+                    "src/shared.o",
+                    "src/shared_int.o",
+                ],
+            )?;
+        }
+        _ => {
+            run(&dir, "make", &["-C", "src"])?;
+            run(&dir, "make", &["-C", "lib"])?;
+        }
+    }
     println!("LIBSHR_DIR={}", dir.display());
     Ok(())
 }

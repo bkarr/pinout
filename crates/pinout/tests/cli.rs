@@ -517,8 +517,8 @@ fn a_newer_config_format_is_refused() {
 /// a kernel that has pidfds (5.3 or later).
 #[test]
 fn the_platform_is_a_supported_one() {
-    assert!(cfg!(target_os = "linux"));
-    assert!(cfg!(any(target_arch = "x86_64", target_arch = "aarch64")));
+    const { assert!(cfg!(target_os = "linux")) };
+    const { assert!(cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))) };
     let release = std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap();
     let mut parts = release
         .split(|c: char| !c.is_ascii_digit())

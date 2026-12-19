@@ -1037,11 +1037,10 @@ fn regenerate_fixed_traces() {
             }
             let text = itf::compact(&std::fs::read_to_string(p).unwrap());
             let t = itf::parse(&name, &text);
-            let key: String = t
-                .states
-                .iter()
-                .map(|s| format!("{}{};", s.action, s.picks))
-                .collect();
+            let mut key = String::new();
+            for s in &t.states {
+                key.push_str(&format!("{}{};", s.action, s.picks));
+            }
             let actions = t.states.iter().map(|s| action_name(&s.action)).collect();
             distinct.insert(key, (t.states.len(), actions, text));
         }
