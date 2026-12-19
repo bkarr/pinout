@@ -206,7 +206,7 @@ fn it_28_board_example_end_to_end() {
             "workers=2".to_owned(),
         ],
     );
-    assert_eq!(again.wait_exit(), Some(0));
+    assert_eq!(again.wait_exit(), Some(0), "{:#?}", again.records());
     assert!(!again.path("claims.log").exists(), "a task was done twice");
     let resumed = snapshot_entries(&again.path("board.json"));
     let work = |entries: &BTreeMap<String, Value>| -> BTreeMap<String, Value> {

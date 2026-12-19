@@ -11,6 +11,14 @@ board() {
     "$pinout" map "$target" board "$@"
 }
 
+# Wait for the application to be running: an exit while it is still
+# starting would abort the startup, and a worker with nothing to do (a
+# board resumed from a finished snapshot) exits at once.
+until "$pinout" status "$target" --json 2>/dev/null |
+    tr -d ' \n' | grep -q '"app":{[^}]*"state":"running"'; do
+    sleep 0.05
+done
+
 # Wait for the word.
 until board get go >/dev/null 2>&1; do
     sleep 0.05
