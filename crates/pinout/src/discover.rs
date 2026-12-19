@@ -591,8 +591,8 @@ mod tests {
         let b = inst("board", 77, false);
         assert_eq!(
             list_text(&[b.clone(), a.clone()]),
-            "ID              PID  STATE  UPTIME\n\
-             board            77  dead   -\n\
+            "ID             PID  STATE  UPTIME\n\
+             board           77  dead   -\n\
              demo_eu1      4242  alive  2h 5m\n"
         );
         assert_eq!(list_text(&[]), "no pinout instances found\n");

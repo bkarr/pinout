@@ -399,12 +399,7 @@ mod tests {
             ("map", "registry", Role::Exported, "registry"),
             ("map", "settings", Role::Persist, "settings"),
             ("queue", "demo_in", Role::Imported, "in_q"),
-            (
-                "queue",
-                "pinout_rt_demo_eu1_4242_1",
-                Role::Runtime,
-                "tap 1",
-            ),
+            ("queue", "pinout_rt_demo_eu1_4242_1", Role::Runtime, "tap 1"),
         ] {
             m.add_object(ObjectLine {
                 kind: kind.into(),
@@ -544,10 +539,7 @@ mod tests {
         // A rewrite replaces the file and leaves no temporary behind.
         m.remove_proc("client", 0);
         m.write(dir.path()).unwrap();
-        assert_eq!(
-            Manifest::read_for(dir.path(), "demo_eu1", 4242).unwrap(),
-            m
-        );
+        assert_eq!(Manifest::read_for(dir.path(), "demo_eu1", 4242).unwrap(), m);
         let names: Vec<_> = std::fs::read_dir(dir.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
