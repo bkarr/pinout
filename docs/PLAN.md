@@ -332,14 +332,13 @@ are ready to freeze.
 | M6-8 | Output taps | I-4; spec §12.6 | Done in the core and in `exec/tap.rs`, with an integration scenario in `tests/it/m6.rs`; the lines an output tap dropped are in the status document |
 | M6-9 | Tool groups; per-group control queues with allow-lists | I-5, I-6 | Done, each with an integration scenario in `tests/it/m6.rs` |
 | M6-10 | testproc `--managed` and `--send-command`; soak and chaos suites | TESTING §8.2, §10 | Done: `tests/it/soak.rs`, run with `cargo xtask soak [seconds]`; not part of the gate |
-| M6-11 | 1.0 readiness: `xtask trace --require P2` has no gaps; compatibility corpus `tests/compat/1.0/`; guide, example systemd units, `--help` review | X-1, X-2, NF-9, H-8a; TESTING §14 | Partly: `trace --require P2` has no gaps and is in the gate; the compatibility corpus exists and is replayed by `crates/pinout-core/tests/compat.rs`; example systemd units done (`examples/systemd/`); no guide |
+| M6-11 | 1.0 readiness: `xtask trace --require P2` has no gaps; compatibility corpus `tests/compat/1.0/`; guide, example systemd units, `--help` review | X-1, X-2, NF-9, H-8a; TESTING §14 | Partly: `trace --require P2` has no gaps and is in the gate; the compatibility corpus exists and is replayed by `crates/pinout-core/tests/compat.rs`; example systemd units done (`examples/systemd/`); the guide is `docs/GUIDE.md` |
 
 **Exit (spec §17):** all P2 requirements met. TESTING §15: tap
 conformance, managed fuzz target, IT-24 to IT-26, soak and chaos,
 compatibility corpus started. **Release 1.0.**
 
-**State:** met on x86_64, except for the guide (NF-9) and for what only
-a second machine can show (§16.1). The protocol, the settings exchange
+**State:** met on x86_64, except for what only a second machine can show (§16.1). The protocol, the settings exchange
 and the tap machines are built in `pinout-core` and held to
 `spec/tap.qnt`; the runtime's part (the channel on fd 3, the tap and
 output-tap effects, the tee supervision) is built; IT-24 (thirteen
@@ -347,7 +346,7 @@ scenarios), IT-25 and IT-26 run it against the real binary, with
 scenarios for output taps, tool groups and group control queues beside
 them. The soak and chaos suites exist and have been run for 300 s each
 (TESTING §10.2, §10.3). No release has been made: 1.0 waits for CI on
-both architectures and for the guide.
+both architectures.
 
 ---
 
@@ -548,8 +547,11 @@ specification or the design are recorded in those documents, not here.
 
 ### 16.5 Documentation and interfaces
 
-18. **No user guide** (NF-9). The isolation statement BB-10 asks for is
-    in ARCHITECTURE.md and in the help of `pinout map` only.
+18. **The guide has no generated config reference** (NF-9).
+    `docs/GUIDE.md` is built around `examples/quotes` and states the
+    isolation BB-10 asks for (§11); the config reference is
+    `cargo xtask gen-reference`, which is not yet published as a
+    document.
 19. **`last_exit` gives the signal as a number**: `signal 11 (core
     dumped)`, where the specification's example shows a signal name.
 20. **No `--help` snapshots and no published schema for the status and

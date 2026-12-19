@@ -12,8 +12,7 @@ start, check, stop and restart them.
 > usable version is built (all P1 requirements), and so is what 1.0 needs
 > (P2): maps, reload, status, notifications, the blackboard features,
 > managed processes and taps, all tested end to end. Still missing for
-> 1.0: a user guide, and a second machine. So
-> far pinout has been built and tested on one x86_64 Linux machine only:
+> 1.0: a second machine. So far pinout has been built and tested on one x86_64 Linux machine only:
 > aarch64, the musl build and CI have not run yet. See [Roadmap](#roadmap),
 > and the list of known deviations and open items in
 > [docs/PLAN.md](docs/PLAN.md).
@@ -176,6 +175,7 @@ performance measurements and the requirement trace. `cargo xtask soak
 
 | | |
 |---|---|
+| [docs/GUIDE.md](docs/GUIDE.md) | User guide: writing, checking, running and changing applications, around the `examples/quotes` application; managed processes, taps, agents, production |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Start here: the breadboard model and how to build, debug, rewire and run applications with it; layers, components and the threading model |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | What pinout must do: goals, non-goals, and numbered requirements with priorities (P1 first usable version, P2 1.0, P3 later) |
 | [docs/SPECIFICATION.md](docs/SPECIFICATION.md) | How: Rust architecture, config format, variable model, lifecycles, control and managed protocols, CLI, milestones, open questions |
@@ -220,7 +220,7 @@ tests, and traces drawn from the models are replayed against it.
 | M3 | Objects, stages, supervision | Built |
 | M4 | Control, CLI, jobs, hooks: **first usable version** (all P1) | Built |
 | M5 | Maps, reload, status, notifications, systemd, blackboard features | Built |
-| M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs; no user guide yet |
+| M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs |
 | M7 | MCP server, overlays, and other P3 items | Not built; the P3 config keys that are already read give a warning that they have no effect |
 
 Every P1 and P2 requirement has a tagged test, and the gate passes, on
