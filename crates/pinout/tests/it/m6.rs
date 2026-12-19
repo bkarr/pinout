@@ -235,6 +235,9 @@ fn it_25_tap_and_untap_under_load() {
     run.ctl_ok(&["restart", "w", "#1"]);
     run.wait_inst(mark, "w", 1, "ready");
     flow(&run, "orig.result", 1000);
+    // The checking reader writes its count every 100 ms, so `flow` is
+    // approximate; the copy's own count says what passed the tap.
+    wait_until("copies", || reader.items() > 1000);
 
     let mark = run.mark();
     run.ctl_ok(&["untap", "q"]);
@@ -255,11 +258,7 @@ fn it_25_tap_and_untap_under_load() {
     assert_eq!(orig.get("ended"), 4, "{orig:#?}");
     copied.assert_copy(dropped, true);
     assert_eq!(copied.get("streams"), 4, "{copied:#?}");
-    // Every item went to the copy or was counted as dropped (IT-26).
-    assert!(
-        copied.get("items") + dropped > 1000,
-        "{dropped} dropped, {copied:#?}"
-    );
+    assert!(copied.get("items") > 1000, "{copied:#?}");
 }
 
 // ------------------------------------------------------------------ IT-24
@@ -761,6 +760,9 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
         let copy_result = run.path(&format!("copy{round}.result"));
         let reader = CopyReader::start(&copy, &copy_result);
         flow(&run, "orig.result", 600);
+        // `flow` is approximate (the count is written every 100 ms); the
+        // copy's own count says what passed the tap.
+        wait_until("copies", || reader.items() > 300);
         let mark = run.mark();
         let reply = run.ctl_ok(&["untap", "q", "unordered"]);
         assert!(reply.contains("untap of `q`: done"), "{reply}");
@@ -768,13 +770,7 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
         flow(&run, "orig.result", 300);
         let copied = reader.finish();
         copied.assert_copy(dropped, false);
-        // The tap saw the flow: every item is in the copy or counted as
-        // dropped, which happens when the copy queue fills before the
-        // reader is under way on a busy machine.
-        assert!(
-            copied.get("items") + dropped > 300,
-            "{dropped} dropped, {copied:#?}"
-        );
+        assert!(copied.get("items") > 300, "{copied:#?}");
         assert!(Queue::open(&copy, Mode::Read).is_err());
     }
     run.shutdown(0);
