@@ -16,7 +16,7 @@ jobs:
         rust: [stable, "1.85"]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.rust }}
@@ -39,7 +39,7 @@ jobs:
       options: --shm-size=1g
     steps:
       - run: apk add --no-cache bash file gcc git linux-headers make musl-dev
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build libshr at the pinned revision
         run: |
           cargo xtask libshr
