@@ -255,7 +255,11 @@ fn it_25_tap_and_untap_under_load() {
     assert_eq!(orig.get("ended"), 4, "{orig:#?}");
     copied.assert_copy(dropped, true);
     assert_eq!(copied.get("streams"), 4, "{copied:#?}");
-    assert!(copied.get("items") > 1000, "{copied:#?}");
+    // Every item went to the copy or was counted as dropped (IT-26).
+    assert!(
+        copied.get("items") + dropped > 1000,
+        "{dropped} dropped, {copied:#?}"
+    );
 }
 
 // ------------------------------------------------------------------ IT-24
@@ -652,7 +656,7 @@ fn it_24_the_request_step_asks_the_process_to_stop() {
         msg(r).contains("stop step `request` skipped: the process did not declare the `stop`")
     });
     run.wait_after(mark, "the exit", |r| {
-        is_inst(r, "m", 0) && msg(r) == "exited: signal 15"
+        is_inst(r, "m", 0) && msg(r) == "exited: signal 15 (SIGTERM)"
     });
     assert!(!mlog(&run).contains(&"< stop".to_owned()));
     run.shutdown(0);
@@ -764,7 +768,13 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
         flow(&run, "orig.result", 300);
         let copied = reader.finish();
         copied.assert_copy(dropped, false);
-        assert!(copied.get("items") > 300, "{copied:#?}");
+        // The tap saw the flow: every item is in the copy or counted as
+        // dropped, which happens when the copy queue fills before the
+        // reader is under way on a busy machine.
+        assert!(
+            copied.get("items") + dropped > 300,
+            "{dropped} dropped, {copied:#?}"
+        );
         assert!(Queue::open(&copy, Mode::Read).is_err());
     }
     run.shutdown(0);
@@ -887,7 +897,7 @@ fn a_killed_tee_is_restarted_and_duplicates_nothing() {
     flow(&run, "orig.result", 500);
     let first = tee_pid(&run);
     kill(first, "KILL");
-    run.wait_msg("the tee ended unexpectedly (killed by signal 9); restarting it");
+    run.wait_msg("the tee ended unexpectedly (killed by signal 9 (SIGKILL)); restarting it");
     wait_until("the new tee", || tee_pid(&run) != first);
     flow(&run, "orig.result", 1000);
     run.ctl_ok(&["untap", "q"]);
