@@ -122,7 +122,7 @@ A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md), and
 ## Build and try
 
 pinout needs Linux (kernel 5.3 or later), a stable Rust toolchain (1.85 or
-later) and a built libshr 0.20.0. The build looks for libshr in `../libshr`,
+later) and a built libshr 0.20.1. The build looks for libshr in `../libshr`,
 next to this repository, or wherever `LIBSHR_DIR` points; `cargo xtask
 libshr` fetches and builds the pinned revision (`libshr.rev`) under
 `target/libshr` and prints the `LIBSHR_DIR` to use.
@@ -205,7 +205,7 @@ tests, and traces drawn from the models are replayed against it.
 ## Requirements
 
 - Linux on x86_64 or aarch64, kernel 5.3 or later.
-- libshr 0.20.0, linked statically (`pinout --version` prints the
+- libshr 0.20.1, linked statically (`pinout --version` prints the
   version it was built against). A fully static binary can be built
   against musl on x86_64 (see the `musl` job in
   `.github/workflows/ci.yml`); none is published yet.

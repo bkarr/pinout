@@ -8,7 +8,7 @@ here from the first usable version on.
 Nothing has been released yet. The interfaces below exist and are not
 frozen; they may change before 1.0.
 
-- Workspace created; libshr pinned at 0.20.0 (`libshr.rev`).
+- Workspace created; libshr pinned at 0.20.1 (`libshr.rev`), which builds against musl.
 - **Config** (`format = 1`): `[app]` and its tables, `[vars]`,
   `[objects.<name>]` (queues and maps), `[[stage]]`, `[process.<name>]`,
   `[job.<name>]`, `[watch.<name>]`, `[fanout.<name>]`; variables with

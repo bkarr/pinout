@@ -35,7 +35,7 @@ You need:
 
 - Linux, kernel 5.3 or later, with `/dev/shm` writable;
 - Rust 1.85 or later, to build;
-- libshr 0.20.0. The build looks for it in `../libshr`, or wherever
+- libshr 0.20.1. The build looks for it in `../libshr`, or wherever
   `LIBSHR_DIR` points. `cargo xtask libshr` fetches and builds the pinned
   revision and prints the `LIBSHR_DIR` to use.
 
@@ -44,7 +44,7 @@ Build pinout and the test helper the examples use:
 ```sh
 cargo build --release
 bin=$PWD/target/release
-$bin/pinout --version          # pinout 0.1.0 (libshr 0.20.0)
+$bin/pinout --version          # pinout 0.1.0 (libshr 0.20.1)
 ```
 
 `pinout-testproc` is a small program that the tests and examples use to
