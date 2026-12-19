@@ -232,7 +232,22 @@ fn libshr(root: &Path) -> Result<(), String> {
         .trim()
         .to_string();
     let dir = root.join("target/libshr");
-    if !dir.join(".git").exists() {
+    let has_commit = |dir: &Path| {
+        Command::new("git")
+            .args(["cat-file", "-e", &format!("{commit}^{{commit}}")])
+            .current_dir(dir)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    // A clone left in `target` (by an earlier run, or restored by a CI
+    // cache that trims `target`) may be missing the commit, or be broken:
+    // fetch, and if the commit is still not there, clone again.
+    if dir.join(".git").exists() && !has_commit(&dir) {
+        let _ = run(&dir, "git", &["fetch", "--tags", "origin"]);
+    }
+    if !dir.join(".git").exists() || !has_commit(&dir) {
+        let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(root.join("target")).map_err(|e| e.to_string())?;
         let d = dir.to_string_lossy().to_string();
         run(
@@ -241,8 +256,7 @@ fn libshr(root: &Path) -> Result<(), String> {
             &["clone", "https://github.com/bkarr/libshr", &d],
         )?;
     }
-    run(&dir, "git", &["fetch", "--tags", "origin"])?;
-    run(&dir, "git", &["checkout", "--detach", &commit])?;
+    run(&dir, "git", &["checkout", "--detach", &commit, "--"])?;
     // libshr's makefiles name `gcc` themselves, so another compiler (a musl
     // or cross one) has to be given on make's command line, not only in the
     // environment.
