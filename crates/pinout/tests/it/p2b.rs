@@ -1103,8 +1103,11 @@ poll = "20ms"
     let new = fill(&config("two"), &run.id, run.dir.path());
     std::fs::write(&path, &new[..new.len() / 2]).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    std::fs::write(&path, &new).unwrap();
+    // Taken before the write: the watch sees the change after it, and its
+    // timer does not fire early, so the reload is at least the settle time
+    // after this, however long this thread waits for the CPU in between.
     let written = Instant::now();
+    std::fs::write(&path, &new).unwrap();
     let (at, _) = run.wait_after(mark, "the watch's reload", |r| {
         msg(r).starts_with("command from watch") && msg(r).ends_with("reload")
     });

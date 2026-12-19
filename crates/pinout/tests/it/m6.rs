@@ -732,12 +732,14 @@ fn it_24_the_channel_ends_when_pinout_dies() {
 /// its start.
 #[test]
 fn it_24_a_silent_process_fails_its_start() {
+    // Before the launch, so that a slow launch cannot make the 10 s look
+    // shorter.
+    let started = Instant::now();
     let mut run = managed(
         "msilent",
         "--no-hello --hang",
         "restart = \"never\"\ncritical = true",
     );
-    let started = Instant::now();
     run.wait_for("the failed start", |r| msg(r).contains("no `hello`"));
     assert!(started.elapsed() >= Duration::from_secs(9));
     assert_eq!(run.wait_exit(), Some(2));
