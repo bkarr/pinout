@@ -33,7 +33,10 @@ jobs:
   # libatomic.a made for musl, which a glibc distribution does not have.
   musl:
     runs-on: ubuntu-24.04
-    container: rust:alpine
+    container:
+      image: rust:alpine
+      # The 64 MB default is below the free space `check` warns about.
+      options: --shm-size=1g
     steps:
       - run: apk add --no-cache bash file gcc git linux-headers make musl-dev
       - uses: actions/checkout@v4
@@ -47,3 +50,5 @@ jobs:
         run: |
           file target/release/pinout | grep -q "static-pie linked\|statically linked"
           target/release/pinout --version
+      - name: Tests against musl
+        run: cargo test --workspace

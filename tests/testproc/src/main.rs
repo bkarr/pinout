@@ -255,7 +255,13 @@ fn write_file(path: &str, text: &str) {
         .unwrap_or_else(|e| usage(&format!("cannot write {path}: {e}")));
 }
 
-fn limit(resource: libc::__rlimit_resource_t) -> String {
+/// What `getrlimit` takes: glibc has a type of its own, musl an `int`.
+#[cfg(target_env = "gnu")]
+type Resource = libc::__rlimit_resource_t;
+#[cfg(not(target_env = "gnu"))]
+type Resource = libc::c_int;
+
+fn limit(resource: Resource) -> String {
     let mut r = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,

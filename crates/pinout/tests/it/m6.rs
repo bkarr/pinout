@@ -672,6 +672,8 @@ fn it_24_status_and_metrics_are_shown() {
     );
     run.wait_running();
     let mut slot = Value::Null;
+    // The flood may still be arriving when the first drops are counted:
+    // wait until most of it has been.
     wait_until("the status and the metrics", || {
         slot = slot_m(&status(&run));
         slot["status"]
@@ -679,7 +681,7 @@ fn it_24_status_and_metrics_are_shown() {
             .is_some_and(|s| s.starts_with("flood "))
             && slot["metrics"]["pinout.managed_dropped"]
                 .as_u64()
-                .is_some_and(|n| n > 0)
+                .is_some_and(|n| n >= 400)
     });
     assert_eq!(slot["metrics"]["depth"], 3.0, "{slot}");
     assert_eq!(slot["metrics"]["rate"], 1.5, "{slot}");

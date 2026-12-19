@@ -831,10 +831,24 @@ mod tests {
         std::fs::create_dir_all(&shm).unwrap();
         let fake = bin.join("pinout");
         std::fs::copy("/bin/sleep", &fake).unwrap();
-        let mut owner = std::process::Command::new(&fake)
-            .arg("600")
-            .spawn()
-            .unwrap();
+        // `argv[0]` stays `sleep`, for a `sleep` that is BusyBox, which picks
+        // its applet by that name; discovery goes by /proc/<pid>/exe.
+        let mut command = std::process::Command::new(&fake);
+        std::os::unix::process::CommandExt::arg0(&mut command, "sleep");
+        command.arg("600");
+        // A thread of another test that forks while the copy is still open
+        // for writing holds it open in its child for a moment: the exec then
+        // fails with ETXTBSY.
+        let mut tries = 0;
+        let mut owner = loop {
+            match command.spawn() {
+                Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && tries < 100 => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                other => break other.unwrap(),
+            }
+        };
         let pid = owner.id();
         // `spawn` returns once the child has forked; wait for its exec, so
         // that /proc shows the fake binary and not this test.

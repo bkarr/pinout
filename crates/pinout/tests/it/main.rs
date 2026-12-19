@@ -400,7 +400,9 @@ grace_min = "400ms"
     let grace = ts_millis(&r4) - ts_millis(&r3);
     assert!((395..1500).contains(&grace), "grace was {grace} ms");
     let stamp = |name: &str| wait_file(&run.path(name)).trim().parse::<u128>().unwrap();
-    assert!(stamp("step1") < stamp("step2"));
+    // Step 2 ran only if step 1's file was there. A `date` without `%N`
+    // (BusyBox) gives whole seconds, so the stamps may be equal.
+    assert!(stamp("step1") <= stamp("step2"));
     // Stopped by command: not a failure, and it stays stopped (C-2b).
     assert!(run.find(|r| msg(r).contains("degraded")).is_none());
     run.shutdown(0);
