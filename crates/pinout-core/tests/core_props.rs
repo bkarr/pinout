@@ -938,3 +938,30 @@ proptest! {
         }
     }
 }
+
+/// verifies: MP-9, MP-9a; spec: §10.7
+///
+/// Found by the property above in CI: a writer's channel closes while its
+/// queue is tapped (the process lives on, unmanaged), then the queue is
+/// untapped. The writer cannot be told to go back, and must not be left
+/// writing to a tap queue nobody reads.
+#[test]
+fn untap_after_a_writer_s_channel_closed_strands_nothing() {
+    let config = CONFIGS[3];
+    let mut h = Harness::new(config);
+    h.respond.ready = Some((Duration::from_secs(2), CheckOutcome::Ok));
+    h.start();
+    apply(&mut h, config, &Step::StopDelay(2));
+    h.advance(Duration::from_secs(5));
+    for s in [
+        Step::FromTool("@reply=r tap q".to_owned()),
+        Step::ManagedClosed { group: 0, index: 0 },
+        Step::Command("@reply=r untap q".to_owned()),
+    ] {
+        apply(&mut h, config, &s);
+    }
+    h.respond = pinout_core::testing::Responders::default();
+    h.command("shutdown");
+    h.advance(Duration::from_secs(4000));
+    assert!(h.exit_code().is_some());
+}

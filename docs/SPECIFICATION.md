@@ -1766,7 +1766,12 @@ items still in T (MP-9).
 **A writer that restarts while tapped** relaunches with its desired
 settings, which still point to T (§10.3), so the tap stays intact. A
 writer whose channel is lost while tapped is restarted for the same reason
-(§10.2).
+(§10.2). Until that process has exited it cannot be told anything and goes
+on writing where it was last told to, so no step of a tap or an untap
+completes while a writer has a running process with a closed channel: an
+untap that went on would stop the tee while the process still writes to T.
+The model's `restart` is a single step and does not have this gap; the
+core does, and holds the tap across it.
 
 **A refusal during an untap suspends it.** If a writer answers `nack` to
 `hold`, to the switch-back or to `release`, or does not answer in time,

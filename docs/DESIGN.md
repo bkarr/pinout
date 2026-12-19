@@ -1293,6 +1293,14 @@ for what spans slots: message ids, `set` commands, taps).
   conformance tests replay `tap.qnt` traces that include restarts against
   this code (§15.3), and two mutants (`relaunch_acked_settings`,
   `dead_messages_outstanding`) check that the tests would notice.
+- **A writer out of reach** holds the tap. When a writer's channel closes
+  its outstanding messages are completed (its next launch gets the
+  desired values), but the process writes on until it exits, to wherever
+  it was last pointed. `allAcked` is therefore also false while any
+  writer of the tap has a live process with a closed channel. The model's
+  `restart` is atomic and cannot show the gap; `core_props` found it, and
+  the mutant `tap_ignores_closed_writer` checks that its regression test
+  would notice.
 - A `request` step is left out of the steps handed to `Stop` when the
   process did not declare the `stop` capability or its channel is closed
   (§10.5).

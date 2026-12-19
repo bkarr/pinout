@@ -329,6 +329,13 @@ const MUTANTS: &[(&str, &str, bool)] = &[
         "tap: an ordered untap switches the writers back without holding them",
         true,
     ),
+    // Not in the model, whose `restart` is one step: a writer whose
+    // channel closed writes on until it exits. Caught by core_props.
+    (
+        "tap_ignores_closed_writer",
+        "tap: a step completes while a writer with a closed channel still runs",
+        true,
+    ),
 ];
 
 fn arg<'a>(args: &'a [String], name: &str) -> Option<&'a str> {

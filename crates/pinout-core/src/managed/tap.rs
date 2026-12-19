@@ -593,7 +593,8 @@ impl Core {
         }
     }
 
-    /// The model's `allAcked`, and no writer has refused.
+    /// The model's `allAcked`, and no writer has refused, and no writer
+    /// is out of reach.
     fn tap_all_acked(&self, t: &Tap) -> bool {
         t.refused.is_empty()
             && !self
@@ -601,6 +602,29 @@ impl Core {
                 .outstanding
                 .values()
                 .any(|o| o.owner == Owner::Tap(t.id))
+            && !self.tap_writer_out_of_reach(t)
+    }
+
+    /// True if a writer of the tap has a process whose channel has closed.
+    /// Its messages were settled when the channel closed (its next launch
+    /// gets the desired values), but until it exits it goes on writing
+    /// where it was last told to. The model's `restart` is one step; here
+    /// it is two, and no step of the tap may complete between them, or an
+    /// untap could stop the tee while the process still writes to the tap
+    /// queue.
+    fn tap_writer_out_of_reach(&self, t: &Tap) -> bool {
+        if cfg!(mutant = "tap_ignores_closed_writer") {
+            return false;
+        }
+        t.groups.iter().any(|(gid, _)| {
+            self.group_rt(*gid).is_some_and(|g| {
+                g.slots.iter().any(|id| {
+                    self.slots.get(id).is_some_and(|s| {
+                        s.pid.is_some() && s.managed.channel == super::Channel::Closed
+                    })
+                })
+            })
+        })
     }
 
     /// True if the model action is enabled for the tap of `object`.

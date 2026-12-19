@@ -21,3 +21,4 @@ cc 1826f8c9a76ea5689ab10595c5f12c260c5c8a2ec1f9a96f5355ce4d77be72ff # shrinks to
 cc 36a82f334910b7b17c6f4885fb1bf2f6d7d79bde5d3533b7b6c5fee9e9b6752e # shrinks to config = 0, early = [], steps = [StopDelay(1), Command("restart *")]
 cc 7d0e14696ffe127d3e3147bbe1a0fa2e006308263432036f37e9f2b69b3e2d8a # shrinks to config = 1, early = [], steps = [ReadyFails(true), Advance(3000)]
 cc 10ef494e953b4b4a1a767a0060db522938cb7a1a7c50f463cb7e5920dd6e3f23 # shrinks to config = 0, early = [], steps = [Crash { group: 0, index: 0, clean: false }, StopDelay(1000), Panic]
+cc dbfd6099de779f080d0090677e05be4ac19dbf63b2b7cf2a2dc6e7b75f6a6031 # found in CI: config = 3, early = [StopDelay(2)], steps = [FromTool("@reply=r tap q"), ManagedClosed { group: 0, index: 0 }, Command("@reply=r untap q")]
