@@ -144,6 +144,18 @@ pub fn models(root: &Path) -> Result<(), String> {
             .find(|l| l.contains("distinct states found"))
             .unwrap_or("")
             .trim();
+        // Quint prints this, from simulation and from TLC alike, only when
+        // it found a counterexample; any other failure means the checker
+        // did not run (a missing or too old Java, a download that failed),
+        // and says nothing about the model.
+        let found = text.contains("[violation]");
+        if !out.status.success() && !found {
+            eprintln!("{text}\n{}", String::from_utf8_lossy(&out.stderr));
+            return Err(format!(
+                "{}: the model checker did not run (above); TLC needs Java 21 or later",
+                c.module
+            ));
+        }
         let verdict = match (c.violated, out.status.success()) {
             (false, true) => "holds",
             (true, false) => "violated, as the model says",

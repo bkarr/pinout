@@ -57,7 +57,13 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@v2
-      - name: Quint (the runner has Node and a JDK)
+      # Quint's TLC backend runs Apalache, which needs Java 21; the
+      # runner's default Java is 17.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Quint (the runner has Node)
         run: |
           npm install -g @informalsystems/quint@0.33.1
           quint --version

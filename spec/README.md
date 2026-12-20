@@ -7,7 +7,7 @@ unit and property tests instead.
 
 ## Running
 
-Needs `quint` (`npm i -g @informalsystems/quint`) and a JDK 17+ for the
+Needs `quint` (`npm i -g @informalsystems/quint`) and Java 21 or later for the
 model checker.
 
 ```bash
