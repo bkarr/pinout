@@ -2,16 +2,25 @@
 # on the tagged commit, checks the tag against the workspace version and
 # CHANGELOG.md, builds the static musl archive natively on x86_64 and
 # aarch64, and publishes a GitHub release with both archives and their
-# SHA-256 sums. Run by hand (workflow_dispatch), it does the same without
-# publishing anything: a rehearsal.
+# SHA-256 sums. Run by hand (workflow_dispatch) on master with the input
+# `tag`, it does the same, and creates the tag on the commit it runs on
+# (for clients that cannot push tags). Run by hand without it, it
+# publishes nothing: a rehearsal.
 name: release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create, e.g. v0.1.0 (leave empty for a rehearsal)"
+        required: false
+        default: ""
 
 env:
   CARGO_TERM_COLOR: always
+  # The release's tag: the pushed tag, or the input of a run by hand.
+  RELEASE_TAG: ${{ inputs.tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 
 jobs:
   gate:
@@ -22,23 +31,36 @@ jobs:
   # both archives are attached.
   draft:
     needs: gate
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
       - name: Tag, version and changelog agree
-        run: cargo xtask release-check "$GITHUB_REF_NAME"
+        run: cargo xtask release-check "$RELEASE_TAG"
+      # A run by hand creates the tag, on master only. A tag made with the
+      # workflow's token starts no other workflow run.
+      - name: Create the tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::a release is made from master, not $GITHUB_REF"
+            exit 1
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA"
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          version="${RELEASE_TAG#v}"
           cargo xtask release-notes "$version" > notes.md
           pre=""
           case "$version" in *-*) pre="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" --draft --verify-tag $pre \
+          gh release create "$RELEASE_TAG" --draft --verify-tag $pre \
             --title "pinout $version" --notes-file notes.md
 
   # Native runners on both architectures (NF-8c). The build runs in the
@@ -69,16 +91,16 @@ jobs:
           cat target/alpine/dist/*.sha256
           tar -tzf target/alpine/dist/*.tar.gz
       - name: Attach to the draft release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload "$GITHUB_REF_NAME" \
+          gh release upload "$RELEASE_TAG" \
             target/alpine/dist/*.tar.gz target/alpine/dist/*.tar.gz.sha256
 
   publish:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: inputs.tag != '' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -87,4 +109,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+        run: gh release edit "$RELEASE_TAG" --draft=false

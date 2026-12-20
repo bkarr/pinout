@@ -66,8 +66,8 @@ that breaks the packaging fails there, not on the day of a release.
    GitHub release, so it is written for people who use pinout.
 4. **Commit and push** to `master`, and wait for CI to pass.
 5. **Rehearse** (optional): run the `release` workflow by hand (Actions,
-   release, Run workflow) on `master`. It runs the gate and builds both
-   archives, and publishes nothing.
+   release, Run workflow) on `master`, with **tag** left empty. It runs
+   the gate and builds both archives, and publishes nothing.
 6. **Tag and push the tag:**
 
    ```sh
@@ -75,13 +75,14 @@ that breaks the packaging fails there, not on the day of a release.
    git push origin v0.1.0
    ```
 
-   With GitHub Desktop, which pushes a commit's annotated tags along with
-   it (`git push --follow-tags`): create the tag with `git tag -a` on the
-   last commit before it is pushed, then **Push origin**. Check on the
-   repository's Tags page that it arrived. A tag on a commit that is
-   already pushed is not sent, since Desktop then has nothing to push.
+   Or, from the browser, for a client that does not push tags (GitHub
+   Desktop pushes only the tags it made itself): Actions, release, Run
+   workflow, on `master`, with **tag** `v0.1.0`. The run checks the tag
+   as below, creates it on the commit it runs on, and goes on as if the
+   tag had been pushed. Do not make the tag on the "Draft a new release"
+   page instead: that release would be in the workflow's way.
 
-The workflow then:
+The workflow then (by hand, with a tag, it creates the tag after step 2):
 
 1. runs the gate on the tagged commit (all of `ci.yml`);
 2. checks the tag (`cargo xtask release-check <tag>`): it must be
