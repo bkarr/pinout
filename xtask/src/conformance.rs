@@ -475,7 +475,19 @@ fn generate_tap(root: &Path, dir: &Path, samples: u32, seed: &str) -> Result<(),
 }
 
 fn cargo_test(root: &Path, extra: &[&str], env: &[(&str, &str)]) -> Result<(), String> {
-    let mut args = vec!["test", "-p", "pinout-core", "--test", "conformance", "--"];
+    cargo_test_in(root, &[], extra, env)
+}
+
+/// As `cargo_test`, with `profile` (`--release`) before the test name.
+fn cargo_test_in(
+    root: &Path,
+    profile: &[&str],
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Result<(), String> {
+    let mut args = vec!["test"];
+    args.extend_from_slice(profile);
+    args.extend(["-p", "pinout-core", "--test", "conformance", "--"]);
     args.extend_from_slice(extra);
     eprintln!("==> cargo {}", args.join(" "));
     let mut cmd = Command::new("cargo");
@@ -527,8 +539,11 @@ pub fn replay(root: &Path, args: &[String]) -> Result<(), String> {
         generate(root, &dir, samples, seed)?;
         generate_reload(root, &rl_dir, samples, seed)?;
         generate_tap(root, &tap_dir, samples, seed)?;
-        return cargo_test(
+        // Thousands of traces: a release build replays them three times
+        // faster than the gate's debug build.
+        return cargo_test_in(
             root,
+            &["--release"],
             &["--ignored", "fresh_traces_replay"],
             &[
                 ("PINOUT_ITF_DIR", &dir_s),

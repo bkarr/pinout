@@ -45,12 +45,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo xtask props
 
-  # The Quint models: every configuration checked exhaustively with TLC,
-  # traces from a fresh seed replayed against the core, and every mutant
-  # of the core caught.
+  # The Quint models: every configuration checked exhaustively with TLC.
   models:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
@@ -68,12 +66,35 @@ jobs:
           npm install -g @informalsystems/quint@0.33.1
           quint --version
           java -version
-      - name: Every configuration, with TLC
-        run: cargo xtask models
-      - name: Fresh traces
-        run: cargo xtask replay --fresh 400
-      - name: Mutants
-        run: cargo xtask mutants
+      - run: cargo xtask models
+
+  # Traces generated from a fresh seed (printed first), replayed against
+  # the core. To pin a failing one: `cargo xtask replay --fresh 400
+  # --seed <seed>` reproduces it.
+  fresh-traces:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Quint (the runner has Node)
+        run: npm install -g @informalsystems/quint@0.33.1
+      - run: cargo xtask replay --fresh 400
+
+  # Every mutant of the core must be caught by its tests.
+  mutants:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask mutants
 
   # The integration suite pinned to one CPU, many times: 100 runs on
   # aarch64 in four jobs, 25 on x86_64.

@@ -863,7 +863,9 @@ xtask` command:
 | Job | Command | Runners |
 |---|---|---|
 | props | `props`: the core's property tests at 100,000 / 10,000 cases | x86_64, aarch64 |
-| models | `models` (TLC, every configuration), `replay --fresh 400`, `mutants` | x86_64 |
+| models | `models`: TLC, every configuration | x86_64 |
+| fresh-traces | `replay --fresh 400`: new traces replayed in a release build | x86_64 |
+| mutants | `mutants` | x86_64 |
 | stress | `stress 25`: the integration suite on one CPU | 4 × aarch64, 1 × x86_64 |
 | soak | `soak 3600`: soak and chaos, an hour each | x86_64, aarch64 |
 | fuzz | `fuzz 3600 <target>`, one job per target | x86_64 |
