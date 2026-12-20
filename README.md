@@ -195,6 +195,7 @@ performance measurements and the requirement trace. `cargo xtask soak
 
 | | |
 |---|---|
+| [docs/CONFIG.md](docs/CONFIG.md) | Configuration reference: every table and key, its type, default and meaning, with an example of each table; generated from the validator's key table |
 | [docs/GUIDE.md](docs/GUIDE.md) | User guide: writing, checking, running and changing applications, around the `examples/quotes` application; managed processes, taps, agents, production |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Start here: the breadboard model and how to build, debug, rewire and run applications with it; layers, components and the threading model |
 | [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | What pinout must do: goals, non-goals, and numbered requirements with priorities (P1 first usable version, P2 1.0, P3 later) |

@@ -6,7 +6,9 @@ three stages, three queues and a map. That example runs as shipped, so you
 can follow along. Later sections cover managed processes, agent
 blackboards and running in production.
 
-The guide teaches by example and leaves details out. The full rules are
+The guide teaches by example and leaves details out. Every key of the
+config, with its type, default and an example, is in
+[CONFIG.md](CONFIG.md), the configuration reference. The full rules are
 in [SPECIFICATION.md](SPECIFICATION.md), and section numbers like §7.6
 point to it. `pinout schema` prints the JSON Schema of the config,
 `pinout schema status` and `pinout schema describe` those of the
@@ -229,7 +231,8 @@ The answers are in `/tmp/quotes/quotes.out`, 100 lines.
 ## 4. Writing a config
 
 This section builds up the quotes config piece by piece. Open
-`examples/quotes/app.toml` next to it.
+`examples/quotes/app.toml` next to it. Each table it uses, and those it
+does not, is listed key by key in [CONFIG.md](CONFIG.md).
 
 ### The application
 

@@ -14,7 +14,7 @@ directory of the same name:
 | File | |
 |---|---|
 | `pinout` | the binary: static, libshr linked in (NF-1a, NF-2a) |
-| `README.md`, `CHANGELOG.md`, `docs/GUIDE.md` | |
+| `README.md`, `CHANGELOG.md`, `docs/GUIDE.md`, `docs/CONFIG.md` | |
 | `LICENSE-MIT`, `LICENSE-APACHE` | pinout's licence, either at your option |
 | `LICENSE-libshr` | libshr's licence (MIT); libshr is linked into the binary |
 | `THIRD-PARTY-LICENSES.md` | every Rust package compiled into the binary, its SPDX licence and its licence files |

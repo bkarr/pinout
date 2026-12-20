@@ -20,7 +20,8 @@
 //! - `mutants` builds the core with each model mutant switched on and
 //!   checks that the conformance and invariant tests catch it.
 //! - `schema` prints the JSON Schema of the config format (CFG-8), and
-//!   `gen-reference` prints the config reference rendered from the same
+//!   `gen-reference` prints the config reference (docs/CONFIG.md, which a
+//!   test keeps equal to it) rendered from the same
 //!   table, as Markdown (NF-9).
 //! - `dist` builds the release archive; `release-check <tag>` and
 //!   `release-notes <version>` serve the release workflow

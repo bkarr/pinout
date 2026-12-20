@@ -24,6 +24,8 @@ pinout-core = { path = ".", features = ["testing"] }
 proptest = "1"
 insta = "1"
 jsonschema = { version = "0.66", default-features = false }
+# To merge the reference's examples into a base config and print it.
+toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
 
 [lints]
 workspace = true

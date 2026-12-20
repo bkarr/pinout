@@ -384,7 +384,7 @@ Kind-specific map behaviour that pinout itself uses (seed, snapshot,
   and description. `schema::json_schema()` builds the JSON Schema that
   `pinout schema` prints (CFG-8), and `schema::reference_markdown()`
   builds the config reference that `cargo xtask gen-reference` prints
-  (NF-9); neither uses `schemars`. The table does not drive the
+  and docs/CONFIG.md holds (NF-9), each table with an example; neither uses `schemars`. The table does not drive the
   validator: the validator's readers are code. A test
   (`crates/pinout-core/tests/schema.rs`) holds the two together in both
   directions: every key of the table is accepted by the validator, every

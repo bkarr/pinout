@@ -577,3 +577,120 @@ fn the_reference_lists_every_table_and_key() {
     let reached: BTreeSet<&str> = sites().iter().map(|s| s.table.id).collect();
     assert_eq!(reached, ids, "tables that no key refers to");
 }
+
+// ----- the reference's examples, and the committed reference -----
+
+/// The config each example is merged into. An example with `format = 1`
+/// is a whole config and is checked as it is.
+const EXAMPLE_BASE: &str = r#"
+[app]
+id = "demo"
+
+[[stage]]
+name = "main"
+groups = ["web"]
+
+[process.web]
+instances = 2
+working_dir = "/srv/quotes"
+exec = "/srv/quotes/bin/web"
+"#;
+
+/// Merges `from` into `into`: tables key by key, arrays of tables
+/// appended, anything else replaced.
+fn merge(into: &mut toml_edit::Item, from: &toml_edit::Item) {
+    if let (Some(a), Some(b)) = (into.as_array_of_tables_mut(), from.as_array_of_tables()) {
+        for t in b {
+            a.push(t.clone());
+        }
+        return;
+    }
+    if let (Some(a), Some(b)) = (into.as_table_like_mut(), from.as_table_like()) {
+        for (k, v) in b.iter() {
+            match a.get_mut(k) {
+                Some(slot) => merge(slot, v),
+                None => {
+                    a.insert(k, v.clone());
+                }
+            }
+        }
+        return;
+    }
+    *into = from.clone();
+}
+
+fn example_config(t: &Table) -> String {
+    if t.example.starts_with("format = 1") {
+        return t.example.to_owned();
+    }
+    let mut base: toml_edit::DocumentMut = EXAMPLE_BASE.parse().unwrap();
+    let ex: toml_edit::DocumentMut = t
+        .example
+        .parse()
+        .unwrap_or_else(|e| panic!("{}: the example is not TOML: {e}", t.id));
+    for (k, v) in ex.iter() {
+        match base.get_mut(k) {
+            Some(slot) => merge(slot, v),
+            None => {
+                base.insert(k, v.clone());
+            }
+        }
+    }
+    base.to_string()
+}
+
+/// verifies: NF-9; spec: §3
+#[test]
+fn every_example_in_the_reference_validates_without_warnings() {
+    let mut bad = String::new();
+    for t in TABLES {
+        assert!(!t.example.trim().is_empty(), "{}: no example", t.id);
+        let config = example_config(t);
+        let mut h = host();
+        h.files
+            .insert("/run/secrets/db_password".into(), "hunter2\n".into());
+        let o = check(&config, &[], &h);
+        // A section that says its key is not implemented may show it.
+        let later = t.about.contains("Not implemented in this version");
+        let count = o
+            .diags
+            .all()
+            .iter()
+            .filter(|d| !(later && d.code == "config::not_implemented"))
+            .count();
+        if count > 0 {
+            let _ = writeln!(bad, "--- {} ---\n{config}\n{}", t.id, render(&o));
+        }
+    }
+    assert!(bad.is_empty(), "examples with diagnostics:\n{bad}");
+}
+
+/// verifies: NF-9; spec: §3
+///
+/// docs/CONFIG.md is the reference as the key table renders it.
+#[test]
+fn the_committed_reference_is_current() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/CONFIG.md");
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    assert!(
+        committed == reference_markdown(),
+        "docs/CONFIG.md is out of date: run `cargo xtask gen-reference > docs/CONFIG.md`"
+    );
+}
+
+/// verifies: NF-9; spec: §3
+#[test]
+fn the_reference_s_contents_list_every_section() {
+    let md = reference_markdown();
+    let headings: Vec<&str> = md
+        .lines()
+        .filter_map(|l| l.strip_prefix("## "))
+        .filter(|h| *h != "Contents")
+        .collect();
+    let contents: Vec<&str> = md
+        .lines()
+        .filter_map(|l| l.strip_prefix("- ["))
+        .filter_map(|l| l.split_once("](#").map(|(title, _)| title))
+        .collect();
+    assert_eq!(headings, contents);
+}

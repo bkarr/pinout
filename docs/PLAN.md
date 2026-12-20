@@ -409,8 +409,10 @@ Nothing in libshr now holds up 1.0.
   Quint.
 - **Documentation.** Config reference text lives in the static key table
   of `crates/pinout-core/src/schema.rs`, which drives the JSON Schema and
-  the reference (`cargo xtask gen-reference`) and is checked against the
-  validator by a test. The README status line and roadmap are updated at each
+  the reference (docs/CONFIG.md, written by `cargo xtask gen-reference`)
+  and is checked against the validator by a test. A test fails when
+  docs/CONFIG.md differs from what the table renders, and each table's
+  example must validate. The README status line and roadmap are updated at each
   milestone exit.
 - **Specification upkeep.** A point the specification leaves open or gets
   wrong is fixed there, in the pull request that finds it.
@@ -553,11 +555,9 @@ specification or the design are recorded in those documents, not here.
 
 ### 16.5 Documentation and interfaces
 
-18. **The guide has no generated config reference** (NF-9).
-    `docs/GUIDE.md` is built around `examples/quotes` and states the
-    isolation BB-10 asks for (§11); the config reference is
-    `cargo xtask gen-reference`, which is not yet published as a
-    document.
+18. ~~**The guide has no generated config reference**~~ (NF-9):
+    resolved; docs/CONFIG.md is generated from the key table, with an
+    example per table that is validated, and the guide links to it.
 19. ~~**`last_exit` gives the signal as a number**~~: resolved; it gives
     the number and the name, `signal 11 (SIGSEGV, core dumped)`
     (SPECIFICATION §12.5).

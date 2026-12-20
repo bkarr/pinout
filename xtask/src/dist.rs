@@ -293,6 +293,7 @@ pub fn dist(root: &Path) -> Result<(), String> {
         copy(&root.join(file), &stage.join(file))?;
     }
     copy(&root.join("docs/GUIDE.md"), &stage.join("docs/GUIDE.md"))?;
+    copy(&root.join("docs/CONFIG.md"), &stage.join("docs/CONFIG.md"))?;
     let libshr = libshr_dir(root).join("LICENSE");
     copy(&libshr, &stage.join("LICENSE-libshr"))?;
     let units = root.join("examples/systemd");

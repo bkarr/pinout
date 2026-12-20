@@ -134,6 +134,10 @@ pub struct Table {
     pub title: &'static str,
     /// One or two lines of description.
     pub about: &'static str,
+    /// A short example in TOML, shown in the reference. Inserted into a
+    /// minimal config (the tests' `examples` base), it must validate; one
+    /// with `format = 1` is a whole config.
+    pub example: &'static str,
     /// Its keys.
     pub keys: &'static [Key],
 }
@@ -250,6 +254,27 @@ pub const ROOT: &str = "root";
 pub static TABLES: &[Table] = &[
     Table {
         id: ROOT,
+        example: r##"format = 1
+
+[app]
+id = "quotes"
+
+[vars]
+port = 8080
+
+[objects.requests]
+kind = "queue"
+
+[[stage]]
+name = "main"
+groups = ["web"]
+
+[process.web]
+instances = 2
+working_dir = "/srv/quotes"
+exec = "/srv/quotes/bin/web"
+args = "--port ${port} --queue ${requests}"
+writes = ["requests"]"##,
         title: "Top level",
         about: "The top level of a config file.",
         keys: &[
@@ -309,6 +334,14 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app",
+        example: r##"[app]
+id = "quotes"
+title = "Quotes"
+description = "Serves price quotes."
+shell = "/bin/bash"
+pid_file = "/run/quotes.pid"
+shm_warn_free = "1GiB"
+env = { TZ = "UTC" }"##,
         title: "`[app]`",
         about: "Identity and application-wide settings.",
         keys: &[
@@ -404,6 +437,18 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_finish",
+        example: r##"[app.finish]
+groups = ["crawler"]
+
+[[stage]]
+name = "crawl"
+groups = ["crawler"]
+
+[process.crawler]
+instances = 4
+working_dir = "/srv/crawl"
+exec = "/srv/crawl/bin/crawl"
+restart = "on-failure""##,
         title: "`[app.finish]`",
         about: "Shuts the application down when a set of groups has finished.",
         keys: &[
@@ -423,6 +468,13 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_logging",
+        example: r##"[app.logging]
+level = "info"
+output = "file"
+path = "/var/log/quotes/pinout.log"
+max_size = "50MiB"
+keep = 5
+format = "json""##,
         title: "`[app.logging]`",
         about: "Where and how pinout writes its log.",
         keys: &[
@@ -468,6 +520,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_health",
+        example: r##"[app.health]
+port = 8081
+detail_address = "127.0.0.1"
+degraded_status = 200"##,
         title: "`[app.health]`",
         about: "The HTTP health endpoint.",
         keys: &[
@@ -494,6 +550,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "limits",
+        example: r##"[app.limits]
+nofile = 65536
+core = "unlimited"
+
+[process.web.limits]
+stack = "16MiB""##,
         title: "`[app.limits]` and `[process.<name>.limits]`",
         about: "Resource limits. Each is a size, or `\"unlimited\"`.",
         keys: &[
@@ -504,6 +566,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_hooks",
+        example: r##"[app.hooks]
+at_start = ["mkdir -p /run/quotes"]
+at_ready = ["logger quotes is up"]
+at_exit = ["rm -rf /run/quotes"]"##,
         title: "`[app.hooks]`",
         about: "Commands run at points of the application's life. Each entry is a shell command, or a table.",
         keys: &[
@@ -514,6 +580,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "hook",
+        example: r##"[app.hooks]
+at_start = [
+  { command = "/srv/quotes/bin/migrate", required = true, timeout = "5m" },
+]"##,
         title: "Hook (table form)",
         about: "One entry of `[app.hooks]`, when more than the command is given.",
         keys: &[
@@ -529,6 +599,14 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "supervise",
+        example: r##"[app.supervise]
+backoff_initial = "500ms"
+backoff_max = "30s"
+give_up_after = 10
+
+# The web servers never give up.
+[process.web.supervise]
+give_up_after = 0"##,
         title: "`[app.supervise]` and `[process.<name>.supervise]`",
         about: "Restart backoff and give-up. A group's table overrides the application's, key by key.",
         keys: &[
@@ -561,6 +639,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_control",
+        example: r##"[app.control]
+depth = 4096
+parallel = 16
+stage_stop_timeout = "2m""##,
         title: "`[app.control]`",
         about: "The control queue and the pace of control work.",
         keys: &[
@@ -589,8 +671,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_lock",
+        example: r##"[app.lock]
+dir = "/run/lock"
+name = "quotes""##,
         title: "`[app.lock]`",
-        about: "A lock that keeps a second copy of the application from starting.",
+        about: "A lock that keeps a second copy of the application from starting. \
+                **Not implemented in this version:** no lock is taken.",
         keys: &[
             req("dir", Ty::Str, "Directory of the lock file."),
             opt("name", Ty::Str, "", "Name of the lock file, without `.lock`."),
@@ -598,6 +684,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "app_on_event",
+        example: r##"[[app.on_event]]
+events = ["failed", "degraded"]
+command = "/srv/quotes/bin/page-oncall"
+timeout = "10s""##,
         title: "`[[app.on_event]]`",
         about: "A command run when one of the listed events happens.",
         keys: &[
@@ -608,6 +698,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "object_queue",
+        example: r##"[objects.requests]
+kind = "queue"
+max_depth = 10000
+level = 8000
+target_delay = "200ms"
+discard = true"##,
         title: "`[objects.<name>]`, kind `queue`",
         about: "A shared queue. `<name>` is the logical name, which is also a global variable.",
         keys: &[
@@ -638,6 +734,14 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "object_map",
+        example: r##"[objects.prices]
+kind = "map"
+ownership = "exported"
+name = "quotes_prices"
+max_size = "64MiB"
+seed = { eur_usd = 1.08, market = "open" }
+snapshot = "/var/lib/quotes/prices.json"
+when_full = "fail""##,
         title: "`[objects.<name>]`, kind `map`",
         about: "A shared map. `<name>` is the logical name, which is also a global variable.",
         keys: &[
@@ -672,6 +776,15 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "stage",
+        example: r##"[[stage]]
+name = "storage"
+groups = ["db"]
+vars = { data_dir = "/var/lib/quotes" }
+
+[process.db]
+instances = 1
+working_dir = "${data_dir}"
+exec = "/usr/bin/quotes-db""##,
         title: "`[[stage]]`",
         about: "One stage. Stages start in file order and stop in reverse. Every group but a tool group is in exactly one stage.",
         keys: &[
@@ -687,6 +800,16 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process",
+        example: r##"[process.web]
+instances = 4
+working_dir = "/srv/quotes"
+exec = "/srv/quotes/bin/web"
+args = "--port ${port}"
+env = { RUST_LOG = "info" }
+restart = "on-failure"
+max_instances = 16
+stderr_level = "warning"
+vars = { port = { counter = { start = 8000 } } }"##,
         title: "`[process.<name>]`",
         about: "A process group: a number of instances of one program.",
         keys: &[
@@ -773,7 +896,8 @@ pub static TABLES: &[Table] = &[
                 "read_only",
                 STRINGS,
                 "[]",
-                "Objects the group may only read.",
+                "Objects the group may only read. **Not implemented in this version:** the instances are told, in \
+                 `PINOUT_READ_ONLY`, but nothing enforces it.",
             )
             .refs("BB-11"),
             opt(
@@ -887,6 +1011,9 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_critical",
+        example: r##"# The application fails if fewer than two web servers are ready.
+[process.web]
+critical = { min_ready = 2 }"##,
         title: "`critical` (table form)",
         about: "A group that is critical only below a number of ready instances.",
         keys: &[req(
@@ -898,6 +1025,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_control",
+        example: r##"[objects.prices]
+kind = "map"
+
+[process.web.control]
+allow = ["scale", "status"]
+maps = { prices = "r" }"##,
         title: "`[process.<name>.control]`",
         about: "What the group's instances may ask of pinout.",
         keys: &[
@@ -912,7 +1045,8 @@ pub static TABLES: &[Table] = &[
                 "approve",
                 Ty::Bool,
                 "false",
-                "Hold accepted commands for operator approval instead of running them at once.",
+                "Hold accepted commands for operator approval instead of running them at once. \
+                 **Not implemented in this version:** commands are run at once.",
             )
             .refs("I-7"),
             opt(
@@ -926,6 +1060,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_pre_check",
+        example: r##"[process.web.pre_check]
+command = "pg_isready -h db"
+retries = 10
+interval = "1s""##,
         title: "`[process.<name>.pre_check]`",
         about: "A shell check run before an instance is launched.",
         keys: &[
@@ -938,6 +1076,11 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_ready",
+        example: r##"[process.web.ready]
+command = "curl -fsS http://localhost:8080/health"
+retries = 30
+interval = "1s"
+timeout = "2s""##,
         title: "`[process.<name>.ready]`",
         about: "How an instance is known to be ready: a shell check, or on a managed group a `ready` message.",
         keys: &[
@@ -970,6 +1113,13 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_restart_seq",
+        example: r##"[process.web.restart_seq]
+batch = 1
+steps = [
+  { action = "signal", signal = "HUP" },
+  { action = "terminate", wait = "30s" },
+  { action = "kill", wait = "5s" },
+]"##,
         title: "`[process.<name>.restart_seq]`",
         about: "How a rolling restart proceeds.",
         keys: &[
@@ -986,6 +1136,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "process_liveness",
+        example: r##"[process.web]
+managed = true
+
+[process.web.liveness]
+interval = "5s"
+timeout = "2s""##,
         title: "`[process.<name>.liveness]`",
         about: "Managed groups only: liveness probing.",
         keys: &[
@@ -995,6 +1151,16 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "action_queue",
+        example: r##"[objects.registry]
+kind = "queue"
+
+[[process.web.on_ready]]
+queue = "${registry}"
+fields = ["up", "${pinout.group}", "${pinout.instance}"]
+
+[[process.web.on_stop]]
+queue = "${registry}"
+fields = ["down", "${pinout.group}", "${pinout.instance}"]"##,
         title: "Action: add an item to a queue",
         about: "An entry of `on_ready` or `on_stop`.",
         keys: &[
@@ -1005,6 +1171,14 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "action_map_put",
+        example: r##"[objects.members]
+kind = "map"
+
+[[process.web.on_ready]]
+map = "${members}"
+key = "web-${pinout.instance}"
+value = "${pinout.instance_pid}"
+required = true"##,
         title: "Action: put an entry in a map",
         about: "An entry of `on_ready` or `on_stop`.",
         keys: &[
@@ -1016,6 +1190,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "action_map_remove",
+        example: r##"[objects.members]
+kind = "map"
+
+[[process.web.on_stop]]
+map = "${members}"
+remove = "web-${pinout.instance}""##,
         title: "Action: remove an entry from a map",
         about: "An entry of `on_stop` only.",
         keys: &[
@@ -1026,6 +1206,14 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "step_shell",
+        example: r##"[[process.web.stop]]
+action = "shell"
+command = "curl -fsS -X POST http://localhost:8080/drain"
+timeout = "20s"
+
+[[process.web.stop]]
+action = "terminate"
+wait = "30s""##,
         title: "Step: `action = \"shell\"`",
         about: "Runs a shell command.",
         keys: &[
@@ -1037,6 +1225,17 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "step_queue",
+        example: r##"[objects.commands]
+kind = "queue"
+
+[[process.web.stop]]
+action = "queue"
+queue = "${commands}"
+command = "drain"
+
+[[process.web.stop]]
+action = "kill"
+wait = "20s""##,
         title: "Step: `action = \"queue\"`",
         about: "Adds `command` as one item to `queue`.",
         keys: &[
@@ -1048,6 +1247,13 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "step_signal",
+        example: r##"[[process.web.stop]]
+action = "signal"
+signal = "QUIT"
+
+[[process.web.stop]]
+action = "kill"
+wait = "10s""##,
         title: "Step: `action = \"signal\"`",
         about: "Sends the named signal.",
         keys: &[
@@ -1058,6 +1264,13 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "step_plain",
+        example: r##"[process.web]
+managed = true
+stop = [
+  { action = "request" },
+  { action = "terminate", wait = "20s" },
+  { action = "kill", wait = "5s" },
+]"##,
         title: "Step: `action = \"terminate\"`, `\"kill\"` or `\"request\"`",
         about: "Sends SIGTERM, sends SIGKILL, or (managed groups only) sends `stop` on the channel.",
         keys: &[
@@ -1072,11 +1285,22 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "job",
+        example: r##"[job.compact]
+interval = "6h"
+working_dir = "/srv/quotes"
+command = "bin/compact --older-than 7d"
+timeout = "30m""##,
         title: "`[job.<name>]`",
         about: "A shell command run on a schedule. A job has `interval` or `schedule`, not both.",
         keys: &[
             opt("interval", Ty::Dur, "", "Time between runs."),
-            opt("schedule", Ty::Str, "", "A cron expression, in place of `interval`."),
+            opt(
+                "schedule",
+                Ty::Str,
+                "",
+                "A cron expression, in place of `interval`. **Not implemented in this version:** a job with \
+                 `schedule` never runs.",
+            ),
             req("working_dir", Ty::Str, "Working directory."),
             req("command", Ty::Str, "The shell command."),
             opt("timeout", Ty::Dur, "\"60s\"", "Time allowed."),
@@ -1084,6 +1308,10 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "watch",
+        example: r##"[watch.deploy]
+path = "/srv/quotes/current"
+action = "restart web"
+settle = "10s""##,
         title: "`[watch.<name>]`",
         about: "Does something when a file or directory changes.",
         keys: &[
@@ -1100,6 +1328,19 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "fanout",
+        example: r##"[objects.ticks]
+kind = "queue"
+
+[objects.ticks_audit]
+kind = "queue"
+
+[objects.ticks_live]
+kind = "queue"
+
+[fanout.ticks]
+from = "ticks"
+to = ["ticks_audit", "ticks_live"]
+blocking = ["ticks_audit"]"##,
         title: "`[fanout.<name>]`",
         about: "Copies every item of one queue to several.",
         keys: &[
@@ -1115,6 +1356,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_shell",
+        example: r##"[vars]
+revision = { shell = "git -C /srv/quotes rev-parse --short HEAD" }
+cores = { shell = "nproc", type = "integer" }
+
+[process.web]
+env = { REVISION = "${revision}", WORKERS = "${cores}" }"##,
         title: "Variable: `shell`",
         about: "The output of a shell command.",
         keys: &[
@@ -1137,6 +1384,9 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_counter",
+        example: r##"[process.web]
+args = "--port ${port}"
+vars = { port = { counter = { start = 8000 } } }"##,
         title: "Variable: `counter`",
         about: "A number that steps at every draw.",
         keys: &[
@@ -1147,6 +1397,12 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_cycle",
+        example: r##"[vars]
+hubs = ["hub-a:9000", "hub-b:9000"]
+
+[process.web]
+args = "--hub ${hub}"
+vars = { hub = { cycle = "${hubs}" } }"##,
         title: "Variable: `cycle`",
         about: "The items of a list, in turn.",
         keys: &[
@@ -1161,6 +1417,13 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_map",
+        example: r##"[vars]
+region = "eu1"
+ports = { eu1 = 8100, us2 = 8200 }
+base_port = { map = "${region}", pairs = "${ports}", default = 8000 }
+
+[process.web]
+args = "--port ${base_port}""##,
         title: "Variable: `map`",
         about: "A lookup of a key in a table of pairs.",
         keys: &[
@@ -1177,18 +1440,37 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_expr",
+        example: r##"[vars]
+servers = 8
+batch = { expr = "max(1, ${servers} / 4)" }
+
+[process.web]
+instances = "${servers}"
+restart_seq = { batch = "${batch}" }"##,
         title: "Variable: `expr`",
         about: "The value of an expression.",
         keys: &[req("expr", Ty::Str, "The expression."), PER, SECRET],
     },
     Table {
         id: "var_file",
+        example: r##"[vars]
+db_password = { file = "/run/secrets/db_password", secret = true }
+
+[process.web]
+env = { DB_PASSWORD = "${db_password}" }"##,
         title: "Variable: `file`",
         about: "The contents of a file.",
         keys: &[req("file", Ty::Str, "Path template."), PER, SECRET],
     },
     Table {
         id: "var_literal",
+        example: r##"[vars]
+# A table whose keys are names of kinds.
+sources = { literal = { file = "/etc/quotes/a.csv", shell = "/bin/sh" } }
+greeting = { literal = "hello", per = "global" }
+
+[process.web]
+args = "--source ${sources.file} --greeting ${greeting}""##,
         title: "Variable: `literal`",
         about: "A literal, written out in full. Needed for a table literal that has the name of a kind among its keys, and to give a literal `per` or `secret`.",
         keys: &[
@@ -1203,6 +1485,9 @@ pub static TABLES: &[Table] = &[
     },
     Table {
         id: "var_counter_spec",
+        example: r##"[process.web]
+args = "--port ${port}"
+vars = { port = { counter = { start = 9000, step = 2 } } }"##,
         title: "`counter` (the table)",
         about: "Start and step of a counter variable.",
         keys: &[
@@ -1485,6 +1770,23 @@ fn default_text(key: &Key) -> String {
     }
 }
 
+/// The title of the reference's section on variable definitions.
+const VAR_DEFS: &str = "Variable definitions";
+
+/// The anchor GitHub gives a heading: lower case, spaces as hyphens, and
+/// every other character but letters, digits, `-` and `_` dropped.
+fn anchor(title: &str) -> String {
+    title
+        .chars()
+        .filter_map(|c| match c {
+            ' ' => Some('-'),
+            '-' | '_' => Some(c),
+            c if c.is_alphanumeric() => Some(c.to_ascii_lowercase()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The config reference, as Markdown, rendered from [`TABLES`] (NF-9).
 #[must_use]
 pub fn reference_markdown() -> String {
@@ -1506,6 +1808,13 @@ pub fn reference_markdown() -> String {
         COMMANDS.join(", ")
     );
     let _ = writeln!(out, "- An event name is one of: {}.", EVENTS.join(", "));
+    out.push_str("\n## Contents\n\n");
+    for t in TABLES {
+        let _ = writeln!(out, "- [{}](#{})", t.title, anchor(t.title));
+        if t.id == ROOT {
+            let _ = writeln!(out, "- [{VAR_DEFS}](#{})", anchor(VAR_DEFS));
+        }
+    }
     for t in TABLES {
         let _ = write!(out, "\n## {}\n\n{}\n\n", t.title, t.about);
         out.push_str("| Key | Type | Default | Description |\n|---|---|---|---|\n");
@@ -1526,6 +1835,7 @@ pub fn reference_markdown() -> String {
                 cell(&about),
             );
         }
+        let _ = write!(out, "\n```toml\n{}\n```\n", t.example);
         if t.id == ROOT {
             out.push_str(
                 "\n## Variable definitions\n\

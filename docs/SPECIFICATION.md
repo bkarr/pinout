@@ -363,7 +363,7 @@ These refine the terms of REQUIREMENTS §1.3 for this document.
 - **One key table.** Every table and key of the format is also listed in
   one static table in the core (`schema.rs`). `pinout schema` (or
   `pinout schema config`) prints the JSON Schema generated from it (CFG-8), and `cargo xtask gen-reference`
-  prints the config reference. A test holds the table against the
+  prints the config reference, docs/CONFIG.md. A test holds the table against the
   validator in both directions, so they cannot drift apart.
 - **Names.** Group, stage, job, watch and fan-out names match
   `[A-Za-z_][A-Za-z0-9_-]*`. Variable names and logical object names match

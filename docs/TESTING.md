@@ -240,9 +240,12 @@ reports all *n* (CFG-2a).
 `examples/board.toml` are validated by
 `crates/pinout-core/tests/example.rs`; `examples/quotes/app.toml` and
 `examples/board/app.toml` are run end to end (§10.1). The config
-reference is generated from the validator's key table
+reference, docs/CONFIG.md, is generated from the validator's key table
 (`cargo xtask gen-reference`), and `crates/pinout-core/tests/schema.rs`
 checks that table against the validator, so the reference can't drift.
+The same file checks that docs/CONFIG.md is what the table renders, and
+that each table's example, merged into a minimal config, validates with
+no warning (a table whose key is not implemented may show that one).
 
 **Planned, not built:** `cargo xtask doc-examples`, which would extract
 every fenced `toml` block from SPECIFICATION.md, ARCHITECTURE.md and
