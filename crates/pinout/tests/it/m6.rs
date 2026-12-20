@@ -581,11 +581,18 @@ fn it_24_a_frozen_instance_is_restarted() {
     let mut run = managed(
         "mfrozen",
         "",
-        "[process.m.liveness]\ninterval = \"100ms\"\ntimeout = \"300ms\"",
+        // A timeout a loaded CPU cannot miss: under the one-CPU stress
+        // runs, 300 ms was missed and the instance replaced before the test
+        // froze it.
+        "[process.m.liveness]\ninterval = \"100ms\"\ntimeout = \"2s\"",
     );
     run.wait_running();
     let first = run.pid_of(0, "m", 0);
-    wait_mlog(&run, "> pong 1");
+    // Any answer: ping numbers run on across instances, so had the first
+    // been replaced, `ping 1` would never be answered.
+    wait_until("a `pong` in the protocol log", || {
+        mlog(&run).iter().any(|l| l.starts_with("> pong "))
+    });
     let mark = run.mark();
     kill(first, "STOP");
     run.wait_after(mark, "the hang", |r| msg(r).contains("liveness: no `pong`"));

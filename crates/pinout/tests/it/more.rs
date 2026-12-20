@@ -279,17 +279,20 @@ poll = "20ms"
     run.wait_running();
     let a = run.pid_of(0, "a", 0);
     let mark = run.mark();
-    // A deploy that takes a while: five changes, 60 ms apart.
-    let mut last = std::time::SystemTime::now();
+    // A deploy that takes a while: five changes, 60 ms apart. The clock
+    // is read just before each write: pinout cannot see a change before
+    // it is made, so the time from then to the action is at least the
+    // settle time, however long the test is descheduled.
+    let mut last = std::time::Instant::now();
     for n in 1..=5 {
+        last = std::time::Instant::now();
         std::fs::write(run.path("current"), "x".repeat(n + 1)).unwrap();
-        last = std::time::SystemTime::now();
         std::thread::sleep(Duration::from_millis(60));
     }
     let fired =
         |r: &Value| msg(r).starts_with("command from watch") && msg(r).ends_with("restart b");
     let (at, record) = run.wait_after(mark, "the watch's action", fired);
-    let since_last = last.elapsed().unwrap();
+    let since_last = last.elapsed();
     assert!(
         since_last >= Duration::from_millis(380),
         "acted {since_last:?} after the last change"
