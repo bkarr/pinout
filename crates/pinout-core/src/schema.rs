@@ -675,11 +675,25 @@ stage_stop_timeout = "2m""##,
 dir = "/run/lock"
 name = "quotes""##,
         title: "`[app.lock]`",
-        about: "A lock that keeps a second copy of the application from starting. \
-                **Not implemented in this version:** no lock is taken.",
+        about: "A lock that keeps a second copy of the application from starting, on \
+                this host or, with the directory on a shared filesystem such as NFS, on any \
+                host. A second copy exits 3 (conflict). A lock left by a pinout of this host \
+                that is no longer running is removed, with a warning.",
         keys: &[
-            req("dir", Ty::Str, "Directory of the lock file."),
-            opt("name", Ty::Str, "", "Name of the lock file, without `.lock`."),
+            req(
+                "dir",
+                Ty::Str,
+                "Directory of the lock file. It must exist. pinout also leaves \
+                 `<name>.lock.break` in it.",
+            )
+            .refs("H-1"),
+            opt(
+                "name",
+                Ty::Str,
+                "the application id",
+                "Name of the lock file, without `.lock`.",
+            )
+            .refs("H-1"),
         ],
     },
     Table {

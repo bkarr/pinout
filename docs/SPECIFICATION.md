@@ -393,7 +393,7 @@ format = 1                 # X-3; optional, but recommended
 [app.hooks]                # at_start / at_ready / at_exit       (section 13.2)
 [app.supervise]            # defaults for every group            (section 3.7)
 [app.control]              # control queue depth, parallelism    (section 8)
-[app.lock]                 # singleton lock, P3                  (section 13.7)
+[app.lock]                 # singleton lock                      (section 13.7)
 [[app.on_event]]           # event hooks                         (section 12.7)
 
 [vars]                     # global variables                    (section 4)
@@ -429,10 +429,9 @@ format = 1                 # X-3; optional, but recommended
 
 `depth` accepts 1 to 1048576, `parallel` 1 to 65535.
 
-`[app.lock]` (P3, §13.7): `dir` (string!, the directory of the lock file)
-and `name` (string, the lock file's name without `.lock`). The validator
-accepts the table and warns that it has no effect: the lock itself is not
-built yet (§14.3, `config::not_implemented`).
+`[app.lock]` (§13.7): `dir` (string!, the directory of the lock file,
+which must exist: `path::lock_dir`) and `name` (string, the lock file's
+name without `.lock`; default: the application id).
 
 ### 3.4 `[objects.<name>]`
 
@@ -1098,8 +1097,9 @@ and `Exited`. Validation happens before the core exists, and `Aborting` is
    (§12.1). Only then build the tokio runtime (two worker threads), and
    start the threads and tasks around the supervisor: signal streams, the
    HTTP endpoint (which reports `starting`), the metric sampler, timers,
-   the manifest writer. A failure in this step exits 2. (The singleton
-   lock of H-1 would be taken here; it is P3 and not built.)
+   the manifest writer. A failure in this step exits 2. The singleton
+   lock (§13.7), if configured, is taken first in this step, before the
+   pid file: a lock held by another pinout exits 3.
 5. **at_start hooks** (H-4). A required hook that fails gives exit 2.
 6. **Create objects** (§5.3): the manifest first, then the objects. From
    this point, panics are forbidden, and every error leads to an orderly
@@ -2374,16 +2374,35 @@ two instances of one application.
 
 ### 13.7 Singleton lock (H-1, P3)
 
-Not built. `[app.lock]` (`dir`, `name`, §3.3) is accepted by the
-validator, with a warning that it has no effect yet. As specified:
+`[app.lock]` (`dir`, `name`, §3.3) is taken at startup, after
+daemonizing and before the pid file and anything else is created (§15.1
+step 4). It relies on `link(2)` and link counts, which NFS keeps exact,
+so it works with `dir` on a shared filesystem; `O_EXCL` and `flock` are
+not used to hold it.
 
 ```
 hfile = <dir>/<name>.<host>.<pid>;  lfile = <dir>/<name>.lock
-create hfile (O_EXCL), write "<host> <pid>"; link(hfile, lfile); held <=> stat(hfile).nlink == 2
-else if lfile names this host and that pid is not alive: warn, unlink lfile, retry once (H-1a)
-else unlink hfile; exit 3
-release: unlink lfile, unlink hfile
+remove a leftover hfile (only a dead pinout with our pid can have left it)
+create hfile (O_EXCL), write "<host> <pid>\n", fsync
+link(hfile, lfile), result ignored; held <=> stat(hfile).nlink == 2
+else if lfile names this host and a pid that is not alive, once (H-1a):
+     flock(<dir>/<name>.lock.break); if lfile still says the same:
+     warn, unlink lfile and the dead holder's hfile; unlock; try again
+else unlink hfile; exit 3, naming the holder's pid and host
+release (every exit of run): unlink lfile if it still holds "<host> <pid>"
+     and hfile has two links; unlink hfile
 ```
+
+`link` can report failure on NFS when it succeeded, so the link count
+decides. The `flock` makes breaking a stale lock safe when two pinouts of
+one host start together after a crash: without it, the second could
+remove the lock the first had just taken. `<name>.lock.break` is left in
+place. A holder on another host is never broken: its pid cannot be
+checked, and the message says to remove the file by hand. A pid that has
+been reused by another process counts as alive. pinout's own log notes
+`holding the lock <path>`. The lock is not in the manifest, and `clean`
+leaves it: the next start of the application on the same host breaks
+it.
 
 ---
 
@@ -2461,8 +2480,8 @@ Validation runs in this order, collecting errors (CFG-2a):
    also write; `required = true` on an on_stop action, which has no effect
    (`group::on_stop_required`; only an on_ready action can be required,
    P-7d); and every key that is accepted but not implemented in this
-   version (`config::not_implemented`): `[app.lock]`, a job's `schedule`,
-   a non-empty `read_only`, and `control.approve = true`. They are P3
+   version (`config::not_implemented`): a job's `schedule`, a non-empty
+   `read_only`, and `control.approve = true`. They are P3
    (§17), and the warning says what happens instead, so that nobody
    relies on them silently; `--strict` makes them fail the check.
 
@@ -2559,9 +2578,9 @@ name that is taken between validation and creation gives 3 through SO-4a
 4. Exit 0, or 2 if a process survived SIGKILL or an object could not be
    removed.
 
-Every step tolerates the thing already being gone. (Removing a singleton
-lock that the dead instance held belongs here once the lock is built,
-§13.7.)
+Every step tolerates the thing already being gone. A singleton lock the
+dead instance held is not removed here: the next start on the same host
+breaks it (§13.7).
 
 `run --clean-stale` (NF-7b) runs this for every dead instance with the same
 app id, after validating and before anything is created. Without it, `run`
@@ -2649,8 +2668,8 @@ deviations and open items, is in [PLAN.md](PLAN.md).
     last-add time would replace about 32 calls per sample by one and give
     better than one-second resolution.
 12. ~~Status of P3 keys that are accepted and do nothing~~ — resolved:
-    the validator warns (`config::not_implemented`) for `[app.lock]`, a
-    job's `schedule`, `read_only` and `control.approve = true`, and
+    the validator warns (`config::not_implemented`) for a job's
+    `schedule`, `read_only` and `control.approve = true`, and
     `--strict` turns the warning into a failure (§14.3).
 13. **A map's size** (§12.3). pinout reports the extent of the map's
     shared memory, since libshr has no call for a map's size or the bytes

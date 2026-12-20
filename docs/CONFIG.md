@@ -300,12 +300,12 @@ stage_stop_timeout = "2m"
 
 ## `[app.lock]`
 
-A lock that keeps a second copy of the application from starting. **Not implemented in this version:** no lock is taken.
+A lock that keeps a second copy of the application from starting, on this host or, with the directory on a shared filesystem such as NFS, on any host. A second copy exits 3 (conflict). A lock left by a pinout of this host that is no longer running is removed, with a warning.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `dir` | string | required | Directory of the lock file. |
-| `name` | string | — | Name of the lock file, without `.lock`. |
+| `dir` | string | required | Directory of the lock file. It must exist. pinout also leaves `<name>.lock.break` in it. (H-1) |
+| `name` | string | the application id | Name of the lock file, without `.lock`. (H-1) |
 
 ```toml
 [app.lock]

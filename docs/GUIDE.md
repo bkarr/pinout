@@ -470,9 +470,9 @@ It exits 0 if the config is valid, and 1 if not. Options:
 objects may exist yet. Nothing is created until the whole config has
 passed.
 
-Some keys are accepted but have no effect in this version: `[app.lock]`,
-a job's `schedule`, `read_only`, and `control.approve`. Each gives a
-warning that says so.
+Some keys are accepted but have no effect in this version: a job's
+`schedule`, `read_only`, and `control.approve`. Each gives a warning that
+says so.
 
 ## 6. Variables
 
@@ -1066,6 +1066,23 @@ libshr directly. **Agents that run generated code need a sandbox of their
 own**, such as a container, a separate user, or a VM.
 
 ## 12. Running in production
+
+### One copy at a time
+
+To make sure only one copy of an application runs, give it a lock:
+
+```toml
+[app.lock]
+dir = "/run/lock"     # must exist; on NFS, it covers every host that mounts it
+```
+
+A second `pinout run` then exits 3 with
+`the lock /run/lock/quotes.lock is held by pid 48121 on web1`. If the
+holder was killed, the next start on the same host notices that the pid
+is gone, removes the lock with a warning, and runs. A lock held from
+another host is never removed automatically: if that machine is gone,
+delete the file by hand. The lock file is named after the application id
+unless `name` is given ([CONFIG.md](CONFIG.md#applock)).
 
 ### Logging
 

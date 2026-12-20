@@ -905,14 +905,6 @@ pub(super) fn read_config(cx: &Cx<'_>, root: &Node) -> Option<Draft> {
         hooks = read_hooks(a.table("hooks"));
         supervise_t = a.table("supervise");
         control_t = a.table("control");
-        if a.has("lock") {
-            not_implemented(
-                cx,
-                &a.key_origin("lock"),
-                "`[app.lock]`",
-                "no lock is taken, and a second copy of the application starts normally",
-            );
-        }
         lock = a.table("lock").and_then(|mut lt| {
             let l = Lock {
                 dir: lt.req_text("dir")?,

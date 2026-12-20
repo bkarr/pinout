@@ -168,6 +168,18 @@ fn fixtures() -> Vec<Fixture> {
             ..fx("path::working_dir", &[])
         },
         fx("path::exec", &[]),
+        Fixture {
+            host: {
+                let mut h = FakeHost::new();
+                h.dirs.insert("/srv".into());
+                h.executables.insert("/bin/true".into());
+                h
+            },
+            ..fx(
+                "path::lock_dir",
+                &[("REST", "[app.lock]\ndir = \"/no/such/dir\"")],
+            )
+        },
         fx("command::words", &[("A", "args = \"'unterminated\"")]),
         fx(
             "objects::kind",
@@ -253,10 +265,6 @@ fn fixtures() -> Vec<Fixture> {
                 "REST",
                 "[objects.q]\n[[process.a.on_stop]]\nqueue = \"${q}\"\nfields = [\"bye\"]\nrequired = true",
             )],
-        ),
-        fx(
-            "config::not_implemented",
-            &[("APP", "[app.lock]\ndir = \"/var/lock\"")],
         ),
         fx(
             "config::not_implemented",

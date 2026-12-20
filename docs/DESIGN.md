@@ -1605,7 +1605,7 @@ a line that finds it full is dropped and counted.
 | Watches (H-6) | `exec::supervisor` (poller), core (settle) | One task polls every path at its interval, compares `(inode, size, mtime, symlink target)` and sends `WatchChanged`; the core waits for the settle time (`TimerKey::WatchSettle`) and runs the action as a command with `Source::Watch`. |
 | Daemon (H-7) | `host::daemon`, `host::pidfile` | Double fork through `os::sys`, **before** the tokio runtime is built (forking a multi-threaded process is unsafe). §6.2 step 3 is therefore ordered so that validation (single-threaded, no runtime) finishes first. |
 | systemd (H-8) | `host::systemd` | The `sd_notify` protocol spoken directly as datagrams to `NOTIFY_SOCKET`; no `sd-notify` dependency. The watchdog ping is sent from the supervisor loop, so a wedged supervisor stops petting it. |
-| Lock (H-1, P3) | not built | `[app.lock]` is accepted by the validator, with the warning `config::not_implemented`; nothing takes the lock. The same warning is given for the other P3 keys that are read and have no effect: a job's `schedule`, `read_only`, `control.approve = true`. |
+| Lock (H-1, P3) | built | `host/lock.rs`: `SingletonLock::acquire` in `run`, before the pid file; released when it is dropped, at every return of `run`. The link-count method of SPECIFICATION §13.7, with an `flock` around breaking a stale lock. The validator checks that `dir` exists (`path::lock_dir`). The warning `config::not_implemented` is given for the other P3 keys that are read and have no effect: a job's `schedule`, `read_only`, `control.approve = true`. |
 
 **Startup ordering** (`main.rs`, `run.rs`). Order matters because of
 `fork` and `set_var`:
@@ -1973,7 +1973,7 @@ as built; [PLAN.md](PLAN.md) tracks the open items.
 - `clippy::undocumented_unsafe_blocks` and the `disallowed-methods` list
   for the clock (§14.3).
 - A `criterion` benchmark for the status documents (§12.3).
-- The singleton lock (§13) and the other P3 items: overlays, held
+- The P3 items other than the singleton lock: overlays, held
   commands (`approve`, `deny`), `pinout mcp`, calendar schedules,
   read-only maps.
 - SO-1b in full: a new kind is one trait impl in `shr`, but the core and

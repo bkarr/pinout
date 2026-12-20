@@ -33,6 +33,7 @@ use crate::exec::objects::{self, Objects, SharedManifest};
 use crate::exec::supervisor::{self, ConfigSource, Executor};
 use crate::exec::{self, CatchUnwind, Ctx, EVENT_CAPACITY, lock};
 use crate::exit::ExitCode;
+use crate::host::lock::{LockError, SingletonLock};
 use crate::host::pidfile::PidFile;
 use crate::host::systemd::Systemd;
 use crate::host::{RealHost, daemon, limits};
@@ -224,6 +225,33 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
     };
 
+    // The singleton lock (H-1), before anything is created: the pid file
+    // included, which would otherwise name the wrong pinout. It is held
+    // until `run` returns, on every path.
+    let singleton = match &plan.lock {
+        None => None,
+        Some((dir, name)) => {
+            match SingletonLock::acquire(
+                &abs(&dir.text),
+                &name.text,
+                &host.hostname(),
+                host.pid(),
+                crate::os::sys::pid_exists,
+                |w| console.say(&format!("pinout: warning: {w}")),
+            ) {
+                Ok(l) => Some(l),
+                Err(e @ LockError::Held { .. }) => {
+                    console.say(&format!("pinout: {e}"));
+                    return ExitCode::Conflict;
+                }
+                Err(e) => {
+                    console.say(&format!("pinout: {e}"));
+                    return ExitCode::Runtime;
+                }
+            }
+        }
+    };
+
     let pid_file = match plan
         .pid_file
         .as_ref()
@@ -267,6 +295,9 @@ pub fn run(args: &RunArgs) -> ExitCode {
     };
     logger.set_secrets(secrets.clone());
     let _ = PANIC_LOG.set(logger.clone());
+    if let Some(l) = &singleton {
+        logger.info(&format!("holding the lock {}", l.path().display()));
+    }
     drop(console);
 
     let pid = host.pid();

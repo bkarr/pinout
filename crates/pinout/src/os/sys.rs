@@ -31,6 +31,23 @@ pub fn pid_t(pid: u32) -> Option<libc::pid_t> {
     libc::pid_t::try_from(pid).ok().filter(|p| *p > 0)
 }
 
+/// Takes an exclusive `flock` on `file`, waiting for it; dropping or
+/// closing the file releases it. (`File::lock` needs Rust 1.89; the
+/// minimum is 1.85.)
+pub fn flock_exclusive(file: &std::fs::File) -> io::Result<()> {
+    loop {
+        // SAFETY: the descriptor is open for the call, borrowed from `file`.
+        let r = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
+        if r == 0 {
+            return Ok(());
+        }
+        let e = io::Error::last_os_error();
+        if e.kind() != io::ErrorKind::Interrupted {
+            return Err(e);
+        }
+    }
+}
+
 /// True if a process (or zombie) with this pid exists: `kill(pid, 0)`
 /// succeeds or is refused for lack of permission (spec §14.2).
 #[must_use]

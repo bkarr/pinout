@@ -1,6 +1,6 @@
 ---
 source: crates/pinout-core/tests/diagnostics.rs
-assertion_line: 402
+assertion_line: 410
 expression: out
 ---
 ## toml::syntax
@@ -81,6 +81,8 @@ app.toml:4:10: app.notify: `nope` is not a defined queue
 app.toml:12:15: process.a.working_dir: working directory `/srv` does not exist
 ## path::exec
 app.toml:13:8: process.a.exec: `/bin/true` does not exist
+## path::lock_dir
+app.toml:17:7: app.lock.dir: lock directory `/no/such/dir` does not exist
 ## command::words
 app.toml:14:8: process.a.args: unterminated quote
 ## objects::kind
@@ -122,8 +124,6 @@ app.toml:2:1: warning: app.shm_warn_free: /dev/shm has 4KiB free, less than shm_
 app.toml:16:10: warning: objects.m: max_size set; when full, the map evicts entries silently (set when_full = "fail" to refuse writes instead)
 ## group::on_stop_required
 app.toml:20:12: warning: process.a.on_stop[0].required: `required` has no effect in on_stop: a failed on-stop action is logged and never fails the stop (only an on_ready action can be required)
-## config::not_implemented
-app.toml:4:1: warning: app.lock: `[app.lock]` is accepted but not implemented in this version: no lock is taken, and a second copy of the application starts normally
 ## config::not_implemented
 app.toml:17:12: warning: job.nightly.schedule: `schedule` is accepted but not implemented in this version: the job never runs; use `interval`
 ## config::not_implemented

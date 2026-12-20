@@ -710,6 +710,17 @@ pub(super) fn dry_run(app: &App, cx: &Cx<'_>, host: &dyn Host, options: Options)
         targets.late(cx, g, l);
     }
 
+    // The lock's directory (H-1): the lock is taken in it at startup.
+    if let (Some(l), Some((dir, _))) = (&app.lock, &app_p.lock) {
+        if !dir.unknown && !host.is_dir(&dir.text) {
+            cx.report(
+                "path::lock_dir",
+                &l.dir.at,
+                format!("lock directory `{}` does not exist", dir.display()),
+            );
+        }
+    }
+
     // Paths of jobs.
     for (j, p) in app.jobs.iter().zip(&app_p.jobs) {
         if !p.working_dir.unknown && !host.is_dir(&p.working_dir.text) {

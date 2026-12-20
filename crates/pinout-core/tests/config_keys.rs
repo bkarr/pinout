@@ -47,8 +47,8 @@ fn board_host() -> FakeHost {
 fn every_section_and_key_of_the_format_is_read() {
     let h = board_host();
     let o = check(BOARD, &["problem=triage the logs"], &h);
-    // Nothing but the notes on the two P3 keys the example shows, which
-    // are read and have no effect yet.
+    // Nothing but the note on the P3 key the example shows, which is
+    // read and has no effect yet.
     assert!(!o.diags.has_errors(), "{}", render(&o));
     let notes: Vec<(&str, &str)> = o
         .diags
@@ -58,10 +58,7 @@ fn every_section_and_key_of_the_format_is_read() {
         .collect();
     assert_eq!(
         notes,
-        [
-            ("config::not_implemented", "app.lock"),
-            ("config::not_implemented", "process.planner.read_only"),
-        ],
+        [("config::not_implemented", "process.planner.read_only")],
         "{}",
         render(&o)
     );
@@ -408,11 +405,6 @@ fn a_map_size_that_is_not_whole_pages_is_a_validation_error() {
 fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
     let job = "[job.nightly]\nworking_dir = \"/srv\"\ncommand = \"true\"\n";
     for (parts, path, says) in [
-        (
-            vec![("APP", "[app.lock]\ndir = \"/var/lock\"")],
-            "app.lock",
-            "no lock is taken",
-        ),
         (
             vec![("REST", &*format!("{job}schedule = \"02:00 daily\""))],
             "job.nightly.schedule",

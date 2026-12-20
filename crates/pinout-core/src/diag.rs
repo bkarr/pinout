@@ -376,6 +376,10 @@ pub const CODES: &[CodeInfo] = &[
         "a working directory that does not exist",
     ),
     e(
+        "path::lock_dir",
+        "the directory of `[app.lock]` does not exist",
+    ),
+    e(
         "path::exec",
         "an executable that is missing or not executable",
     ),

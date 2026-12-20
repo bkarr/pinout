@@ -66,6 +66,12 @@ frozen; they may change before 1.0.
   name after its number, `signal 15 (SIGTERM)` and
   `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
   `signal 11 (core dumped)`. A real-time signal keeps its number alone.
+- **Singleton lock**: `[app.lock]` is taken at startup (it was accepted
+  with a warning and did nothing). A second pinout of the application
+  exits 3 and names the holder; a lock left by a pinout of the same host
+  that has died is broken with a warning. It works with the lock
+  directory on NFS (SPECIFICATION §13.7). A lock directory that does not
+  exist is a validation error (`path::lock_dir`).
 - **Configuration reference** (docs/CONFIG.md): every table and key of
   the config, its type, default and meaning, and an example of each
   table, generated from the validator's key table. Keys that are

@@ -2,6 +2,7 @@
 
 pub mod daemon;
 pub mod limits;
+pub mod lock;
 pub mod pidfile;
 pub mod systemd;
 

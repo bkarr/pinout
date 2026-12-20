@@ -1484,3 +1484,74 @@ fn it_35_five_hundred_instances_and_a_hundred_objects() {
     assert_eq!(count("started"), 501);
     assert_eq!(count("stopped"), 500);
 }
+
+/// verifies: H-1, H-1a, CLI-3; spec: §13.7
+///
+/// The singleton lock: a second pinout of the application is refused with
+/// exit 3 while the first runs; a lock left by a pinout that was killed is
+/// broken, with a warning, by the next one; a clean exit leaves no lock.
+#[test]
+fn the_singleton_lock_admits_one_pinout() {
+    let locks = tempfile::tempdir().unwrap();
+    let body = format!(
+        r#"
+[app.lock]
+dir = "{}"
+name = "demo"
+
+[[stage]]
+name = "main"
+groups = ["keep"]
+{KEEP}"#,
+        locks.path().display()
+    );
+    let lock_files = || {
+        let mut v: Vec<String> = std::fs::read_dir(locks.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n != "demo.lock.break")
+            .collect();
+        v.sort();
+        v
+    };
+
+    let mut first = Run::start("lock1", &body);
+    first.wait_running();
+    first.wait_for("the lock", |r| msg(r).starts_with("holding the lock "));
+    let host = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap();
+    let holder = format!("{} {}", host.trim(), first.pid);
+    assert_eq!(
+        std::fs::read_to_string(locks.path().join("demo.lock")).unwrap(),
+        format!("{holder}\n")
+    );
+
+    // A second one is refused before it creates anything.
+    let mut second = Run::start("lock2", &body);
+    assert_eq!(second.wait_exit(), Some(3));
+    let said = second.other_output().join("\n");
+    assert!(
+        said.contains(&format!("is held by pid {} on {}", first.pid, host.trim())),
+        "{said}"
+    );
+    assert!(second.find(|r| msg(r) == "started").is_none());
+    drop(second);
+
+    // The first is killed outright: its lock stays behind.
+    harness::kill(first.pid, "KILL");
+    first.expect_leftovers = true;
+    let _ = first.wait_exit();
+    assert_eq!(lock_files().len(), 2, "{:?}", lock_files());
+    drop(first);
+
+    // The next one breaks it, says so, and runs.
+    let mut third = Run::start("lock3", &body);
+    third.wait_running();
+    let said = third.other_output().join("\n");
+    assert!(
+        said.contains("which is no longer running") && said.contains(&holder),
+        "{said}"
+    );
+    third.shutdown(0);
+    assert!(lock_files().is_empty(), "{:?}", lock_files());
+}
