@@ -221,7 +221,7 @@ by step, with a test per branch:
 | Reload diff | §9 | each kind of object and group change; fingerprints change when a dependency changes (C-7c); rejected changes (C-7d) |
 | Tap and untap | §10.7 | each step, each refusal reason (MP-9a), revert on `nack` |
 | Finish condition | §11.4 | all-exited, with failures, stopped-by-command, never launched |
-| Lock (planned: the lock is P3 and not built) | §13.7 | each branch of the link-count algorithm, including a stale lock on this host |
+| Lock | §13.7 | each branch of the link-count algorithm, including a stale lock on this host |
 
 ### 4.5 Diagnostics
 

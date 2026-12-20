@@ -11,15 +11,16 @@ use crate::diag::Origin;
 use crate::host::{Host, ObjectProbe};
 use crate::model::{
     Action, ActionKind, App, DefSite, DurField, EVENT_VARS, Group, IntField, LimitField, Limits,
-    Num, ObjectSpec, Ownership, SizeField, Step, StepAction, Supervise, Text, WhenFull,
+    MapAccess, Num, ObjectSpec, Ownership, SizeField, Step, StepAction, Supervise, Text, WhenFull,
 };
 use crate::objects::{
     MAP_SIZE_UNIT, ObjectKind, ObjectOptions, control_queue_name, group_control_queue_name,
     physical_name_problem,
 };
 use crate::plan::{
-    ActionPlan, ActionPlanKind, Collector, LatePlan, LaunchOptions, StepPlan, StepPlanAction,
-    app_plan, group_plan, late_plan, launch_plan, new_slot, object_plans, pin_scope,
+    ActionPlan, ActionPlanKind, Collector, LatePlan, LaunchOptions, READ_ONLY_SETTING, StepPlan,
+    StepPlanAction, app_plan, group_plan, late_plan, launch_plan, new_slot, object_plans,
+    pin_scope,
 };
 use crate::raw::Cx;
 use crate::vars::Level;
@@ -76,7 +77,35 @@ pub(super) fn structure(app: &App, cx: &Cx<'_>) {
                     &g.at,
                     format!("read_only: `{}` must also be listed in `reads`", o.name),
                 );
+            } else if g.writes.contains(ro) {
+                cx.report(
+                    "group::option",
+                    &g.at,
+                    format!("read_only: `{}` is also in `writes`", o.name),
+                );
+            } else if g
+                .control
+                .iter()
+                .flat_map(|c| c.maps.iter())
+                .any(|(m, a)| m == ro && *a == MapAccess::ReadWrite)
+            {
+                cx.report(
+                    "group::option",
+                    &g.at,
+                    format!("read_only: `{}` is `rw` in `control.maps`", o.name),
+                );
             }
+        }
+        let clash = g.settings.iter().find(|(k, _)| *k == READ_ONLY_SETTING);
+        if let Some((_, t)) = clash.filter(|_| g.managed && !g.read_only.is_empty()) {
+            cx.report(
+                "group::option",
+                &t.at,
+                format!(
+                    "settings: `{READ_ONLY_SETTING}` is set by pinout from `read_only`; \
+                     name this setting otherwise"
+                ),
+            );
         }
     }
     let name = |id| app.object(id).map_or("?", |o| o.name.as_str());

@@ -486,8 +486,8 @@ It exits 0 if the config is valid, and 1 if not. Options:
 objects may exist yet. Nothing is created until the whole config has
 passed.
 
-Some keys are accepted but have no effect in this version: `read_only`
-and `control.approve`. Each gives a warning that says so.
+One key is accepted but has no effect in this version:
+`control.approve`. It gives a warning that says so.
 
 ## 6. Variables
 
@@ -1040,6 +1040,21 @@ When `pinout map` runs inside one of the application's processes, it
 enforces the group's access: a group may read the maps in its `reads` and
 write those in its `writes`. `control = { maps = { board = "rw" } }` sets
 it explicitly.
+
+A group that must never change a map lists it in `read_only` as well as
+in `reads`:
+
+```toml
+[process.critic]
+reads     = ["board", "facts"]
+read_only = ["facts"]
+```
+
+Its instances find `PINOUT_READ_ONLY=facts` in their environment, and a
+managed group's also get the setting `read_only facts`. A process that
+opens those maps with libshr's read-only open (`Map::open_read_only` in
+Rust) cannot write them, and `pinout map` refuses to write them from
+inside its instances.
 
 ### Ending and bounding runs
 

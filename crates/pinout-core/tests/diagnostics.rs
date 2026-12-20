@@ -274,9 +274,12 @@ fn fixtures() -> Vec<Fixture> {
             )],
         ),
         fx(
-            "config::not_implemented",
+            "group::option",
             &[
-                ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
+                (
+                    "A",
+                    "reads = [\"m\"]\nwrites = [\"m\"]\nread_only = [\"m\"]",
+                ),
                 ("REST", "[objects.m]\nkind = \"map\""),
             ],
         ),

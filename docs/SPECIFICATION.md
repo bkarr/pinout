@@ -2064,13 +2064,21 @@ delivered before the rest of `pinout mcp`.
   are a policy and not a security boundary. Agents that execute generated
   code need their own sandbox.
 - **Read-only maps** (P3, using libshr's read-only open, which libshr
-  0.20.0 provides; only the validation and the environment variable are
-  built): a group key
-  `read_only = ["facts"]` lists maps the group must only read. They must
-  also be in its `reads`. pinout passes the list to the instances as
-  `PINOUT_READ_ONLY=facts` and, for managed groups, as a setting, and the
-  process opens them read-only. pinout's own map CLI and MCP tools respect
-  the mode for that group's allow-list.
+  0.20.0 provides): a group key `read_only = ["facts"]` lists maps the
+  group must only read. Each must also be in its `reads`, and must not be
+  in its `writes` or `rw` in its `control.maps` (`group::option`).
+  - pinout passes the list, comma-separated in the order given, to every
+    instance as `PINOUT_READ_ONLY=facts,plan`, and to a managed group's
+    instances also as the setting `read_only`, sent after the group's own
+    settings. A group that defines a setting of that name itself is an
+    error (`group::option`).
+  - The process opens those maps read-only (`Map::open_read_only` in the
+    `shr` crate, libshr's `shr_map_open_mode`), so that libshr refuses
+    its writes. pinout does not open maps on a group's behalf, so this
+    part is the process's.
+  - The guard of `pinout map` (§11.3) never allows a write to a group's
+    read-only map, and neither will the MCP tools (§11.7). Since the
+    validation already rules out write access, this is a second check.
 
 ---
 
@@ -2493,14 +2501,14 @@ Validation runs in this order, collecting errors (CFG-2a):
    `finish` names
    groups that exist and none with `restart = "always"`; fan-out sources and
    outputs are distinct queues, and no queue feeds two readers (§11.5);
-   `read_only` maps are also in `reads`.
+   `read_only` maps are also in `reads`, and not in `writes` or `rw` in
+   `control.maps`.
 10. Warnings: secrets in `args` or `prefix` (P-11f); `/dev/shm` free space;
    maps with `max_size` used by groups (BB-8); fan-out outputs that groups
    also write; `required = true` on an on_stop action, which has no effect
    (`group::on_stop_required`; only an on_ready action can be required,
    P-7d); and every key that is accepted but not implemented in this
-   version (`config::not_implemented`): a non-empty `read_only`, and
-   `control.approve = true`. They are P3
+   version (`config::not_implemented`): `control.approve = true`. It is P3
    (§17), and the warning says what happens instead, so that nobody
    relies on them silently; `--strict` makes them fail the check.
 
@@ -2642,7 +2650,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7) and calendar schedules (§13.3) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3) and read-only maps (§11.8) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).
@@ -2687,7 +2695,7 @@ deviations and open items, is in [PLAN.md](PLAN.md).
     last-add time would replace about 32 calls per sample by one and give
     better than one-second resolution.
 12. ~~Status of P3 keys that are accepted and do nothing~~ — resolved:
-    the validator warns (`config::not_implemented`) for `read_only` and
+    the validator warns (`config::not_implemented`) for
     `control.approve = true`, and
     `--strict` turns the warning into a failure (§14.3).
 13. **A map's size** (§12.3). pinout reports the extent of the map's

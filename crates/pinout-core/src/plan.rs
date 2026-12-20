@@ -1029,16 +1029,10 @@ pub fn launch_plan(
         set(&mut env, "PINOUT_FD", Rendered::plain("3"), false);
     }
     if !g.read_only.is_empty() {
-        let names: Vec<&str> = g
-            .read_only
-            .iter()
-            .filter_map(|o| app.object(*o))
-            .map(|o| o.name.as_str())
-            .collect();
         set(
             &mut env,
             "PINOUT_READ_ONLY",
-            Rendered::plain(names.join(",")),
+            Rendered::plain(read_only_names(app, g)),
             false,
         );
     }
@@ -1169,10 +1163,18 @@ pub fn launch_plan(
         limits: c.limits(&g.limits, scope),
         death_signal: g.death_signal,
         settings: g.managed.then(|| {
-            g.settings
+            let mut s: Vec<(String, Rendered)> = g
+                .settings
                 .iter()
                 .map(|(k, t)| (k.clone(), c.text(t, scope)))
-                .collect()
+                .collect();
+            if !g.read_only.is_empty() {
+                s.push((
+                    READ_ONLY_SETTING.to_owned(),
+                    Rendered::plain(read_only_names(app, g)),
+                ));
+            }
+            s
         }),
         pre_check: g.pre_check.as_ref().map(|p| CheckPlan {
             command: c.text(&p.command, scope),
@@ -1188,6 +1190,21 @@ pub fn launch_plan(
     };
     c.incomplete |= before;
     Some(plan)
+}
+
+/// The managed setting that tells a group's instances which maps to open
+/// read-only (spec §11.8, BB-11); `PINOUT_READ_ONLY` tells every instance.
+pub const READ_ONLY_SETTING: &str = "read_only";
+
+/// A group's `read_only` maps, comma-separated, by their logical names.
+fn read_only_names(app: &App, g: &crate::model::Group) -> String {
+    let names: Vec<&str> = g
+        .read_only
+        .iter()
+        .filter_map(|o| app.object(*o))
+        .map(|o| o.name.as_str())
+        .collect();
+    names.join(",")
 }
 
 /// A ready check, rendered.

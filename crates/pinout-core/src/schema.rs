@@ -910,8 +910,10 @@ vars = { port = { counter = { start = 8000 } } }"##,
                 "read_only",
                 STRINGS,
                 "[]",
-                "Objects the group may only read. **Not implemented in this version:** the instances are told, in \
-                 `PINOUT_READ_ONLY`, but nothing enforces it.",
+                "Maps the group may only read; each must also be in `reads`, and not in `writes` or `rw` in \
+                 `control.maps`. The instances are told in `PINOUT_READ_ONLY` (`facts,plan`), and a managed \
+                 group's also in the setting `read_only`, so that they open the maps read-only. `pinout map` \
+                 run by an instance refuses to write them.",
             )
             .refs("BB-11"),
             opt(

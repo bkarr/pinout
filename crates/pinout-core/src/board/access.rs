@@ -42,6 +42,9 @@ pub struct GroupAccess {
     pub reads: Vec<String>,
     /// Maps in the group's `writes`.
     pub writes: Vec<String>,
+    /// Maps in the group's `read_only` (BB-11): never written, whatever
+    /// else says so.
+    pub read_only: Vec<String>,
 }
 
 impl GroupAccess {
@@ -60,19 +63,21 @@ impl GroupAccess {
                 .collect(),
             reads: g.reads.iter().filter_map(name).collect(),
             writes: g.writes.iter().filter_map(name).collect(),
+            read_only: g.read_only.iter().filter_map(name).collect(),
         })
     }
 
     /// What the group may do to a map: (read, write).
     #[must_use]
     pub fn on(&self, map: &str) -> (bool, bool) {
-        if let Some((_, a)) = self.explicit.iter().find(|(m, _)| m == map) {
-            return (true, *a == MapAccess::ReadWrite);
-        }
-        (
-            self.reads.iter().any(|m| m == map),
-            self.writes.iter().any(|m| m == map),
-        )
+        let (read, write) = match self.explicit.iter().find(|(m, _)| m == map) {
+            Some((_, a)) => (true, *a == MapAccess::ReadWrite),
+            None => (
+                self.reads.iter().any(|m| m == map),
+                self.writes.iter().any(|m| m == map),
+            ),
+        };
+        (read, write && !self.read_only.iter().any(|m| m == map))
     }
 }
 

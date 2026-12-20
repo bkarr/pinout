@@ -66,6 +66,12 @@ frozen; they may change before 1.0.
   name after its number, `signal 15 (SIGTERM)` and
   `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
   `signal 11 (core dumped)`. A real-time signal keeps its number alone.
+- **Read-only maps**: a group's `read_only` maps are passed to a managed
+  group's instances as the setting `read_only` too, besides
+  `PINOUT_READ_ONLY`, and `pinout map` never writes them from inside the
+  group (the key was accepted with a warning that nothing enforced it).
+  A read-only map in `writes`, or `rw` in `control.maps`, is an error, and
+  so is a setting the group itself names `read_only`.
 - **Calendar schedules**: a job's `schedule` runs it at the times of five
   cron fields (`"30 2 * * *"`) or a shorthand (`@daily`), in the host's
   local time zone (it was accepted with a warning and the job never ran).

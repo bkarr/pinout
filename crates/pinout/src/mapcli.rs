@@ -99,6 +99,8 @@ fn group_access(manifest: &Manifest, group: &str) -> GroupAccess {
         explicit: Vec::new(),
         reads: lines().filter(|a| a.read).map(|a| a.map.clone()).collect(),
         writes: lines().filter(|a| a.write).map(|a| a.map.clone()).collect(),
+        // Already applied to the lines' `write`.
+        read_only: Vec::new(),
     }
 }
 

@@ -713,15 +713,6 @@ fn read_group(
         lt.finish();
         l
     });
-    if !t.strings("read_only").is_empty() {
-        not_implemented(
-            cx,
-            &t.key_origin("read_only"),
-            "`read_only`",
-            "the instances are only told, in PINOUT_READ_ONLY; nothing opens or checks a map \
-             read-only on their behalf",
-        );
-    }
     let group = Group {
         id,
         name: name.to_owned(),

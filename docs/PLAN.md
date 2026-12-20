@@ -352,13 +352,12 @@ them. The soak and chaos suites exist and have been run for 300 s each
 
 ## 10. M7 — P3, as needed
 
-Not scheduled; the singleton lock (H-1, H-1a) and calendar schedules
-(H-5c) are built. What the code already does about the others: the
-validator accepts `read_only` and
-`control.approve = true`, and warns for each that it is "accepted but
-not implemented in this version" (`config::not_implemented`), so `check
---strict` fails on them. Only `read_only` has any effect (it is passed to
-the instances as `PINOUT_READ_ONLY`); `approve` and `deny` are answered
+Not scheduled; the singleton lock (H-1, H-1a), calendar schedules
+(H-5c) and read-only maps (BB-11) are built. What the code already does
+about the others: the validator accepts `control.approve = true`, and
+warns that it is "accepted but not implemented in this version"
+(`config::not_implemented`), so `check --strict` fails on it; `approve`
+and `deny` are answered
 "not supported yet"; `pinout mcp` is in the CLI and prints "not
 implemented yet"; `kind = "skiplist"` is recognised and refused as not
 available. See §16.4.
@@ -367,7 +366,7 @@ Each item is independent, and is taken up when someone
 needs it: reload overlays (C-7f), approval of restricted commands (I-7),
 `pinout mcp` (I-8; map tools BB-9 may come first), affinity and NUMA
 policy (P-12a),
-built-in ready checks (P-6d), read-only maps (BB-11), skiplists (SO-6c).
+built-in ready checks (P-6d), skiplists (SO-6c).
 
 ---
 
@@ -388,7 +387,7 @@ lock private to the process.
 | Map fail-when-full mode | present | M5b-8 |
 | Queue head item time (`shr_q_head`) | present | used: object metrics report the head item's age |
 | Map change notification | present | not used by pinout itself; agents use it |
-| Read-only map open | present | M7 (BB-11) |
+| Read-only map open | present | bound as `Map::open_read_only`; instances use it (BB-11) |
 | Documented sharing of a handle between threads | present | M1-3 (decides `Sync`) |
 | Skiplist | present (`shared_skiplist`) | M7 (SO-6c); not bound in `libshr-sys` or `shr` |
 
@@ -536,17 +535,12 @@ specification or the design are recorded in those documents, not here.
 
 ### 16.4 P3: not built
 
-15. **Two P3 keys are accepted and have no effect**; the validator
-    warns for each (`config::not_implemented`), and `check --strict`
-    fails on them (`[app.lock]` and a job's `schedule` were the others;
-    they are built, SPECIFICATION §13.7 and §13.3):
-    - `read_only` (BB-11): `PINOUT_READ_ONLY` is set for the instances,
-      and nothing else: no map is opened read-only on their behalf,
-      managed groups get no setting for it, and `pinout map` does not
-      apply it;
-    - `control.approve = true` (I-7): commands from the group's queue are
-      run at once; `approve` and `deny` are refused as "not supported
-      yet".
+15. **One P3 key is accepted and has no effect**: `control.approve =
+    true` (I-7). The validator warns (`config::not_implemented`), and
+    `check --strict` fails on it. Commands from the group's queue are run
+    at once; `approve` and `deny` are refused as "not supported yet".
+    (`[app.lock]`, a job's `schedule` and `read_only` were the others;
+    they are built, SPECIFICATION §13.7, §13.3 and §11.8.)
 16. **`pinout mcp` is in the CLI and prints "not implemented yet"**
     (I-8, BB-9), with exit 64.
 17. **Not started at all:** reload overlays (C-7f), affinity and NUMA

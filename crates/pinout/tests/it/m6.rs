@@ -374,6 +374,30 @@ fn it_24_handshake_delivers_the_settings() {
     run.shutdown(0);
 }
 
+/// verifies: BB-11, MP-3; spec: §11.8, §10.3
+///
+/// A managed group's read-only maps reach its instances twice: in
+/// `PINOUT_READ_ONLY`, and in the setting `read_only` after its own.
+#[test]
+fn read_only_maps_are_told_to_a_managed_instance() {
+    let extra = "reads = [\"facts\", \"plan\"]\nread_only = [\"facts\", \"plan\"]\n\
+                 [objects.facts]\nkind = \"map\"\n[objects.plan]\nkind = \"map\"\n";
+    let mut run = managed("mro", "--print-env", extra);
+    run.wait_running();
+    let settings = settings_with(&run, "read_only", "facts,plan");
+    assert_eq!(settings["level"], "info");
+    run.wait_for("PINOUT_READ_ONLY in the environment", |r| {
+        is_inst(r, "m", 0) && msg(r) == "PINOUT_READ_ONLY=facts,plan"
+    });
+    let log = mlog(&run);
+    let sent: Vec<&str> = log
+        .iter()
+        .filter_map(|l| l.strip_prefix("< setting "))
+        .collect();
+    assert_eq!(sent.last(), Some(&"read_only facts,plan"), "{log:?}");
+    run.shutdown(0);
+}
+
 /// verifies: MP-2; spec: §10.2
 ///
 /// IT-24: pinout answers `hello` with the version it will use: the

@@ -429,7 +429,7 @@ A process group: a number of instances of one program.
 | `critical` | bool \| table: `critical` (table form) | `false` | Whether the application fails when the group does. (S-5, S-5a) |
 | `max_instances` | int* | — | Ceiling for scale and start requests. Range: 0 to 65535. (S-9a, BB-6) |
 | `max_runtime` | dur* | — | Time after launch at which an instance is stopped, as a failed exit. (BB-4) |
-| `read_only` | [string] | `[]` | Objects the group may only read. **Not implemented in this version:** the instances are told, in `PINOUT_READ_ONLY`, but nothing enforces it. (BB-11) |
+| `read_only` | [string] | `[]` | Maps the group may only read; each must also be in `reads`, and not in `writes` or `rw` in `control.maps`. The instances are told in `PINOUT_READ_ONLY` (`facts,plan`), and a managed group's also in the setting `read_only`, so that they open the maps read-only. `pinout map` run by an instance refuses to write them. (BB-11) |
 | `stop` | [Step: `action = "shell"` \| Step: `action = "queue"` \| Step: `action = "signal"` \| Step: `action = "terminate"`, `"kill"` or `"request"`] | `[{action="terminate"},{action="kill",wait=10}]` | The stop sequence. (P-8, P-8b) |
 | `settle` | dur* | `"1s"` | A group with no ready check is ready once an instance has stayed running this long. (P-6c) |
 | `stdout_level` | `"debug"` \| `"info"` \| `"warning"` \| `"error"` \| `"critical"` | `"info"` | Log level of lines from standard output. (O-2) |

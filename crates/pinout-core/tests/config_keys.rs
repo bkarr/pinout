@@ -47,21 +47,7 @@ fn board_host() -> FakeHost {
 fn every_section_and_key_of_the_format_is_read() {
     let h = board_host();
     let o = check(BOARD, &["problem=triage the logs"], &h);
-    // Nothing but the note on the P3 key the example shows, which is
-    // read and has no effect yet.
-    assert!(!o.diags.has_errors(), "{}", render(&o));
-    let notes: Vec<(&str, &str)> = o
-        .diags
-        .all()
-        .iter()
-        .map(|d| (d.code, d.path.as_str()))
-        .collect();
-    assert_eq!(
-        notes,
-        [("config::not_implemented", "process.planner.read_only")],
-        "{}",
-        render(&o)
-    );
+    assert_eq!(o.diags.all(), &[], "{}", render(&o));
     let app = o.app.unwrap();
     let r = o.resolved.unwrap();
 
@@ -404,40 +390,25 @@ fn a_map_size_that_is_not_whole_pages_is_a_validation_error() {
 #[test]
 fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
     let job = "[job.nightly]\nworking_dir = \"/srv\"\ncommand = \"true\"\n";
-    for (parts, path, says) in [
-        (
-            vec![
-                ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
-                ("REST", "[objects.m]\nkind = \"map\""),
-            ],
-            "process.a.read_only",
-            "PINOUT_READ_ONLY",
-        ),
-        (
-            vec![("A", "control = { allow = [\"status\"], approve = true }")],
-            "process.a.control.approve",
-            "not held for approval",
-        ),
-    ] {
-        let o = check(&cfg(&parts), &[], &host());
-        assert!(!o.diags.has_errors(), "{path}:\n{}", render(&o));
-        let found: Vec<_> = o
-            .diags
-            .all()
-            .iter()
-            .filter(|d| d.code == "config::not_implemented")
-            .collect();
-        assert_eq!(found.len(), 1, "{path}:\n{}", render(&o));
-        assert_eq!(found[0].path, path);
-        assert!(
-            found[0]
-                .message
-                .contains("is accepted but not implemented in this version")
-                && found[0].message.contains(says),
-            "{}",
-            found[0].message
-        );
-    }
+    let parts = [("A", "control = { allow = [\"status\"], approve = true }")];
+    let o = check(&cfg(&parts), &[], &host());
+    assert!(!o.diags.has_errors(), "{}", render(&o));
+    let found: Vec<_> = o
+        .diags
+        .all()
+        .iter()
+        .filter(|d| d.code == "config::not_implemented")
+        .collect();
+    assert_eq!(found.len(), 1, "{}", render(&o));
+    assert_eq!(found[0].path, "process.a.control.approve");
+    assert!(
+        found[0]
+            .message
+            .contains("is accepted but not implemented in this version")
+            && found[0].message.contains("not held for approval"),
+        "{}",
+        found[0].message
+    );
     for parts in [
         vec![("REST", &*format!("{job}interval = \"1h\""))],
         vec![("A", "control = { allow = [\"status\"], approve = false }")],
@@ -445,6 +416,86 @@ fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
     ] {
         let o = check(&cfg(&parts), &[], &host());
         assert_eq!(o.diags.all(), &[], "{}", render(&o));
+    }
+}
+
+/// verifies: BB-11, BB-3a; spec: §11.3, §11.8
+///
+/// A read-only map is named to the instances in `PINOUT_READ_ONLY` and,
+/// for a managed group, in the setting `read_only`; the guard of
+/// `pinout map` refuses to write it even where `writes` would allow it.
+/// A list that contradicts itself is an error.
+#[test]
+fn read_only_maps_are_passed_on_and_never_written_by_the_guard() {
+    use pinout_core::board::access::{GroupAccess, MapOp, check as guard};
+    let maps = "[objects.m]\nkind = \"map\"\n[objects.n]\nkind = \"map\"";
+    let a = "managed = true\nreads = [\"m\", \"n\"]\nread_only = [\"n\", \"m\"]\n\
+             settings = { batch = 50 }";
+    let (app, r) = ok(&cfg(&[("A", a), ("REST", maps)]), &[], &host());
+    let slot = &r.groups[0].slots[0];
+    assert_eq!(slot.env_value("PINOUT_READ_ONLY"), Some("n,m"));
+    let settings: Vec<(&str, &str)> = slot
+        .settings
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.text.as_str()))
+        .collect();
+    assert_eq!(settings, [("batch", "50"), ("read_only", "n,m")]);
+    let access = GroupAccess::of(&app, "a").unwrap();
+    assert_eq!(access.on("m"), (true, false));
+    assert!(guard(&access, "m", MapOp::Get).is_ok());
+    assert_eq!(
+        guard(&access, "m", MapOp::Put).unwrap_err().to_string(),
+        "access denied: group a has r on m"
+    );
+
+    // Unmanaged: the variable only.
+    let (_, r) = ok(
+        &cfg(&[
+            ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
+            ("REST", maps),
+        ]),
+        &[],
+        &host(),
+    );
+    assert_eq!(
+        r.groups[0].slots[0].env_value("PINOUT_READ_ONLY"),
+        Some("m")
+    );
+    assert_eq!(r.groups[0].slots[0].settings, None);
+
+    for (a, says) in [
+        (
+            "reads = [\"m\"]\nwrites = [\"m\"]\nread_only = [\"m\"]",
+            "read_only: `m` is also in `writes`",
+        ),
+        (
+            "reads = [\"m\"]\nread_only = [\"m\"]\ncontrol = { maps = { m = \"rw\" } }",
+            "read_only: `m` is `rw` in `control.maps`",
+        ),
+        (
+            "managed = true\nreads = [\"m\"]\nread_only = [\"m\"]\nsettings = { read_only = \"x\" }",
+            "settings: `read_only` is set by pinout from `read_only`",
+        ),
+        (
+            "read_only = [\"m\"]",
+            "read_only: `m` must also be listed in `reads`",
+        ),
+    ] {
+        let o = check(&cfg(&[("A", a), ("REST", maps)]), &[], &host());
+        let errs: Vec<&str> = o
+            .diags
+            .all()
+            .iter()
+            .filter(|d| d.code == "group::option")
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(
+            errs.len() == 1 && errs[0].starts_with(says),
+            "{a}:\n{}",
+            render(&o)
+        );
     }
 }
 
