@@ -376,6 +376,10 @@ pub const CODES: &[CodeInfo] = &[
         "a working directory that does not exist",
     ),
     e(
+        "job::schedule",
+        "a job's `schedule` that is not a valid calendar schedule",
+    ),
+    e(
         "path::lock_dir",
         "the directory of `[app.lock]` does not exist",
     ),

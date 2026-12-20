@@ -406,11 +406,6 @@ fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
     let job = "[job.nightly]\nworking_dir = \"/srv\"\ncommand = \"true\"\n";
     for (parts, path, says) in [
         (
-            vec![("REST", &*format!("{job}schedule = \"02:00 daily\""))],
-            "job.nightly.schedule",
-            "the job never runs",
-        ),
-        (
             vec![
                 ("A", "reads = [\"m\"]\nread_only = [\"m\"]"),
                 ("REST", "[objects.m]\nkind = \"map\""),

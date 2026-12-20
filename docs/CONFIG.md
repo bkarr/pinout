@@ -726,22 +726,27 @@ stop = [
 
 ## `[job.<name>]`
 
-A shell command run on a schedule. A job has `interval` or `schedule`, not both.
+A shell command run every `interval`, or at the times of `schedule`; a job has one of the two. Runs begin once the application is running and end when it shuts down; a run that would start while the last is still going is skipped.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `interval` | dur* | — | Time between runs. |
-| `schedule` | string | — | A cron expression, in place of `interval`. **Not implemented in this version:** a job with `schedule` never runs. |
+| `schedule` | string | — | A calendar schedule in place of `interval`, in the host's local time: five cron fields, `minute hour day-of-month month day-of-week` (`"30 2 * * *"` is 02:30 every day), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. A time that summer time skips runs at the change; one it repeats runs once. (H-5c) |
 | `working_dir` | string | required | Working directory. |
 | `command` | string | required | The shell command. |
 | `timeout` | dur* | `"60s"` | Time allowed. |
 
 ```toml
 [job.compact]
-interval = "6h"
+schedule = "30 2 * * *"      # 02:30 every day, local time
 working_dir = "/srv/quotes"
 command = "bin/compact --older-than 7d"
 timeout = "30m"
+
+[job.push_metrics]
+interval = "1m"
+working_dir = "/srv/quotes"
+command = "bin/push-metrics"
 ```
 
 ## `[watch.<name>]`

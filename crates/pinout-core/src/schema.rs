@@ -1300,21 +1300,31 @@ stop = [
     Table {
         id: "job",
         example: r##"[job.compact]
-interval = "6h"
+schedule = "30 2 * * *"      # 02:30 every day, local time
 working_dir = "/srv/quotes"
 command = "bin/compact --older-than 7d"
-timeout = "30m""##,
+timeout = "30m"
+
+[job.push_metrics]
+interval = "1m"
+working_dir = "/srv/quotes"
+command = "bin/push-metrics""##,
         title: "`[job.<name>]`",
-        about: "A shell command run on a schedule. A job has `interval` or `schedule`, not both.",
+        about: "A shell command run every `interval`, or at the times of `schedule`; a job has one \
+                of the two. Runs begin once the application is running and end when it shuts \
+                down; a run that would start while the last is still going is skipped.",
         keys: &[
             opt("interval", Ty::Dur, "", "Time between runs."),
             opt(
                 "schedule",
                 Ty::Str,
                 "",
-                "A cron expression, in place of `interval`. **Not implemented in this version:** a job with \
-                 `schedule` never runs.",
-            ),
+                "A calendar schedule in place of `interval`, in the host's local time: five \
+                 cron fields, `minute hour day-of-month month day-of-week` (`\"30 2 * * *\"` is \
+                 02:30 every day), or `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. A \
+                 time that summer time skips runs at the change; one it repeats runs once.",
+            )
+            .refs("H-5c"),
             req("working_dir", Ty::Str, "Working directory."),
             req("command", Ty::Str, "The shell command."),
             opt("timeout", Ty::Dur, "\"60s\"", "Time allowed."),

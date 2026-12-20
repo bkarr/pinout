@@ -1208,14 +1208,6 @@ pub(super) fn read_config(cx: &Cx<'_>, root: &Node) -> Option<Draft> {
             check_name(cx, "job", name, &key_at);
             let Some(mut t) = v.table() else { continue };
             let interval = t.dur("interval");
-            if t.has("schedule") {
-                not_implemented(
-                    cx,
-                    &t.key_origin("schedule"),
-                    "`schedule`",
-                    "the job never runs; use `interval`",
-                );
-            }
             let schedule = t.text("schedule");
             if t.has("interval") == t.has("schedule") {
                 cx.report(

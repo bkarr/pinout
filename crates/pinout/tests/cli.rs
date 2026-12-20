@@ -150,18 +150,17 @@ fn check_reports_a_map_size_that_is_not_whole_pages() {
 /// `check`, and fails it with `--strict`.
 #[test]
 fn check_warns_about_a_key_that_is_not_implemented() {
-    let scheduled = format!(
-        "{GOOD}\n[job.nightly]\nschedule = \"0 3 * * *\"\nworking_dir = \"/tmp\"\ncommand = \"true\"\n"
+    let approving = GOOD.replace(
+        "[process.sleeper]\n",
+        "[process.sleeper]\ncontrol = { allow = [\"status\"], approve = true }\n",
     );
-    let dir = dir_with(&scheduled);
+    assert_ne!(approving, GOOD);
+    let dir = dir_with(&approving);
     let out = pinout(dir.path(), &["check", "app.toml"]);
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     let err = text(&out.stderr);
     assert!(
-        err.contains(
-            "warning: job.nightly.schedule: `schedule` is accepted but not implemented in this \
-             version"
-        ),
+        err.contains("`approve` is accepted but not implemented in this version"),
         "{err}"
     );
     let out = pinout(dir.path(), &["check", "app.toml", "--strict"]);

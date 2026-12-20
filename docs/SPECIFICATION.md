@@ -2330,10 +2330,29 @@ timeout     = "30s"          # default 60s (H-5a)
   `group = "job:<name>"`. A non-zero exit is logged as a warning (H-5b).
 - Jobs stop when shutdown begins. A running job is sent SIGTERM, then
   SIGKILL after 5 s.
-- `schedule = "cron expr"` (P3, H-5c) is an alternative to `interval`. A
-  job has one of the two, not both. The key is accepted with a warning
-  (`config::not_implemented`): calendar schedules are not built yet, and
-  such a job never runs.
+- `schedule` (P3, H-5c) is an alternative to `interval`; a job has one
+  of the two, not both. It is five cron fields, `minute hour
+  day-of-month month day-of-week`: each `*`, a value, a range `a-b`, a
+  step `*/n`, `a-b/n` or `a/n`, or a comma-separated list of those;
+  months and weekdays also take three-letter English names, and Sunday
+  is 0 or 7. When both day fields are restricted, a day matching either
+  is taken, as in cron. `@hourly`, `@daily` (`@midnight`), `@weekly`,
+  `@monthly` and `@yearly` (`@annually`) are shorthands. A schedule that
+  does not parse, or never matches a date (`0 0 30 2 *`), is an error
+  (`job::schedule`).
+- Times are read in the host's local time zone (`TZ`, then
+  `/etc/localtime`); without one, in UTC, with a warning at startup. A
+  time that the change to summer time skips runs at the change; a time
+  the change back repeats runs at its first occurrence. Either way, once.
+- A scheduled job runs from when the application becomes Running: the
+  first run is the first matching time after that. Each time it is
+  armed, the next run is looked for from the wall clock's present time,
+  and its timer wakes at least once a minute to read the clock again.
+  So a clock that is set or jumps (NTP, a resumed suspend) is followed
+  within a minute, and runs it skipped are one run, not one each. Setting
+  the clock back can repeat a run, as in cron. The first next run is
+  logged at info, ``job `compact`: next run at 2027-03-28 03:00 +02:00``,
+  and each later one at debug.
 
 ### 13.4 Watches (H-6)
 
@@ -2480,8 +2499,8 @@ Validation runs in this order, collecting errors (CFG-2a):
    also write; `required = true` on an on_stop action, which has no effect
    (`group::on_stop_required`; only an on_ready action can be required,
    P-7d); and every key that is accepted but not implemented in this
-   version (`config::not_implemented`): a job's `schedule`, a non-empty
-   `read_only`, and `control.approve = true`. They are P3
+   version (`config::not_implemented`): a non-empty `read_only`, and
+   `control.approve = true`. They are P3
    (§17), and the warning says what happens instead, so that nobody
    relies on them silently; `--strict` makes them fail the check.
 
@@ -2623,7 +2642,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | Not built, apart from parsing and validating some of the keys, each with a warning that it has no effect (§14.3). |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7) and calendar schedules (§13.3) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).
@@ -2668,8 +2687,8 @@ deviations and open items, is in [PLAN.md](PLAN.md).
     last-add time would replace about 32 calls per sample by one and give
     better than one-second resolution.
 12. ~~Status of P3 keys that are accepted and do nothing~~ — resolved:
-    the validator warns (`config::not_implemented`) for a job's
-    `schedule`, `read_only` and `control.approve = true`, and
+    the validator warns (`config::not_implemented`) for `read_only` and
+    `control.approve = true`, and
     `--strict` turns the warning into a failure (§14.3).
 13. **A map's size** (§12.3). pinout reports the extent of the map's
     shared memory, since libshr has no call for a map's size or the bytes

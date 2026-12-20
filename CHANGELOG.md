@@ -66,6 +66,12 @@ frozen; they may change before 1.0.
   name after its number, `signal 15 (SIGTERM)` and
   `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
   `signal 11 (core dumped)`. A real-time signal keeps its number alone.
+- **Calendar schedules**: a job's `schedule` runs it at the times of five
+  cron fields (`"30 2 * * *"`) or a shorthand (`@daily`), in the host's
+  local time zone (it was accepted with a warning and the job never ran).
+  Summer-time changes run a skipped or repeated time once; a jump of the
+  clock is followed within a minute. A schedule that does not parse or
+  never matches is an error (`job::schedule`).
 - **Singleton lock**: `[app.lock]` is taken at startup (it was accepted
   with a warning and did nothing). A second pinout of the application
   exits 3 and names the holder; a lock left by a pinout of the same host

@@ -115,7 +115,7 @@ without a tagged test fails the gate. The state at this draft:
 |---|---|---|
 | P1 | 152 of 152 | none |
 | P2 | 98 of 98 | none |
-| P3 | 5 of 11 | SO-6c, P-6d, P-12a, C-7f, H-5c, I-8 |
+| P3 | 6 of 11 | SO-6c, P-6d, P-12a, C-7f, I-8 |
 
 Some of these tags are thin, because the requirement is about the
 project as a whole. The test tagged NF-1 asserts the platform it runs on

@@ -1574,6 +1574,95 @@ fn jobs_run_at_a_fixed_rate_and_skip_an_overlapping_run() {
     assert_eq!(runs(&h), 2, "jobs stop when shutdown begins");
 }
 
+/// A harness for one scheduled job, its wall clock starting at `start`
+/// (a civil time in Paris time) and its zone Paris's.
+fn scheduled(schedule: &str, start: jiff::civil::DateTime) -> Harness {
+    let cfg = format!(
+        "{}\n[job.nightly]\nschedule = \"{schedule}\"\nworking_dir = \"/\"\ncommand = \"compact\"\n",
+        one_group(1, "", "")
+    );
+    let mut h = Harness::new(&cfg);
+    let tz = jiff::tz::TimeZone::posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+    h.host.wall_origin = tz
+        .to_ambiguous_timestamp(start)
+        .earlier()
+        .unwrap()
+        .as_second();
+    h.host.time_zone = Some(tz);
+    h.start();
+    h
+}
+
+/// Steps a minute at a time for `minutes`, and returns the local times of
+/// the runs, as `YYYY-MM-DD HH:MM+hh`.
+fn runs_over(h: &mut Harness, minutes: u32) -> Vec<String> {
+    use pinout_core::host::Host as _;
+    let mut seen = Vec::new();
+    let mut runs = h.count(|e| matches!(e, Effect::RunJob { .. }));
+    for _ in 0..minutes {
+        h.advance(60 * S);
+        let now = h.count(|e| matches!(e, Effect::RunJob { .. }));
+        if now > runs {
+            let wall = h.host.wall_clock(h.now());
+            let z = wall.to_zoned_datetime(h.host.time_zone());
+            seen.push(z.strftime("%Y-%m-%d %H:%M%:z").to_string());
+            runs = now;
+        }
+    }
+    seen
+}
+
+/// verifies: H-5c; spec: §13.3
+///
+/// A daily schedule in local time, across both changes of summer time: a
+/// skipped time runs at the change, a repeated one once.
+#[test]
+fn a_scheduled_job_runs_on_local_time_through_summer_time() {
+    use jiff::civil::date;
+    let mut h = scheduled("30 2 * * *", date(2027, 3, 27).at(12, 0, 0, 0));
+    assert!(h.logged("job `nightly`: next run at 2027-03-28 03:00 +02:00"));
+    assert_eq!(
+        runs_over(&mut h, 3 * 24 * 60),
+        [
+            "2027-03-28 03:00+02:00",
+            "2027-03-29 02:30+02:00",
+            "2027-03-30 02:30+02:00",
+        ]
+    );
+
+    let mut h = scheduled("30 2 * * *", date(2027, 10, 30).at(12, 0, 0, 0));
+    assert_eq!(
+        runs_over(&mut h, 3 * 24 * 60),
+        [
+            "2027-10-31 02:30+02:00",
+            "2027-11-01 02:30+01:00",
+            "2027-11-02 02:30+01:00",
+        ]
+    );
+    h.command("shutdown");
+    let _ = expect!(h, Effect::StopJobs);
+    assert!(
+        runs_over(&mut h, 2 * 24 * 60).is_empty(),
+        "jobs stop when shutdown begins"
+    );
+}
+
+/// verifies: H-5c; spec: §13.3
+///
+/// The wall clock jumps forward three hours: the runs it skipped are one
+/// run, within a minute, and the schedule goes on from the new time.
+#[test]
+fn a_clock_jump_gives_one_run_not_one_per_missed_time() {
+    use jiff::civil::date;
+    let mut h = scheduled("0 * * * *", date(2027, 5, 3).at(10, 15, 0, 0));
+    assert_eq!(runs_over(&mut h, 60), ["2027-05-03 11:00+02:00"]);
+    h.host.wall_origin += 3 * 3600;
+    assert_eq!(
+        runs_over(&mut h, 60),
+        ["2027-05-03 14:16+02:00", "2027-05-03 15:00+02:00"]
+    );
+}
+
 /// verifies: I-5; spec: §6.3
 #[test]
 fn tool_groups_start_after_the_stages_and_stop_first() {

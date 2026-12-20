@@ -354,8 +354,10 @@ pub struct JobPlan {
     pub name: String,
     /// Interval.
     pub interval: Option<Duration>,
-    /// Calendar schedule.
+    /// Calendar schedule, as written.
     pub schedule: Option<Rendered>,
+    /// The schedule, parsed (H-5c).
+    pub cron: Option<crate::cron::Schedule>,
     /// Working directory.
     pub working_dir: Rendered,
     /// Shell command.
@@ -558,13 +560,29 @@ pub fn app_plan(c: &mut Collector<'_, '_>) -> AppPlan {
         jobs: app
             .jobs
             .iter()
-            .map(|j| JobPlan {
-                name: j.name.clone(),
-                interval: j.interval.as_ref().map(|i| c.dur(i, g)),
-                schedule: c.opt_text(j.schedule.as_ref(), g),
-                working_dir: c.text(&j.working_dir, g),
-                command: c.text(&j.command, g),
-                timeout: c.dur(&j.timeout, g),
+            .map(|j| {
+                let schedule = c.opt_text(j.schedule.as_ref(), g);
+                let cron = match (&schedule, &j.schedule) {
+                    (Some(s), Some(t)) if !s.unknown => {
+                        match crate::cron::Schedule::parse(&s.text) {
+                            Ok(p) => Some(p),
+                            Err(m) => {
+                                c.error(&t.at, "job::schedule", m);
+                                None
+                            }
+                        }
+                    }
+                    _ => None,
+                };
+                JobPlan {
+                    name: j.name.clone(),
+                    interval: j.interval.as_ref().map(|i| c.dur(i, g)),
+                    schedule,
+                    cron,
+                    working_dir: c.text(&j.working_dir, g),
+                    command: c.text(&j.command, g),
+                    timeout: c.dur(&j.timeout, g),
+                }
             })
             .collect(),
         watches: app

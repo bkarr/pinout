@@ -124,8 +124,8 @@ app.toml:2:1: warning: app.shm_warn_free: /dev/shm has 4KiB free, less than shm_
 app.toml:16:10: warning: objects.m: max_size set; when full, the map evicts entries silently (set when_full = "fail" to refuse writes instead)
 ## group::on_stop_required
 app.toml:20:12: warning: process.a.on_stop[0].required: `required` has no effect in on_stop: a failed on-stop action is logged and never fails the stop (only an on_ready action can be required)
-## config::not_implemented
-app.toml:17:12: warning: job.nightly.schedule: `schedule` is accepted but not implemented in this version: the job never runs; use `interval`
+## job::schedule
+app.toml:17:12: job.nightly.schedule: `02:00 daily` has 2 field(s); a schedule has five: minute hour day-of-month month day-of-week (`0 2 * * *` is 02:00 every day)
 ## config::not_implemented
 app.toml:15:13: warning: process.a.read_only: `read_only` is accepted but not implemented in this version: the instances are only told, in PINOUT_READ_ONLY; nothing opens or checks a map read-only on their behalf
 ## config::not_implemented

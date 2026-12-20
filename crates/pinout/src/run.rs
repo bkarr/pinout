@@ -298,6 +298,13 @@ pub fn run(args: &RunArgs) -> ExitCode {
     if let Some(l) = &singleton {
         logger.info(&format!("holding the lock {}", l.path().display()));
     }
+    if plan.jobs.iter().any(|j| j.cron.is_some()) {
+        if let Err(e) = jiff::tz::TimeZone::try_system() {
+            logger.warning(&format!(
+                "no time zone found ({e}): job schedules are read in UTC"
+            ));
+        }
+    }
     drop(console);
 
     let pid = host.pid();

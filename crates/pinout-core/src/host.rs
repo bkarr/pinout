@@ -62,11 +62,21 @@ pub trait Host {
         command: &str,
         timeout: Duration,
     ) -> Result<ShellOutput, String>;
+    /// The wall-clock time when the core's clock reads `now`: the real
+    /// host ignores `now` and reads the system clock (H-5c).
+    fn wall_clock(&self, now: crate::event::Time) -> jiff::Timestamp;
+    /// The time zone calendar schedules are read in (H-5c).
+    fn time_zone(&self) -> jiff::tz::TimeZone;
 }
 
 /// An in-memory [`Host`] for tests.
 #[derive(Debug, Clone, Default)]
 pub struct FakeHost {
+    /// Wall-clock seconds since the epoch when the core's clock reads
+    /// zero; the wall clock keeps pace with the core's.
+    pub wall_origin: i64,
+    /// The time zone; `None` is UTC.
+    pub time_zone: Option<jiff::tz::TimeZone>,
     /// Environment.
     pub env: BTreeMap<String, String>,
     /// Host name.
@@ -98,6 +108,8 @@ impl FakeHost {
         let mut h = Self {
             hostname: "testhost.example.com".to_owned(),
             pid: 4242,
+            // 2027-01-15T08:00:00Z.
+            wall_origin: 1_800_000_000,
             ..Self::default()
         };
         h.env.insert("PATH".to_owned(), "/usr/bin:/bin".to_owned());
@@ -118,6 +130,17 @@ impl FakeHost {
 }
 
 impl Host for FakeHost {
+    fn wall_clock(&self, now: crate::event::Time) -> jiff::Timestamp {
+        let elapsed = now.since(crate::event::Time::ZERO);
+        let signed = jiff::SignedDuration::try_from(elapsed).unwrap_or(jiff::SignedDuration::MAX);
+        jiff::Timestamp::from_second(self.wall_origin)
+            .ok()
+            .and_then(|t| t.checked_add(signed).ok())
+            .unwrap_or(jiff::Timestamp::MAX)
+    }
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        self.time_zone.clone().unwrap_or(jiff::tz::TimeZone::UTC)
+    }
     fn env(&self, name: &str) -> Option<String> {
         self.env.get(name).cloned()
     }

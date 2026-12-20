@@ -352,9 +352,9 @@ them. The soak and chaos suites exist and have been run for 300 s each
 
 ## 10. M7 — P3, as needed
 
-Not scheduled; the singleton lock (H-1, H-1a) is built. What the code
-already does about the others: the validator accepts a job's `schedule`,
-`read_only` and
+Not scheduled; the singleton lock (H-1, H-1a) and calendar schedules
+(H-5c) are built. What the code already does about the others: the
+validator accepts `read_only` and
 `control.approve = true`, and warns for each that it is "accepted but
 not implemented in this version" (`config::not_implemented`), so `check
 --strict` fails on them. Only `read_only` has any effect (it is passed to
@@ -365,8 +365,8 @@ available. See §16.4.
 
 Each item is independent, and is taken up when someone
 needs it: reload overlays (C-7f), approval of restricted commands (I-7),
-`pinout mcp` (I-8; map tools BB-9 may come first), calendar schedules
-(H-5c), affinity and NUMA policy (P-12a),
+`pinout mcp` (I-8; map tools BB-9 may come first), affinity and NUMA
+policy (P-12a),
 built-in ready checks (P-6d), read-only maps (BB-11), skiplists (SO-6c).
 
 ---
@@ -536,11 +536,10 @@ specification or the design are recorded in those documents, not here.
 
 ### 16.4 P3: not built
 
-15. **Three P3 keys are accepted and have no effect**; the validator
+15. **Two P3 keys are accepted and have no effect**; the validator
     warns for each (`config::not_implemented`), and `check --strict`
-    fails on them (`[app.lock]` was the fourth; it is built, SPECIFICATION
-    §13.7):
-    - a job's `schedule` (H-5c): the job never runs;
+    fails on them (`[app.lock]` and a job's `schedule` were the others;
+    they are built, SPECIFICATION §13.7 and §13.3):
     - `read_only` (BB-11): `PINOUT_READ_ONLY` is set for the instances,
       and nothing else: no map is opened read-only on their behalf,
       managed groups get no setting for it, and `pinout map` does not

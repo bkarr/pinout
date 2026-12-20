@@ -22,6 +22,7 @@ pub mod board;
 pub mod conform;
 pub mod control;
 pub mod critical;
+pub mod cron;
 pub mod diag;
 pub mod docschema;
 pub mod event;

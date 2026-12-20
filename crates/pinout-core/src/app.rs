@@ -210,7 +210,14 @@ struct JobRt {
     running: bool,
     epoch: u64,
     due: Time,
+    /// A scheduled job's next run, on the wall clock (H-5c).
+    next_wall: Option<jiff::Timestamp>,
 }
+
+/// The longest a scheduled job's timer runs before the wall clock is
+/// read again: the core's timers are monotonic, and the wall clock can be
+/// set or jump (suspend, NTP).
+const SCHEDULE_RECHECK: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A live process the core has been told about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -359,6 +366,7 @@ impl Core {
                 running: false,
                 epoch: 0,
                 due: Time::ZERO,
+                next_wall: None,
             })
             .collect()
     }
@@ -1215,6 +1223,10 @@ impl Core {
             let Some(j) = self.jobs.get_mut(i) else {
                 continue;
             };
+            if j.plan.cron.is_some() {
+                Self::arm_schedule(j, u32::try_from(i).unwrap_or(u32::MAX), e, cx);
+                continue;
+            }
             let Some(interval) = j.plan.interval.filter(|d| !d.is_zero()) else {
                 continue;
             };
@@ -1226,6 +1238,40 @@ impl Core {
                 at: j.due,
             });
         }
+    }
+
+    /// Arms a scheduled job's timer for its next run after the wall
+    /// clock's present time, or for [`SCHEDULE_RECHECK`] if that is sooner
+    /// (H-5c). Searching from the present each time collapses runs that a
+    /// jump of the clock skipped into one.
+    fn arm_schedule(j: &mut JobRt, i: u32, epoch: u64, cx: &mut Cx<'_>) {
+        let Some(cron) = &j.plan.cron else { return };
+        let wall = cx.host.wall_clock(cx.now);
+        let tz = cx.host.time_zone();
+        let before = j.next_wall;
+        j.next_wall = cron.next_after(wall, &tz);
+        let Some(next) = j.next_wall else { return };
+        if before != j.next_wall {
+            let at = next.to_zoned_datetime(tz).strftime("%Y-%m-%d %H:%M %:z");
+            let m = format!("job `{}`: next run at {at}", j.plan.name);
+            // The first at info; the routine ones after each run at debug.
+            let level = if before.is_none() {
+                LogLevel::Info
+            } else {
+                LogLevel::Debug
+            };
+            cx.log(level, m, None);
+        }
+        let wait = std::time::Duration::try_from(next.duration_since(wall))
+            .unwrap_or_default()
+            .min(SCHEDULE_RECHECK);
+        j.epoch = epoch;
+        j.due = cx.now.plus(wait);
+        cx.fx.push(Effect::SetTimer {
+            key: TimerKey::Job(i),
+            epoch: Epoch(epoch),
+            at: j.due,
+        });
     }
 
     /// A reload changed the jobs: the new table replaces the old one and
@@ -2447,17 +2493,27 @@ impl Core {
         if j.epoch != epoch.0 {
             return;
         }
-        // Fixed rate, measured from Running (H-5).
-        let Some(interval) = j.plan.interval else {
-            return;
-        };
-        j.epoch = next;
-        j.due = j.due.plus(interval);
-        cx.fx.push(Effect::SetTimer {
-            key: TimerKey::Job(i),
-            epoch: Epoch(next),
-            at: j.due,
-        });
+        if j.plan.cron.is_some() {
+            // Due once the wall clock has reached the time; otherwise
+            // this was a recheck (H-5c).
+            let due = j.next_wall.is_some_and(|t| cx.host.wall_clock(cx.now) >= t);
+            Self::arm_schedule(j, i, next, cx);
+            if !due {
+                return;
+            }
+        } else {
+            // Fixed rate, measured from Running (H-5).
+            let Some(interval) = j.plan.interval else {
+                return;
+            };
+            j.epoch = next;
+            j.due = j.due.plus(interval);
+            cx.fx.push(Effect::SetTimer {
+                key: TimerKey::Job(i),
+                epoch: Epoch(next),
+                at: j.due,
+            });
+        }
         if j.running {
             let m = format!("job `{}`: previous run still going; skipped", j.plan.name);
             cx.log(LogLevel::Warning, m, None);

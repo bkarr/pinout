@@ -446,6 +446,22 @@ application is running. Its output goes to pinout's log under
 `job:census`. A tick that finds the previous run still going is
 skipped.
 
+Instead of `interval`, a job can have a calendar `schedule`, in cron's
+five fields and the host's local time:
+
+```toml
+[job.compact]
+schedule    = "30 2 * * *"     # 02:30 every day; "@daily" is midnight
+working_dir = "/srv/quotes"
+command     = "bin/compact --older-than 7d"
+```
+
+pinout logs the first run it plans (``job `compact`: next run at
+2027-03-28 03:00 +02:00``). On the night summer time starts, 02:30 does
+not exist, and the job runs at 03:00; on the night it ends, 02:30 comes
+twice, and the job runs once. The fields and shorthands are in
+[CONFIG.md](CONFIG.md#jobname).
+
 ## 5. Checking a config
 
 Run `pinout check` before every `run`. It reports every error it can
@@ -470,9 +486,8 @@ It exits 0 if the config is valid, and 1 if not. Options:
 objects may exist yet. Nothing is created until the whole config has
 passed.
 
-Some keys are accepted but have no effect in this version: a job's
-`schedule`, `read_only`, and `control.approve`. Each gives a warning that
-says so.
+Some keys are accepted but have no effect in this version: `read_only`
+and `control.approve`. Each gives a warning that says so.
 
 ## 6. Variables
 

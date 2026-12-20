@@ -106,6 +106,16 @@ impl Host for RealHost {
         sys::fs_free(Path::new(shr::SHM_DIR))
     }
 
+    fn wall_clock(&self, _now: pinout_core::event::Time) -> jiff::Timestamp {
+        jiff::Timestamp::now()
+    }
+
+    /// The system's zone (`TZ`, then `/etc/localtime`), or UTC if it
+    /// cannot be found; `run` warns about that when a job needs it.
+    fn time_zone(&self) -> jiff::tz::TimeZone {
+        jiff::tz::TimeZone::try_system().unwrap_or(jiff::tz::TimeZone::UTC)
+    }
+
     fn run_shell(
         &self,
         shell: &str,

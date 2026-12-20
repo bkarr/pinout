@@ -267,7 +267,7 @@ fn fixtures() -> Vec<Fixture> {
             )],
         ),
         fx(
-            "config::not_implemented",
+            "job::schedule",
             &[(
                 "REST",
                 "[job.nightly]\nschedule = \"02:00 daily\"\nworking_dir = \"/srv\"\ncommand = \"true\"",
