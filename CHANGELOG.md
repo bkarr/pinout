@@ -5,110 +5,103 @@ here from the first usable version on.
 
 ## Unreleased
 
-Nothing has been released yet. The interfaces below exist and are not
-frozen; they may change before 1.0.
+Nothing yet.
 
-- Workspace created; libshr pinned at 0.20.1 (`libshr.rev`), which builds against musl.
-- **Tap**: no step of a tap or untap completes while a writer's process
-  runs with a closed managed channel; such a writer is restarted when a tap
-  starts or its channel closes during one, so no item is left in a tap
-  queue that nothing reads.
-- **Config** (`format = 1`): `[app]` and its tables, `[vars]`,
+## 0.1.0 (2026-12-20)
+
+The first release of pinout: a supervisor that starts, watches and stops
+the processes of an application, and creates the libshr shared-memory
+queues and maps that they talk through. One static binary, for x86_64
+and aarch64 Linux (5.3 or later), with libshr 0.20.1 built in.
+
+The interfaces below (the config format, the CLI and its exit codes, the
+control commands, the managed protocol, and the status and describe
+documents) are not frozen: they may change before 1.0, and this file will
+say how.
+
+### Configuration
+
+- One TOML file, `format = 1`: `[app]` and its tables, `[vars]`,
   `[objects.<name>]` (queues and maps), `[[stage]]`, `[process.<name>]`,
-  `[job.<name>]`, `[watch.<name>]`, `[fanout.<name>]`; variables with
-  templates, counters, cycles, lookups, shell results and integer
-  expressions. `pinout schema` prints its JSON Schema.
-- **CLI**: `run`, `check`, `ctl`, `list`, `clean`, `status`, `describe`,
-  `schema`, `map`, and the internal `tee`. Exit codes 0, 1, 2, 3, 4, 5
-  and 64 as in SPECIFICATION §15.1.
-- **Supervision**: stages started in order and stopped in reverse;
-  readiness checks; restart policies with backoff and give-up; critical
-  groups and `min_ready`; stop sequences with escalation; exits detected
-  through pidfds; a manifest of everything created, and `clean` to
-  recover from it.
-- **Control**: text commands on a shared-memory control queue, from the
-  CLI, from processes and from signals, with accepted/done replies:
+  `[job.<name>]`, `[watch.<name>]` and `[fanout.<name>]`.
+- Variables with templates, counters, cycles, lookups, shell results
+  and integer expressions, from the file, variable files and the command
+  line.
+- `pinout check` validates a config without starting anything; warnings
+  fail it only with `--strict`, and `--preflight` runs the pre-checks.
+  `pinout schema` prints the JSON Schema of the config.
+- docs/CONFIG.md describes every table and key, with a checked example
+  of each table.
+
+### Supervision
+
+- Stages started in order, each when the one before is ready, and
+  stopped in reverse.
+- Readiness checks; restart policies with backoff and give-up; critical
+  groups and `min_ready`; stop sequences that escalate to SIGKILL; exits
+  seen through pidfds; rolling restarts in batches; scaling.
+- A manifest of everything pinout created, and `pinout clean` to remove
+  what a pinout that was killed left behind.
+- `[app.lock]`: one pinout per application, also with the lock directory
+  on NFS; a lock left by a dead pinout of the same host is broken.
+- Exit codes 0, 1, 2, 3, 4, 5 and 64, as in SPECIFICATION §15.1. An
+  instance that dies of a signal is reported as `signal 15 (SIGTERM)`.
+
+### Control
+
+- Text commands on a shared-memory control queue, from `pinout ctl`,
+  from processes and from signals, with accepted and done replies:
   `start`, `stop`, `restart`, `scale`, `reload`, `set`, `status`,
   `describe`, `loglevel`, `snapshot`, `tap`, `untap`, `tap-output`,
-  `shutdown`, `abort`. Per-group control queues with allow-lists.
-- **Reload**: a changed config is applied group by group with rolling
-  restarts; objects are created and destroyed as the config asks.
-- **Maps and blackboards**: seeding, snapshots, `pinout map` with
-  compare-and-swap and an access guard, `max_runtime`, `max_instances`,
-  finish conditions, fan-out.
-- **Observability**: log to console, file (with rotation), syslog or
-  journald; child output with labels; status and describe documents, text
-  and JSON; object metrics with history; the HTTP endpoint; notifications
-  on a queue; `on_event` hooks.
-- **Host**: daemon mode, pid file, systemd notification and watchdog,
-  jobs, watches, start/ready/exit hooks, rlimits.
-- **Managed processes** (line protocol version 1 on fd 3): handshake,
-  live settings, self-reported readiness, liveness, requested stop,
-  status and metrics; queue taps and output taps.
-- **Validation**: a map `max_size` that is not 0 or a multiple of 4096
-  bytes is an error of `check` (it used to fail when the map was
-  created). New warnings: `group::on_stop_required` for `required =
-  true` on an on_stop action, which has no effect, and
-  `config::not_implemented` for keys that are read and not implemented
-  in this version (`[app.lock]`, a job's `schedule`, `read_only`,
-  `control.approve = true`). With `check --strict` they fail the check.
-- **Reload**: a full reload whose config adds, removes or changes a
-  fan-out is rejected with the reason; it used to be applied without the
-  fan-out change. `reload <group>` is not affected.
-- **Status and describe documents**: a map has `size_bytes`, the extent
-  of its shared memory; an output tap's entry in `taps` has `dropped`,
-  the lines it could not add to its queue, and its `of` is the selector
-  alone; the text form lists the taps.
-- **CLI**: `pinout --version` prints pinout's version and the libshr
-  version it was built against, as `pinout 0.1.0 (libshr 0.20.1)`.
-- **Exit status text** (the log, `last_exit` in the status and describe
-  documents, and notifications): a death by signal gives the signal's
-  name after its number, `signal 15 (SIGTERM)` and
-  `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
-  `signal 11 (core dumped)`. A real-time signal keeps its number alone.
-- **Held commands**: with `control.approve = true`, what a group's queue
-  sends is held until `pinout ctl <target> approve <id>` runs it or
-  `deny <id>` drops it (they were refused as "not supported yet", and the
-  key was accepted with a warning). Held commands are logged with their
-  id and listed by `status` (`held`, a new member of the status
-  document). The warning `config::not_implemented` is gone: every key now
-  has its effect.
-- **Read-only maps**: a group's `read_only` maps are passed to a managed
-  group's instances as the setting `read_only` too, besides
-  `PINOUT_READ_ONLY`, and `pinout map` never writes them from inside the
-  group (the key was accepted with a warning that nothing enforced it).
-  A read-only map in `writes`, or `rw` in `control.maps`, is an error, and
-  so is a setting the group itself names `read_only`.
-- **Calendar schedules**: a job's `schedule` runs it at the times of five
-  cron fields (`"30 2 * * *"`) or a shorthand (`@daily`), in the host's
-  local time zone (it was accepted with a warning and the job never ran).
-  Summer-time changes run a skipped or repeated time once; a jump of the
-  clock is followed within a minute. A schedule that does not parse or
-  never matches is an error (`job::schedule`).
-- **Singleton lock**: `[app.lock]` is taken at startup (it was accepted
-  with a warning and did nothing). A second pinout of the application
-  exits 3 and names the holder; a lock left by a pinout of the same host
-  that has died is broken with a warning. It works with the lock
-  directory on NFS (SPECIFICATION §13.7). A lock directory that does not
-  exist is a validation error (`path::lock_dir`).
-- **Configuration reference** (docs/CONFIG.md): every table and key of
-  the config, its type, default and meaning, and an example of each
-  table, generated from the validator's key table. Keys that are
-  accepted but not implemented (`[app.lock]`, `control.approve`,
-  `read_only`, a job's `schedule`) say so.
-- **Releases** (docs/RELEASING.md): a tag `v<version>` publishes a GitHub
-  release with a static (musl) archive for x86_64 and one for aarch64,
-  each with the licences of everything compiled in, the JSON Schemas, the
-  guide and the example systemd units, and its SHA-256 sum.
-- **CLI**: `pinout schema status` and `pinout schema describe` print the
-  JSON Schemas of the status and describe documents; `pinout schema`
-  alone, or `pinout schema config`, prints the config's as before.
-- **Config**: a managed group's `settings` take numbers and booleans as
-  well as strings (`batch = 50`), sent as the text they read as; they
-  used to be refused. `pinout schema` says so.
-- **Build**: the cargo features `journald`, `head-age` and `skiplist` of
-  the `pinout` crate are gone; they never had an effect. `p2` is the
-  only feature.
-- Not built yet: skiplist objects, the singleton lock, calendar
-  schedules, approval of commands, reload overlays, the MCP server, a
-  static musl binary.
+  `untap-output`, `shutdown`, `abort`, `approve`, `deny`.
+- A group can have a control queue of its own, limited to the commands
+  of its `allow` list. With `approve = true`, what it sends waits until
+  an operator runs `pinout ctl <target> approve <id>` or `deny <id>`.
+- `reload` applies a changed config group by group, with rolling
+  restarts, and creates and destroys objects as the config asks.
+
+### Shared objects and agents
+
+- Queues and maps, owned by the application, exported for others, or
+  imported from them; maps seeded from the config and saved as
+  snapshots.
+- `pinout map` reads and writes a map, with compare-and-swap tokens. Run
+  inside the application, it keeps to the group's access: what it
+  `reads` and `writes`, `control.maps`, and its `read_only` maps.
+- `read_only` maps are named to the instances in `PINOUT_READ_ONLY`
+  and, for managed groups, a setting, to open read-only.
+- Tool groups started on demand, `max_runtime`, `max_instances`, finish
+  conditions, and fan-out of one queue to several.
+
+### Managed processes
+
+- A line protocol (version 1) on fd 3: handshake, settings that can be
+  changed while the process runs (`set`), readiness and liveness reported
+  by the process, stop on request, status and metrics.
+- Queue taps and output taps, to watch traffic without stopping it.
+
+### Observability
+
+- pinout's log to the console, a file (with rotation), syslog or
+  journald; children's output labelled by instance.
+- Status and describe documents, as text and JSON, with object metrics
+  and their history; `pinout schema status` and `pinout schema
+  describe` print their JSON Schemas.
+- An HTTP endpoint for status, notifications on a queue, and `on_event`
+  hooks.
+
+### Host
+
+- Daemon mode, pid file, systemd notification and watchdog, and example
+  units.
+- Jobs every `interval`, or at the times of a cron `schedule` in the
+  host's local time zone, through summer-time changes.
+- Watches that reload, restart or shut down when a file changes; start,
+  ready and exit hooks; resource limits.
+
+### Not in this release
+
+Skiplist objects (recognised, and refused), reload overlays, the MCP
+server (`pinout mcp` says it is not implemented), CPU affinity and NUMA
+policy, and built-in ready checks. The archives are not signed; their
+SHA-256 sums guard against a damaged download only.
