@@ -1374,7 +1374,7 @@ by command don't count against `min_ready`.
   and for that group `${pinout.control_q}` resolves to it. Commands arriving
   there are checked against `allow` and rejected otherwise (I-6). With
   `approve = true`, accepted commands are held for operator approval
-  instead (I-7, P3).
+  instead (I-7, P3; §8.8).
 - Every command is logged with its source (C-1c): `cli:<pid>` from the CLI's
   envelope, `group:<name>` for a group control queue, `queue` otherwise.
 
@@ -1448,7 +1448,7 @@ ignored, and gets a reply of `ok: false` (C-1b).
 | `tap <object> [unordered]` / `untap <object> [unordered]` | P2 | Queue tap (MP-9, MP-9c). |
 | `tap-output <selector>` / `untap-output <tap id>` | P2 | Output tap (I-4). |
 | `snapshot <object> [path]` | P2 | Write a map snapshot (BB-2, §11.2). |
-| `approve <id>` / `deny <id>` | P3 | Held commands (I-7). Parsed, and refused as "not supported yet". |
+| `approve <id>` / `deny <id>` | P3 | Run or drop a held command (I-7, §8.8). |
 
 `shutdown`, `abort`, `status`, `describe` and `loglevel` are accepted in
 every state. The others are refused unless the application is running
@@ -1493,6 +1493,37 @@ is the same in both builds.
 | SIGHUP | Running, Degraded | reload (C-6b) |
 | SIGHUP | any other | logged and ignored |
 | SIGPIPE | any | ignored |
+
+### 8.8 Held commands (I-7, P3)
+
+A group with `control = { allow = [...], approve = true }` has its
+commands held for an operator:
+
+- A command from the group's queue that `allow` admits is not carried
+  out. It is held, under an id that pinout gives it (1, 2, …, never
+  reused while pinout runs), and logged at warning in the command audit
+  trail: ``command 3 from group:agent held for approval: restart worker
+  (`pinout ctl demo approve 3` or `deny 3`)``. `status` and `describe`
+  change nothing and are answered at once.
+- The requester gets no reply while its command is held. Approved, the
+  command is carried out as if it had just arrived, with the requester's
+  `@id` and `@reply`, so it gets the command's own replies. Denied, it
+  gets one reply, `ok: false` with `denied by cli:4120`.
+- `approve <id>` first checks the command against the group's `allow` as
+  it is now, which a reload may have changed. A command the group may no
+  longer send is not run, and both sides get `ok: false` with the reason.
+- The decider's own reply is `approved 3: restart worker` or
+  `denied 3: restart worker`. An id that is not held is refused (exit 5
+  from the CLI). A group may send `approve` and `deny` if its `allow`
+  lists them, but never for its own commands; that is refused at once,
+  before it could be held itself.
+- At most 64 commands are held at once; past that, a group's command is
+  refused with the reason until some are decided.
+- Held commands are listed in the status document (`held`, §12.5) and in
+  `pinout status`: `held 3 from group agent for 2m: restart worker`.
+- Shutdown answers every held command `ok: false` with `not approved
+  before the application shut down`, and logs how many there were. A
+  reload keeps them.
 
 ---
 
@@ -2210,7 +2241,8 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
     {"id": 2, "kind": "output", "of": "server #3", "phase": "active",
      "queue": "pinout_rt_demo_eu1_48121_2", "dropped": 5}
   ],
-  "fanout_drops": [ {"fanout": "board_events", "output": "ev_audit", "dropped": 17} ]
+  "fanout_drops": [ {"fanout": "board_events", "output": "ev_audit", "dropped": 17} ],
+  "held": [ {"id": 3, "group": "agent", "command": "restart worker", "age_s": 120} ]
 }
 ```
 
@@ -2221,7 +2253,8 @@ a separate flag. A slot's `state` is one of the displayed states of §7.1.
 A real-time signal, which has no fixed name, is given by number only
 (`signal 40`). An object that could not
 be sampled has `null` metrics; `size_bytes` is present for maps only
-(§12.3). `taps` and `fanout_drops` are left out when empty;
+(§12.3). `taps`, `fanout_drops` and `held` are left out when empty;
+`held` lists the commands held for approval, oldest first (§8.8);
 `fanout_drops` has one entry per fan-out output that has dropped a copy.
 Each entry of `taps` has the tap's `id`, its `kind` (`queue` or
 `output`), what it is `of` (the tapped queue, or the selector of an
@@ -2507,10 +2540,7 @@ Validation runs in this order, collecting errors (CFG-2a):
    maps with `max_size` used by groups (BB-8); fan-out outputs that groups
    also write; `required = true` on an on_stop action, which has no effect
    (`group::on_stop_required`; only an on_ready action can be required,
-   P-7d); and every key that is accepted but not implemented in this
-   version (`config::not_implemented`): `control.approve = true`. It is P3
-   (§17), and the warning says what happens instead, so that nobody
-   relies on them silently; `--strict` makes them fail the check.
+   P-7d). `--strict` makes warnings fail the check.
 
 `--preflight` then runs each startup slot's pre-check and reports the
 results (CLI-2b). It is skipped if the config has errors, and a pre-check
@@ -2650,7 +2680,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3) and read-only maps (§11.8) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8) and held commands (§8.8) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).
@@ -2695,9 +2725,8 @@ deviations and open items, is in [PLAN.md](PLAN.md).
     last-add time would replace about 32 calls per sample by one and give
     better than one-second resolution.
 12. ~~Status of P3 keys that are accepted and do nothing~~ — resolved:
-    the validator warns (`config::not_implemented`) for
-    `control.approve = true`, and
-    `--strict` turns the warning into a failure (§14.3).
+    every key of the format now has its effect. While some did not, the
+    validator warned for each (`config::not_implemented`).
 13. **A map's size** (§12.3). pinout reports the extent of the map's
     shared memory, since libshr has no call for a map's size or the bytes
     in use. A getter in libshr would let status show how full a

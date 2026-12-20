@@ -1,6 +1,7 @@
 //! Control (spec §8): the command line grammar, instance selectors and
 //! the per-slot scheduler.
 
+pub mod held;
 pub mod parse;
 pub mod sched;
 pub mod select;

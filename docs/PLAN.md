@@ -353,18 +353,13 @@ them. The soak and chaos suites exist and have been run for 300 s each
 ## 10. M7 — P3, as needed
 
 Not scheduled; the singleton lock (H-1, H-1a), calendar schedules
-(H-5c) and read-only maps (BB-11) are built. What the code already does
-about the others: the validator accepts `control.approve = true`, and
-warns that it is "accepted but not implemented in this version"
-(`config::not_implemented`), so `check --strict` fails on it; `approve`
-and `deny` are answered
-"not supported yet"; `pinout mcp` is in the CLI and prints "not
+(H-5c), read-only maps (BB-11) and held commands (I-7) are built. What
+the code already does about the others: `pinout mcp` is in the CLI and prints "not
 implemented yet"; `kind = "skiplist"` is recognised and refused as not
 available. See §16.4.
 
 Each item is independent, and is taken up when someone
-needs it: reload overlays (C-7f), approval of restricted commands (I-7),
-`pinout mcp` (I-8; map tools BB-9 may come first), affinity and NUMA
+needs it: reload overlays (C-7f), `pinout mcp` (I-8; map tools BB-9 may come first), affinity and NUMA
 policy (P-12a),
 built-in ready checks (P-6d), skiplists (SO-6c).
 
@@ -535,12 +530,10 @@ specification or the design are recorded in those documents, not here.
 
 ### 16.4 P3: not built
 
-15. **One P3 key is accepted and has no effect**: `control.approve =
-    true` (I-7). The validator warns (`config::not_implemented`), and
-    `check --strict` fails on it. Commands from the group's queue are run
-    at once; `approve` and `deny` are refused as "not supported yet".
-    (`[app.lock]`, a job's `schedule` and `read_only` were the others;
-    they are built, SPECIFICATION §13.7, §13.3 and §11.8.)
+15. ~~**P3 keys accepted with no effect**~~: resolved; `[app.lock]`, a
+    job's `schedule`, `read_only` and `control.approve` are built
+    (SPECIFICATION §13.7, §13.3, §11.8, §8.8), and the warning
+    `config::not_implemented` is gone with them.
 16. **`pinout mcp` is in the CLI and prints "not implemented yet"**
     (I-8, BB-9), with exit 64.
 17. **Not started at all:** reload overlays (C-7f), affinity and NUMA

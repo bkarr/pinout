@@ -1131,7 +1131,7 @@ fn commands_are_logged_with_their_source_and_answered() {
     for (line, reason) in [
         ("@reply=r frobnicate a", "unknown command"),
         ("@reply=r stop", "missing selector"),
-        ("@reply=r approve 1", "not supported yet"),
+        ("@reply=r approve 1", "no command 1 is held for approval"),
     ] {
         h.command(line);
         let (_, reply) = h.replies().pop().unwrap();
@@ -1167,9 +1167,182 @@ fn a_group_control_queue_accepts_only_what_it_allows() {
     assert_eq!(launches(&h), 2);
 }
 
+/// verifies: I-7, I-6, C-1c; spec: §8.1, §8.5, §8.8
+///
+/// With `approve = true`, what a group's queue may send is held until an
+/// operator approves or denies it; `status` is answered at once. The
+/// requester hears nothing until then, and the group cannot decide on its
+/// own commands.
+#[test]
+fn a_group_command_is_held_until_approved_or_denied() {
+    use pinout_core::status::RuntimeInput;
+    let cfg = one_group(
+        1,
+        "",
+        "control = { allow = [\"restart\", \"status\", \"approve\"], approve = true }",
+    );
+    let mut h = running(&cfg);
+    let from_group = |line: &str| {
+        Event::Command(pinout_core::control::parse::parse(
+            line.as_bytes(),
+            &Source::Group("a".into()),
+        ))
+    };
+    let replies_to = |h: &Harness, q: &str| -> Vec<String> {
+        h.replies()
+            .iter()
+            .filter(|(to, _)| to.queue == q)
+            .map(|(to, r)| r.to_json(to))
+            .collect()
+    };
+
+    // Looking is not held.
+    h.event(from_group("@reply=gs status"));
+    assert!(!replies_to(&h, "gs").is_empty());
+
+    h.event(from_group("@id=5 @reply=ga restart a"));
+    h.event(from_group("@reply=gb restart a#0"));
+    assert_eq!(launches(&h), 1);
+    assert!(replies_to(&h, "ga").is_empty(), "no reply while held");
+    assert!(h.logs().iter().any(|r| r.audit
+        && r.message
+            == "command 1 from group:a held for approval: restart a \
+                (`pinout ctl demo approve 1` or `deny 1`)"));
+    h.advance(Duration::from_secs(30));
+    let doc = h.core.status(h.now(), 1, &RuntimeInput::default());
+    let held: Vec<(u64, String, u64)> = doc
+        .held
+        .iter()
+        .map(|d| (d.id, d.command.clone(), d.age_s))
+        .collect();
+    assert_eq!(
+        held,
+        [
+            (1, "restart a".to_owned(), 30),
+            (2, "restart a#0".to_owned(), 30)
+        ]
+    );
+    assert!(
+        doc.to_text()
+            .contains("held 1 from group a for 30s: restart a\n")
+    );
+
+    // The group cannot approve its own command.
+    h.event(from_group("@reply=gc approve 1"));
+    assert!(replies_to(&h, "gc")[0].contains("may not decide on its own commands"));
+
+    // Approved: it runs, and its requester gets its replies.
+    h.command("@reply=op approve 1");
+    assert_eq!(
+        replies_to(&h, "op"),
+        [
+            r#"{"v":1,"phase":"accepted"}"#,
+            r#"{"v":1,"phase":"done","ok":true,"message":"approved 1: restart a"}"#
+        ]
+    );
+    assert_eq!(launches(&h), 2);
+    let ga = replies_to(&h, "ga");
+    assert_eq!(ga.len(), 2, "{ga:?}");
+    assert_eq!(ga[0], r#"{"v":1,"id":5,"phase":"accepted"}"#);
+    assert!(ga[1].contains(r#""ok":true"#), "{ga:?}");
+    assert!(h.logged("command 1 from group:a approved by queue: restart a"));
+
+    // Denied: it never runs, and its requester is told.
+    h.command("@from=cli:7 @reply=op2 deny 2");
+    assert!(replies_to(&h, "op2")[1].contains("denied 2: restart a#0"));
+    assert_eq!(
+        replies_to(&h, "gb"),
+        [r#"{"v":1,"phase":"done","ok":false,"message":"denied by cli:7"}"#]
+    );
+    assert_eq!(launches(&h), 2);
+    h.command("@reply=op3 approve 2");
+    assert!(replies_to(&h, "op3")[0].contains("no command 2 is held"));
+    let doc = h.core.status(h.now(), 1, &RuntimeInput::default());
+    assert!(doc.held.is_empty());
+    assert!(doc.to_json().get("held").is_none());
+
+    // A command still held at shutdown is answered.
+    h.event(from_group("@reply=gd restart a"));
+    h.signal(Sig::Term);
+    assert_eq!(
+        replies_to(&h, "gd"),
+        [
+            r#"{"v":1,"phase":"done","ok":false,"message":"not approved before the application shut down"}"#
+        ]
+    );
+    assert!(h.logged("1 command(s) held for approval dropped at shutdown"));
+}
+
+/// verifies: I-7; spec: §8.8
+///
+/// An approved command is checked against the group's `allow` as it is
+/// then: a reload may have taken the permission away.
+#[test]
+fn an_approved_command_is_checked_against_the_allow_list_of_the_day() {
+    let cfg = |allow: &str| {
+        one_group(
+            1,
+            "",
+            &format!("control = {{ allow = [{allow}], approve = true }}"),
+        )
+    };
+    let mut h = running(&cfg("\"restart\""));
+    h.event(Event::Command(pinout_core::control::parse::parse(
+        b"@reply=g restart a",
+        &Source::Group("a".into()),
+    )));
+    h.reload(&cfg("\"status\""));
+    let before = launches(&h);
+    h.command("@reply=op approve 1");
+    let all = h.replies();
+    let text = |q: &str| -> Vec<String> {
+        all.iter()
+            .filter(|(to, _)| to.queue == q)
+            .map(|(to, r)| r.to_json(to))
+            .collect()
+    };
+    assert!(
+        text("op")[1].contains(r#""ok":false"#)
+            && text("op")[1].contains("1 not run: group `a` may no longer send `restart`"),
+        "{:?}",
+        text("op")
+    );
+    assert!(text("g")[0].contains("may no longer send `restart`"));
+    assert_eq!(launches(&h), before);
+}
+
+/// verifies: I-7; spec: §8.8
+#[test]
+fn at_most_sixty_four_commands_are_held() {
+    let cfg = one_group(1, "", "control = { allow = [\"restart\"], approve = true }");
+    let mut h = running(&cfg);
+    for _ in 0..pinout_core::control::held::MAX_HELD {
+        h.event(Event::Command(pinout_core::control::parse::parse(
+            b"restart a",
+            &Source::Group("a".into()),
+        )));
+    }
+    h.event(Event::Command(pinout_core::control::parse::parse(
+        b"@reply=g restart a",
+        &Source::Group("a".into()),
+    )));
+    let (_, last) = h.replies().pop().unwrap();
+    assert!(
+        matches!(&last, Reply::Done { ok: false, message } if message.starts_with("64 commands are already held")),
+        "{last:?}"
+    );
+    // Deciding on one makes room again.
+    h.command("deny 1");
+    h.event(Event::Command(pinout_core::control::parse::parse(
+        b"restart a",
+        &Source::Group("a".into()),
+    )));
+    assert!(h.logged("command 65 from group:a held for approval"));
+}
+
 // ------------------------------------------------------------ signals (§8.7)
 
-/// verifies: C-6, C-6c, CLI-3; spec: §8.7
+/// verifies: C-6, C-6c, CLI-3; spec: §8.8
 #[test]
 fn a_signal_shuts_down_or_aborts_startup() {
     let mut h = running(&two_stages("", "", ""));
@@ -1232,7 +1405,7 @@ fn escalation_does_not_wait_for_ever() {
     assert_eq!(h.exit_code(), Some(2));
 }
 
-/// verifies: C-6b; spec: §8.7
+/// verifies: C-6b; spec: §8.8
 #[test]
 fn sighup_reloads_once_running_and_is_ignored_before() {
     let config = one_group(1, "", "");

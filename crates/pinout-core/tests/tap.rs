@@ -1037,13 +1037,16 @@ fn a_group_control_queue_accepts_only_the_allowed_commands() {
     );
 }
 
-/// verifies: I-7; spec: §8.5
+/// verifies: I-7; spec: §8.5, §8.8
 #[test]
-fn approve_and_deny_are_not_supported_yet() {
+fn approve_and_deny_of_an_unknown_id_are_refused() {
     let mut h = running(&config("", ""));
     for verb in ["approve", "deny"] {
         h.command(&format!("@reply=r {verb} 1"));
         let (ok, message) = h.last_done().unwrap();
-        assert!(!ok && message.contains("not supported yet"), "{message}");
+        assert!(
+            !ok && message == "no command 1 is held for approval",
+            "{message}"
+        );
     }
 }

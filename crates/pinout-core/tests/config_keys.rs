@@ -382,43 +382,6 @@ fn a_map_size_that_is_not_whole_pages_is_a_validation_error() {
     }
 }
 
-/// verifies: CLI-2, CLI-2d; spec: §3.2, §14.3, §17
-///
-/// A key of a later version that is read and then has no effect is
-/// reported, so that nobody relies on it: a warning, which `--strict`
-/// turns into a failure. Without the key there is no warning.
-#[test]
-fn keys_that_are_accepted_and_not_implemented_are_warned_about() {
-    let job = "[job.nightly]\nworking_dir = \"/srv\"\ncommand = \"true\"\n";
-    let parts = [("A", "control = { allow = [\"status\"], approve = true }")];
-    let o = check(&cfg(&parts), &[], &host());
-    assert!(!o.diags.has_errors(), "{}", render(&o));
-    let found: Vec<_> = o
-        .diags
-        .all()
-        .iter()
-        .filter(|d| d.code == "config::not_implemented")
-        .collect();
-    assert_eq!(found.len(), 1, "{}", render(&o));
-    assert_eq!(found[0].path, "process.a.control.approve");
-    assert!(
-        found[0]
-            .message
-            .contains("is accepted but not implemented in this version")
-            && found[0].message.contains("not held for approval"),
-        "{}",
-        found[0].message
-    );
-    for parts in [
-        vec![("REST", &*format!("{job}interval = \"1h\""))],
-        vec![("A", "control = { allow = [\"status\"], approve = false }")],
-        vec![("A", "read_only = []")],
-    ] {
-        let o = check(&cfg(&parts), &[], &host());
-        assert_eq!(o.diags.all(), &[], "{}", render(&o));
-    }
-}
-
 /// verifies: BB-11, BB-3a; spec: §11.3, §11.8
 ///
 /// A read-only map is named to the instances in `PINOUT_READ_ONLY` and,

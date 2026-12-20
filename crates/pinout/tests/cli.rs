@@ -144,29 +144,6 @@ fn check_reports_a_map_size_that_is_not_whole_pages() {
     assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
 }
 
-/// verifies: CLI-2, CLI-2d; spec: §14.3, §17
-///
-/// A key that is accepted and not implemented yet is a warning of
-/// `check`, and fails it with `--strict`.
-#[test]
-fn check_warns_about_a_key_that_is_not_implemented() {
-    let approving = GOOD.replace(
-        "[process.sleeper]\n",
-        "[process.sleeper]\ncontrol = { allow = [\"status\"], approve = true }\n",
-    );
-    assert_ne!(approving, GOOD);
-    let dir = dir_with(&approving);
-    let out = pinout(dir.path(), &["check", "app.toml"]);
-    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
-    let err = text(&out.stderr);
-    assert!(
-        err.contains("`approve` is accepted but not implemented in this version"),
-        "{err}"
-    );
-    let out = pinout(dir.path(), &["check", "app.toml", "--strict"]);
-    assert_eq!(out.status.code(), Some(1));
-}
-
 /// verifies: CLI-2c, CLI-2a, P-11e, CFG-6, CFG-7a, CFG-7b, NS-5; spec: §14.3
 #[test]
 fn show_prints_the_resolved_application_with_secrets_redacted() {

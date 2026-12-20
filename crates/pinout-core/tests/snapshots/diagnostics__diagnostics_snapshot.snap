@@ -1,6 +1,6 @@
 ---
 source: crates/pinout-core/tests/diagnostics.rs
-assertion_line: 410
+assertion_line: 409
 expression: out
 ---
 ## toml::syntax
@@ -128,7 +128,5 @@ app.toml:20:12: warning: process.a.on_stop[0].required: `required` has no effect
 app.toml:17:12: job.nightly.schedule: `02:00 daily` has 2 field(s); a schedule has five: minute hour day-of-month month day-of-week (`0 2 * * *` is 02:00 every day)
 ## group::option
 app.toml:10:10: process.a: read_only: `m` is also in `writes`
-## config::not_implemented
-app.toml:14:43: warning: process.a.control.approve: `approve` is accepted but not implemented in this version: commands from this queue are run at once, not held for approval
 ## fanout::writer
 app.toml:18:9: warning: fanout.f: group `a` also writes to output `o`; its items will mix with the fan-out's

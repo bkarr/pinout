@@ -255,6 +255,16 @@ impl Cx<'_> {
             audit: false,
         }));
     }
+
+    /// A line of the audit trail of commands (C-1c).
+    pub(crate) fn audit(&mut self, level: LogLevel, message: String) {
+        self.fx.push(Effect::Log(LogRecord {
+            level,
+            message,
+            slot: None,
+            audit: true,
+        }));
+    }
 }
 
 /// The supervisor: all of pinout's decisions, and no I/O.
@@ -294,6 +304,8 @@ pub struct Core {
     next_epoch: u64,
     pub(crate) procs: BTreeMap<(SlotId, Gen), Proc>,
     pub(crate) sched: Scheduler,
+    /// Commands held for approval (I-7).
+    pub(crate) held: crate::control::held::HeldCommands,
     pub(crate) parallel: u32,
     inflight: u32,
     waitq: VecDeque<SlotId>,
@@ -434,6 +446,7 @@ impl Core {
             next_epoch: 0,
             procs: BTreeMap::new(),
             sched: Scheduler::default(),
+            held: crate::control::held::HeldCommands::default(),
             inflight: 0,
             waitq: VecDeque::new(),
             pump_needed: false,
@@ -1064,6 +1077,7 @@ impl Core {
             self.nstages.saturating_sub(1)
         };
         self.shutdown_scheduler(cx);
+        self.drop_held(cx);
         self.managed_shutdown(cx);
         // Spec §9 item 5: shutdown abandons a reload and drops a queued one.
         if !cfg!(mutant = "shutdown_keeps_reload") {

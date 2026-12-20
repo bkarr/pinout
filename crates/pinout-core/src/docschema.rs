@@ -483,6 +483,19 @@ fn tap(strict: bool) -> Value {
     )
 }
 
+fn held(strict: bool) -> Value {
+    object(
+        "A command from a group's queue held for approval (I-7, spec §8.8).",
+        vec![
+            req("id", "The id that `approve` and `deny` take.", count()),
+            req("group", "The group whose queue it came from.", string()),
+            req("command", "The command, without its envelope.", string()),
+            req("age_s", "Seconds it has been held.", count()),
+        ],
+        strict,
+    )
+}
+
 fn fanout_drop(strict: bool) -> Value {
     object(
         "Copies a fan-out could not write to one of its outputs (BB-7).",
@@ -554,6 +567,11 @@ pub fn json_schema(doc: Document, strict: bool) -> Value {
             "Copies dropped by the fan-outs, one entry per output that dropped any; \
              absent when there are none.",
             list(fanout_drop(strict)),
+        ),
+        opt(
+            "held",
+            "Commands held for approval, oldest first; absent when there are none.",
+            list(held(strict)),
         ),
     ]);
     let title = match doc {

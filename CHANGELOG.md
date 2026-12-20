@@ -66,6 +66,13 @@ frozen; they may change before 1.0.
   name after its number, `signal 15 (SIGTERM)` and
   `signal 11 (SIGSEGV, core dumped)`; it used to be `signal 15` and
   `signal 11 (core dumped)`. A real-time signal keeps its number alone.
+- **Held commands**: with `control.approve = true`, what a group's queue
+  sends is held until `pinout ctl <target> approve <id>` runs it or
+  `deny <id>` drops it (they were refused as "not supported yet", and the
+  key was accepted with a warning). Held commands are logged with their
+  id and listed by `status` (`held`, a new member of the status
+  document). The warning `config::not_implemented` is gone: every key now
+  has its effect.
 - **Read-only maps**: a group's `read_only` maps are passed to a managed
   group's instances as the setting `read_only` too, besides
   `PINOUT_READ_ONLY`, and `pinout map` never writes them from inside the

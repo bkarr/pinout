@@ -486,9 +486,6 @@ It exits 0 if the config is valid, and 1 if not. Options:
 objects may exist yet. Nothing is created until the whole config has
 passed.
 
-One key is accepted but has no effect in this version:
-`control.approve`. It gives a warning that says so.
-
 ## 6. Variables
 
 Every string in the config is a template. `${name}` inserts a variable;
@@ -726,6 +723,26 @@ exec        = "./analyze"
 args        = "--app ${pinout.app_id} --control ${pinout.control_q}"
 control     = { allow = ["status", "describe", "tap", "untap", "tap-output"] }
 ```
+
+An agent that may change things, but not unsupervised, gets
+`approve = true`. What it sends waits for you:
+
+```toml
+[process.fixer]
+tool    = true
+# ...
+control = { allow = ["restart", "scale"], approve = true }
+```
+
+```
+WARN  command 3 from group:fixer held for approval: restart worker (`pinout ctl demo approve 3` or `deny 3`)
+```
+
+`pinout status` lists what is waiting (`held 3 from group fixer for
+2m: restart worker`). `pinout ctl demo approve 3` carries it out, and
+`pinout ctl demo deny 3` drops it; the agent gets the command's replies,
+or `ok: false`. `status` and `describe` are answered without waiting.
+Commands still waiting at shutdown are refused.
 
 ### Signals
 

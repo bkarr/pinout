@@ -268,15 +268,6 @@ fn read_steps(v: Option<Val<'_, '_, '_>>) -> Option<Vec<Step>> {
     Some(v?.array()?.iter().filter_map(read_step).collect())
 }
 
-/// Reports a key of a later version: read, checked, and without effect.
-fn not_implemented(cx: &Cx<'_>, at: &Origin, what: &str, instead: &str) {
-    cx.report(
-        "config::not_implemented",
-        at,
-        format!("{what} is accepted but not implemented in this version: {instead}"),
-    );
-}
-
 fn read_action(v: &Val<'_, '_, '_>, on_stop: bool) -> Option<Action> {
     let mut t = v.table()?;
     let required = t.bool_or("required", false);
@@ -616,14 +607,6 @@ fn read_group(
             })
             .collect();
         let approve = ct.bool_or("approve", false);
-        if approve {
-            not_implemented(
-                cx,
-                &ct.key_origin("approve"),
-                "`approve`",
-                "commands from this queue are run at once, not held for approval",
-            );
-        }
         let mut maps = Vec::new();
         if let Some(mut mt) = ct.table("maps") {
             for (mname, kat, mv) in mt.all() {

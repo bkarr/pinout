@@ -1061,8 +1061,9 @@ maps = { prices = "r" }"##,
                 "approve",
                 Ty::Bool,
                 "false",
-                "Hold accepted commands for operator approval instead of running them at once. \
-                 **Not implemented in this version:** commands are run at once.",
+                "Hold the commands that `allow` admits, except `status` and `describe`, until an operator \
+                 runs `pinout ctl <target> approve <id>` or `deny <id>`. Held commands are logged with their \
+                 id and listed by `pinout status`.",
             )
             .refs("I-7"),
             opt(

@@ -284,10 +284,6 @@ fn fixtures() -> Vec<Fixture> {
             ],
         ),
         fx(
-            "config::not_implemented",
-            &[("A", "control = { allow = [\"status\"], approve = true }")],
-        ),
-        fx(
             "fanout::writer",
             &[
                 ("A", "writes = [\"o\"]"),

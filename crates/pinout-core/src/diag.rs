@@ -441,10 +441,6 @@ pub const CODES: &[CodeInfo] = &[
         "group::on_stop_required",
         "`required` on an on_stop action, where it has no effect",
     ),
-    w(
-        "config::not_implemented",
-        "a key that is accepted but not implemented in this version",
-    ),
 ];
 
 /// Severity of a code; unknown codes count as errors.

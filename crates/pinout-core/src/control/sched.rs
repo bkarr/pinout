@@ -149,18 +149,44 @@ impl Core {
             if !allowed {
                 return refuse(format!("group `{g}` may not send `{}`", command.verb()), cx);
             }
+            // I-7: held for an operator's `approve` or `deny`.
+            if let Command::Approve(id) | Command::Deny(id) = &command {
+                if let Some(why) = self.own_decision(&req.source, *id) {
+                    return refuse(why, cx);
+                }
+            }
+            if self.needs_approval(g, &command) {
+                let g = g.clone();
+                return self.hold(&g, req.source, command, &req.text, to, cx);
+            }
         }
+        self.execute(command, &req.source, to, cx);
+    }
+
+    /// Carries out a command that may run: it passed the checks of
+    /// [`Core::on_command`], or was approved (I-7).
+    pub(crate) fn execute(
+        &mut self,
+        command: Command,
+        source: &Source,
+        to: Option<&ReplyTo>,
+        cx: &mut Cx<'_>,
+    ) {
+        let refuse = |why: String, cx: &mut Cx<'_>| {
+            cx.audit(LogLevel::Warning, format!("command rejected: {why}"));
+            done(to, false, why, cx);
+        };
         match command {
             Command::Shutdown => {
                 send(to, Reply::Accepted, cx);
                 done(to, true, "shutting down", cx);
-                self.request_shutdown(0, format!("shutdown requested by {}", req.source), cx);
+                self.request_shutdown(0, format!("shutdown requested by {source}"), cx);
             }
             Command::Abort(reason) => {
                 send(to, Reply::Accepted, cx);
                 done(to, true, "aborting", cx);
                 let reason = reason.map(|r| format!(": {r}")).unwrap_or_default();
-                self.request_shutdown(2, format!("abort requested by {}{reason}", req.source), cx);
+                self.request_shutdown(2, format!("abort requested by {source}{reason}"), cx);
             }
             // Looking is allowed in every state.
             Command::Status => self.request_document(DocKind::Status, to, cx),
@@ -215,7 +241,7 @@ impl Core {
                 }
             }
             Command::Reload(group) => {
-                let origin = req.source.to_string();
+                let origin = source.to_string();
                 self.request_reload(group, to, &origin, cx);
             }
             Command::Snapshot { object, path } => {
@@ -253,8 +279,12 @@ impl Core {
                     refuse(why, cx);
                 }
             }
-            // I-7 is P3: held commands are a later milestone.
-            other => refuse(format!("`{}` is not supported yet", other.verb()), cx),
+            Command::Approve(id) | Command::Deny(id) => {
+                let approve = matches!(command, Command::Approve(_));
+                if let Err(why) = self.decide(id, approve, source, to, cx) {
+                    refuse(why, cx);
+                }
+            }
         }
     }
 

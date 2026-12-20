@@ -650,14 +650,7 @@ fn every_example_in_the_reference_validates_without_warnings() {
         h.files
             .insert("/run/secrets/db_password".into(), "hunter2\n".into());
         let o = check(&config, &[], &h);
-        // A section that says its key is not implemented may show it.
-        let later = t.about.contains("Not implemented in this version");
-        let count = o
-            .diags
-            .all()
-            .iter()
-            .filter(|d| !(later && d.code == "config::not_implemented"))
-            .count();
+        let count = o.diags.all().len();
         if count > 0 {
             let _ = writeln!(bad, "--- {} ---\n{config}\n{}", t.id, render(&o));
         }

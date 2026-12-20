@@ -10,7 +10,7 @@ use serde_json::Value;
 use shr::{Mode, Queue, RecvBuf};
 
 use crate::harness::{Run, alive, header, is_inst, kill, msg, pinout_bin, testproc, wait_until};
-use crate::more::json_of;
+use crate::more::{json_of, text};
 use crate::p2::status;
 
 /// A result file of the sequence reader, parsed: the counters, and the
@@ -1269,6 +1269,104 @@ settle = "20ms"
         run.find(|r| is_inst(r, "keep", 0) && msg(r) == "stopped")
             .is_none()
     );
+    run.shutdown(0);
+}
+
+/// verifies: I-7, I-6, C-1c; spec: §8.1, §8.8, §12.5
+///
+/// With `approve = true`, a command from the group's queue waits: it is
+/// logged with its id, listed by `status`, and carried out only when an
+/// operator runs `pinout ctl <target> approve <id>`; `deny` drops it.
+#[test]
+fn a_held_group_command_runs_when_approved() {
+    let body = r#"
+[[stage]]
+name = "main"
+groups = ["victim", "spared"]
+
+[process.victim]
+instances = 1
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--hang"
+settle = "20ms"
+
+[process.spared]
+instances = 1
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--hang"
+settle = "20ms"
+
+[process.agent]
+tool = true
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--write-pid {dir}/q.${pinout.control_q} --hang"
+control = { allow = ["stop"], approve = true }
+settle = "20ms"
+"#;
+    let mut run = Run::start("gheld", body);
+    run.wait_running();
+    run.ctl_ok(&["start", "agent", "1"]);
+    run.wait_inst(0, "agent", 0, "ready");
+    let name = std::fs::read_dir(run.dir.path())
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .find_map(|n| n.strip_prefix("q.").map(str::to_owned))
+        .expect("the agent's control queue");
+    let queue = Queue::open(&name, Mode::Write).unwrap();
+
+    let victim = run.pid_of(0, "victim", 0);
+    let spared = run.pid_of(0, "spared", 0);
+    let mark = run.mark();
+    queue.add(b"stop victim").unwrap();
+    queue.add(b"stop spared").unwrap();
+    let (_, held) = run.wait_after(mark, "the held line", |r| {
+        msg(r).contains("command 1 from group:agent held for approval")
+    });
+    assert!(
+        msg(&held).contains(&format!(
+            "stop victim (`pinout ctl {} approve 1` or `deny 1`)",
+            run.id
+        )),
+        "{held}"
+    );
+    run.wait_after(mark, "the second held line", |r| {
+        msg(r).contains("command 2 from group:agent held for approval: stop spared")
+    });
+    let doc = status(&run);
+    assert_eq!(doc["held"][0]["id"], 1, "{doc}");
+    assert_eq!(doc["held"][0]["command"], "stop victim", "{doc}");
+    assert_eq!(doc["held"][1]["group"], "agent", "{doc}");
+    let shown = Command::new(pinout_bin())
+        .args(["status", &run.target()])
+        .output()
+        .unwrap();
+    assert!(
+        text(&shown.stdout).contains("held 1 from group agent for "),
+        "{}",
+        text(&shown.stdout)
+    );
+    assert!(alive(victim), "nothing runs before approval");
+
+    assert!(
+        run.ctl_ok(&["approve", "1"])
+            .contains("approved 1: stop victim")
+    );
+    run.wait_inst(mark, "victim", 0, "stopped");
+    assert!(run.ctl_ok(&["deny", "2"]).contains("denied 2: stop spared"));
+    let out = run.ctl(&["approve", "2"]);
+    assert_eq!(out.status.code(), Some(5), "{}", text(&out.stderr));
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(said.contains("no command 2 is held for approval"), "{said}");
+    assert!(alive(spared), "a denied command does not run");
+    assert!(
+        run.find(|r| is_inst(r, "spared", 0) && msg(r) == "stopped")
+            .is_none()
+    );
+    let doc = status(&run);
+    assert!(doc.get("held").is_none(), "{doc}");
     run.shutdown(0);
 }
 

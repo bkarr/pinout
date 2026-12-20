@@ -286,6 +286,9 @@ pub struct StatusDoc {
     /// none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fanout_drops: Vec<FanoutDrops>,
+    /// Commands held for approval (I-7); left out when there are none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub held: Vec<crate::control::held::HeldDoc>,
 }
 
 /// A tap (spec §10.7, §12.6).
@@ -340,6 +343,16 @@ impl StatusDoc {
                 out,
                 "fan-out {}: {} copies for {} dropped",
                 d.fanout, d.dropped, d.output
+            );
+        }
+        for h in &self.held {
+            let _ = writeln!(
+                out,
+                "held {} from group {} for {}: {}",
+                h.id,
+                h.group,
+                span(h.age_s),
+                h.command
             );
         }
         for t in &self.taps {
@@ -858,6 +871,7 @@ impl Core {
                 .filter(|d| d.dropped > 0)
                 .cloned()
                 .collect(),
+            held: self.held.docs(now),
         }
     }
 
