@@ -75,6 +75,12 @@ that breaks the packaging fails there, not on the day of a release.
    git push origin v0.1.0
    ```
 
+   With GitHub Desktop, which pushes a commit's annotated tags along with
+   it (`git push --follow-tags`): create the tag with `git tag -a` on the
+   last commit before it is pushed, then **Push origin**. Check on the
+   repository's Tags page that it arrived. A tag on a commit that is
+   already pushed is not sent, since Desktop then has nothing to push.
+
 The workflow then:
 
 1. runs the gate on the tagged commit (all of `ci.yml`);
