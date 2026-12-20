@@ -21,6 +21,10 @@ quint verify tap.qnt --main tap_hold --backend tlc --invariant safety
 quint run tap.qnt --main tap_nohold --invariant fifoPerWriter --max-steps 60
 ```
 
+`cargo xtask models`, from the repository root, checks every
+configuration in the tables below with TLC and `tap_nohold` by
+simulation, in about four minutes; the nightly workflow runs it.
+
 ## Queue tap (`tap.qnt`)
 
 The tap/untap protocol of SPECIFICATION.md §10.7, §10.8 and §10.3

@@ -67,14 +67,14 @@ one place, in PLAN.md §16.
 
 | Technique | Proves | Main tools | Section |
 |---|---|---|---|
-| Model checking | Protocol designs are safe in every interleaving | Quint, TLC (run by hand, not yet in CI) | §5.1 |
+| Model checking | Protocol designs are safe in every interleaving | Quint, TLC (nightly: `cargo xtask models`) | §5.1 |
 | Spec-driven unit tests | Each rule in the spec is implemented as written | `cargo test`, `insta` | §4 |
 | Property-based tests | Rules hold for generated inputs, not only chosen ones | `proptest` | §6 |
 | Conformance tests | The code implements the models | Quint ITF traces, `cargo xtask replay`, `cargo xtask mutants` | §5.2 |
 | Fuzzing | No input crashes, hangs or corrupts state | `cargo-fuzz` (libFuzzer) | §7 |
 | FFI and `unsafe` checks | Bindings and OS calls are memory-safe | layout tests (built); ASan, LSan, TSan, valgrind, Miri (planned) | §9 |
 | Integration tests | Behaviour with real processes and objects | `pinout-testproc`, the `Run` harness | §8 |
-| End-to-end, soak, chaos | Real applications, long runs, hostile conditions | example apps, soak and chaos tests (built; soak and chaos run by hand) | §10 |
+| End-to-end, soak, chaos | Real applications, long runs, hostile conditions | example apps, soak and chaos tests (built; soak and chaos nightly) | §10 |
 | Performance tests | NF-3, NF-4, NF-5, NF-5a budgets | `#[ignore]`d measurements in the integration suite | §11 |
 | Mutation testing | The tests can fail | model mutants in the core (built); `cargo-mutants` (planned) | §12.2 |
 
@@ -265,10 +265,12 @@ The Quint models in `spec/` are checked as described in
 | `reload.qnt` | reload with rolling restart, scaling, objects, queued reloads |
 | `tap.qnt` | tap and untap with writers, tee, restarts, hold and no-hold |
 
-The models are checked by hand with the commands of spec/README.md. A CI
-job for them (small configurations on every pull request, all
-configurations nightly) is planned: neither `cargo xtask ci` nor the
-workflow runs Quint today.
+`cargo xtask models` checks every configuration of the three models
+exhaustively with TLC, and shows that `tap_nohold` still reorders; it
+fails if a model file gains a configuration the command does not list.
+The nightly workflow runs it (§13.1), in about four minutes. The gate
+does not run Quint: on a pull request, the models are reached through the
+fixed-trace replay only.
 
 Each model also keeps:
 
@@ -345,21 +347,21 @@ two together (DESIGN §15.3). All three are built, for all three models.
      generates `n` new traces per configuration under `target/` with a
      seed taken from the clock (printed, and settable with `--seed`) and
      replays them.
-   - **Planned:** a nightly run of fresh traces, and saving a failing
-     trace into the fixed set automatically. Today a failing fresh trace
-     is copied into the fixed set by hand (the pinned traces came about
-     that way).
+   - The nightly workflow replays 400 fresh traces per configuration.
+     A failing fresh trace is copied into the fixed set by hand (the
+     pinned traces came about that way); saving it automatically is
+     planned.
 3. **Mutant parity.** Each model mutant is re-created in the core behind
    `cfg(mutant = "...")`. `cargo xtask mutants` builds the core with each
    one switched on and runs the conformance, lifecycle, property, reload,
    managed and tap tests; a mutant is caught if any of them fails. There
-   are 19: 8 for lifecycle, 8 for reload, 3 for tap. Two are marked
+   are 20: 8 for lifecycle, 8 for reload, 4 for tap. Two are marked
    harmless in the model (`exit_in_shutdown_follows_policy`,
    `roll_before_removed_exit`): the model has a second rule that covers
    for them, so a survivor is reported but is not an error. At the last
-   run every mutant was caught. The command is run by hand; it is not
-   part of `cargo xtask ci`, which replays the fixed traces only (`cargo
-   xtask replay` without arguments).
+   run every mutant was caught. The nightly workflow runs the command; it
+   is not part of `cargo xtask ci`, which replays the fixed traces only
+   (`cargo xtask replay` without arguments).
 
 **Coverage of the mapping.** The replay records which model actions it
 executed. If some action never appears across the fixed traces of a
@@ -374,7 +376,10 @@ fixed set can't quietly stop exercising part of a model.
 stateful property of §6.2; `PINOUT_CORE_CASES` raises that for a longer
 run). Failures are minimised automatically, and the minimised case is
 committed beside the test (`crates/pinout-core/tests/core_props.proptest-regressions`).
-A nightly run with 100,000 cases and a fresh seed is planned.
+`cargo xtask props` runs every property test of the core with 100,000
+cases of `core_props`, 10,000 of the other suites and 5,000 tap walks per
+configuration, each from a fresh seed; the nightly workflow runs it on
+x86_64 and aarch64. It takes about two and a half minutes.
 
 The properties live in `crates/pinout-core/tests/props.rs` (templates,
 expressions, units, variables, levels, validation), `tests/core_props.rs`
@@ -456,9 +461,12 @@ file. Each target asserts no panic, plus the oracle listed. Run one with
   files, snapshots, manifests and HTTP requests). libFuzzer's working
   corpus (`fuzz/corpus/`) and crash artifacts (`fuzz/artifacts/`) are
   local and not kept in the repository.
-- **Schedule (planned):** fuzzing is run by hand today. Planned: 60 s per
-  target in the pull-request gate, 1 hour per target nightly with ASan,
-  and weekly coverage reports for the corpus.
+- **Schedule:** `cargo xtask fuzz <secs> [target…]` fuzzes each target
+  for `secs` from its seeds and the working corpus, with AddressSanitizer
+  (cargo fuzz's default). The nightly workflow runs every target for an
+  hour, each in a job of its own, the list taken from `cargo xtask fuzz
+  --list`. Planned: 60 s per target in the pull-request gate, and weekly
+  coverage reports for the corpus.
 - **Crashes (planned):** a directory of minimised crash inputs per
   target, replayed by a unit test on every run.
 
@@ -652,7 +660,9 @@ libshr's own lock-free correctness is libshr's to verify, with its own
 models and harnesses. pinout's part is to run every test, integration ones
 included, natively on aarch64 (NF-8c). The CI workflow has an aarch64
 runner for that, and the gate passes there (§13.1). Repeating the tap and fan-out tests
-under load (IT-25, IT-27) 100 times nightly on aarch64 is planned.
+under load (IT-25, IT-27) is done nightly: `cargo xtask stress` runs the
+whole integration suite on one CPU, 100 times on aarch64 (four jobs of
+25) and 25 times on x86_64.
 
 ---
 
@@ -697,8 +707,9 @@ cleanly and nothing is left.
 **Last run, 300 s (release, x86_64):** 1241 operator actions; 853,737
 items read through the taps, with 0 duplicates, 0 holes and 0 reorders.
 
-**Planned:** nightly for 2 hours, and before each release for 24 hours.
-The longest run so far is the one above.
+The nightly workflow runs the soak and chaos suites for an hour each, on
+x86_64 and aarch64. **Planned:** 24 hours before each release. The
+longest recorded run is the one above.
 
 ### 10.3 Chaos
 
@@ -845,6 +856,21 @@ an aarch64 runner, which it publishes as a GitHub release. Run by hand,
 it does the same and publishes nothing. Of the release pipeline below,
 only that is built.
 
+`.github/workflows/nightly.yml` runs every night at 03:17 UTC, and by
+hand with its durations and counts as inputs. Each job is one `cargo
+xtask` command:
+
+| Job | Command | Runners |
+|---|---|---|
+| props | `props`: the core's property tests at 100,000 / 10,000 cases | x86_64, aarch64 |
+| models | `models` (TLC, every configuration), `replay --fresh 400`, `mutants` | x86_64 |
+| stress | `stress 25`: the integration suite on one CPU | 4 × aarch64, 1 × x86_64 |
+| soak | `soak 3600`: soak and chaos, an hour each | x86_64, aarch64 |
+| fuzz | `fuzz 3600 <target>`, one job per target | x86_64 |
+
+Of the nightly column below, sanitizers other than ASan, Miri, the
+performance trend and `cargo-mutants` are not built.
+
 All five jobs pass; each takes about 7 to 8 minutes, most of it the
 stress runs. GitHub-hosted Ubuntu 24.04 and Alpine are the only
 environments CI covers (PLAN.md §16.1).
@@ -941,11 +967,11 @@ the previous release is not possible before there is a first release.
 | `cargo test`, `insta` | unit, table and snapshot tests | in use |
 | `proptest` | property and stateful tests | in use |
 | `jsonschema` | validating configs against the generated schema | in use |
-| `cargo-fuzz` (nightly toolchain) | fuzzing | in use, run by hand |
-| Quint | model checking, ITF trace generation | in use, run by hand and by `cargo xtask replay --regen` and `--fresh` |
-| `cargo xtask` (`ci`, `trace`, `libshr`, `replay`, `mutants`, `soak`, `schema`, `gen-reference`) | project-specific checks | in use |
+| `cargo-fuzz` (nightly toolchain) | fuzzing | in use, nightly (`cargo xtask fuzz`) |
+| Quint | model checking, ITF trace generation | in use, nightly (`cargo xtask models`, `replay --fresh`) and by `cargo xtask replay --regen` |
+| `cargo xtask` (`ci`, `trace`, `libshr`, `replay`, `mutants`, `soak`, `schema`, `gen-reference`, `dist`, `props`, `models`, `stress`, `fuzz`) | project-specific checks | in use |
 | `tempfile`, `pinout-testproc`, the `Run` harness | integration tests | in use |
-| TLC (Java) | exhaustive model checking of the larger configurations | by hand, see spec/README.md |
+| TLC (Java) | exhaustive model checking of every configuration | nightly (`cargo xtask models`), see spec/README.md |
 | `cargo xtask doc-examples`, `cargo xtask unsafe-inventory` | document and `unsafe` checks | planned |
 | `criterion` | benchmarks | planned |
 | `cargo-llvm-cov`, `cargo-mutants` | adequacy | planned |

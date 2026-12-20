@@ -1,4 +1,4 @@
-//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference|dist|release-check|release-notes>`.
+//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference|dist|release-check|release-notes|props|models|stress|fuzz>`.
 //!
 //! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
 //!   clippy, documentation, the tests, the fixed-trace replay, the P1-only
@@ -25,9 +25,12 @@
 //! - `dist` builds the release archive; `release-check <tag>` and
 //!   `release-notes <version>` serve the release workflow
 //!   (docs/RELEASING.md).
+//! - `props`, `models`, `stress [runs]` and `fuzz [secs]` are the nightly
+//!   checks (`nightly.rs`, TESTING 13.1).
 
 mod conformance;
 mod dist;
+mod nightly;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,6 +49,10 @@ fn main() -> ExitCode {
         Some("mutants") => conformance::mutants(&root, &args[1..]),
         Some("schema") => schema(),
         Some("dist") => dist::dist(&root),
+        Some("props") => nightly::props(&root),
+        Some("models") => nightly::models(&root),
+        Some("stress") => nightly::stress(&root, &args[1..]),
+        Some("fuzz") => nightly::fuzz(&root, &args[1..]),
         Some("release-check") => match args.get(1) {
             Some(tag) => dist::release_check(&root, tag),
             None => Err("usage: cargo xtask release-check <tag>".into()),
@@ -62,7 +69,8 @@ fn main() -> ExitCode {
             "usage: cargo xtask <ci | trace [--require P1|P2] [--missing] | libshr \
              | replay [--regen | --fresh <n>] [--seed <s>] | mutants [<name>…] \
              | soak [<seconds>] | schema | gen-reference | dist \
-             | release-check <tag> | release-notes <version>>"
+             | release-check <tag> | release-notes <version> | props | models \
+             | stress [<runs>] | fuzz [--list | <seconds> [<target>…]]>"
                 .into(),
         ),
     };
@@ -221,6 +229,12 @@ fn stress(root: &Path) -> Result<(), String> {
             .map_err(|_| format!("PINOUT_STRESS_RUNS: `{s}` is not a number"))?,
         _ => 2,
     };
+    stress_runs(root, runs)
+}
+
+/// `runs` runs of the integration suite, pinned to one CPU where
+/// `taskset` can pin.
+fn stress_runs(root: &Path, runs: u32) -> Result<(), String> {
     let test = ["cargo", "test", "-p", "pinout", "--test", "it"];
     let cpu = first_allowed_cpu();
     let pinned = cpu.as_ref().is_some_and(|c| {

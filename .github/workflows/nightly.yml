@@ -1,0 +1,153 @@
+# The nightly checks (TESTING 13.1): what the gate runs, at a scale a pull
+# request cannot wait for, and what needs tools the gate does without.
+# Every job is one `cargo xtask` command, which runs the same way locally.
+#
+# Run by hand (workflow_dispatch), the durations and counts can be set;
+# the schedule uses the defaults. A failed scheduled run is reported by
+# GitHub to whoever last changed the schedule.
+name: nightly
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: "Seconds each of the soak and chaos runs lasts"
+        default: "3600"
+      stress_runs:
+        description: "Integration runs on one CPU, per job (4 jobs on aarch64, 1 on x86_64)"
+        default: "25"
+      fuzz_seconds:
+        description: "Seconds of fuzzing per target"
+        default: "3600"
+
+env:
+  CARGO_TERM_COLOR: always
+  SOAK_SECONDS: ${{ inputs.soak_seconds || '3600' }}
+  STRESS_RUNS: ${{ inputs.stress_runs || '25' }}
+  FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '3600' }}
+
+jobs:
+  # Every property test of the core at 100,000 cases (core_props) and
+  # 10,000 (the rest), on both architectures.
+  props:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo xtask props
+
+  # The Quint models: every configuration checked exhaustively with TLC,
+  # traces from a fresh seed replayed against the core, and every mutant
+  # of the core caught.
+  models:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Quint (the runner has Node and a JDK)
+        run: |
+          npm install -g @informalsystems/quint@0.33.1
+          quint --version
+          java -version
+      - name: Every configuration, with TLC
+        run: cargo xtask models
+      - name: Fresh traces
+        run: cargo xtask replay --fresh 400
+      - name: Mutants
+        run: cargo xtask mutants
+
+  # The integration suite pinned to one CPU, many times: 100 runs on
+  # aarch64 in four jobs, 25 on x86_64.
+  stress:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04-arm, shard: 1 }
+          - { os: ubuntu-24.04-arm, shard: 2 }
+          - { os: ubuntu-24.04-arm, shard: 3 }
+          - { os: ubuntu-24.04-arm, shard: 4 }
+          - { os: ubuntu-24.04, shard: 1 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build libshr at the pinned revision
+        run: |
+          cargo xtask libshr
+          echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
+      - run: cargo xtask stress "$STRESS_RUNS"
+
+  # The soak and chaos suites (TESTING 10.2, 10.3) against a release
+  # build, on both architectures.
+  soak:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build libshr at the pinned revision
+        run: |
+          cargo xtask libshr
+          echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
+      - run: cargo xtask soak "$SOAK_SECONDS"
+
+  fuzz-targets:
+    runs-on: ubuntu-24.04
+    outputs:
+      targets: ${{ steps.list.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: list
+        run: echo "targets=$(cargo xtask fuzz --list)" >> "$GITHUB_OUTPUT"
+
+  # Each fuzz target in a job of its own, with AddressSanitizer (cargo
+  # fuzz's default). A crash fails the job; libFuzzer prints the input,
+  # in Base64 when it is short.
+  fuzz:
+    needs: fuzz-targets
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.fuzz-targets.outputs.targets) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Build libshr at the pinned revision
+        run: |
+          cargo xtask libshr
+          echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
+      - run: cargo xtask fuzz "$FUZZ_SECONDS" "${{ matrix.target }}"

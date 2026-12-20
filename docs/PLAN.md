@@ -112,7 +112,7 @@ go, and a gate that already runs.
 |---|---|---|---|
 | M0-1 | Workspace `Cargo.toml`: four crates plus `xtask` and `tests/testproc`; edition 2024; `rust-version`; `[workspace.lints]` (deny `unsafe_code` by default, allowed per crate; deny `unwrap`/`expect`/`panic` outside tests and init); `clippy.toml` with the disallowed clock calls for `pinout-core` | DESIGN §2, §14.3; NF-2 | Done, except that `clippy.toml` holds only the test allowances: the rule that the core reads no clock is kept by the crate having no such dependency and by review, not by a disallowed-methods list |
 | M0-2 | Pin libshr: record the commit pinout builds against in `libshr.rev`; `cargo xtask libshr` fetches and builds it at that commit into `target/libshr`, and sets `LIBSHR_DIR` | NF-2a | Done |
-| M0-3 | `cargo xtask ci`: fmt, clippy, tests, the Quint small configurations. One command runs the same gate locally and in CI | TESTING §13.1 | Partly: fmt, clippy, `cargo doc` with warnings denied, the tests, the fixed-trace replay, the P1-only build and its tests, two stress runs of the integration suite pinned to one CPU, the performance measurements in a release build, the compile check for the static target, and `trace --require P2`; it passes on the development machine. It does not run the Quint configurations (§16.6), and the soak and chaos runs are a separate `cargo xtask soak` |
+| M0-3 | `cargo xtask ci`: fmt, clippy, tests, the Quint small configurations. One command runs the same gate locally and in CI | TESTING §13.1 | Partly: fmt, clippy, `cargo doc` with warnings denied, the tests, the fixed-trace replay, the P1-only build and its tests, two stress runs of the integration suite pinned to one CPU, the performance measurements in a release build, the compile check for the static target, and `trace --require P2`; it passes on the development machine. It does not run the Quint configurations, which run nightly with the soak and chaos runs (§16.6) |
 | M0-4 | CI workflow on native x86_64 and aarch64 runners, plus a musl build job | NF-1, NF-8c, NF-1a | Done: `.github/workflows/ci.yml` runs the gate on `ubuntu-24.04` and `ubuntu-24.04-arm` with Rust stable and 1.85, and builds and tests a static musl binary on Alpine. All five jobs pass (first green run on 2026-12-19, about 7 to 8 minutes each) |
 | M0-5 | `cargo xtask trace` skeleton: reads the requirement tables and the `verifies:` tags, prints the matrix, and can fail on gaps for a given priority | TESTING §3.2 | Done |
 | M0-6 | `CHANGELOG.md`, pull-request template (asks "does this change a modelled protocol?") | TESTING §5.1 | Partly: `CHANGELOG.md` exists; no pull-request template |
@@ -404,8 +404,9 @@ Nothing in libshr now holds up 1.0.
   introduces it. `core_events` is added in M3 and widened as the core
   grows. Eleven targets exist; `config_structured` does not (TESTING
   §7.1).
-- **Model checking.** The three models are checked by hand (spec/README.md).
-  Checking them in the gate is not built.
+- **Model checking.** The three models are checked every night, every
+  configuration with TLC (`cargo xtask models`). The gate does not run
+  Quint.
 - **Documentation.** Config reference text lives in the static key table
   of `crates/pinout-core/src/schema.rs`, which drives the JSON Schema and
   the reference (`cargo xtask gen-reference`) and is checked against the
@@ -521,10 +522,9 @@ specification or the design are recorded in those documents, not here.
     and adding it to its output loses that one item (SPECIFICATION §10.8,
     §18 item 10). The chaos run counts at most one missing item per tee
     it kills.
-13. **The soak and chaos suites are run by hand** (`cargo xtask soak
-    [seconds]`), not by the gate or on a schedule. The longest runs so
-    far are 300 s each (TESTING §10.2, §10.3), not the hours a soak is
-    meant to last.
+13. **The soak and chaos suites run for an hour each, nightly**
+    (`cargo xtask soak 3600`), not the 24 hours planned before a release.
+    The longest recorded runs are 300 s each (TESTING §10.2, §10.3).
 14. **The compatibility corpus cannot be called the 1.0 corpus yet.**
     `tests/compat/1.0/` exists and is replayed by
     `crates/pinout-core/tests/compat.rs`, but the interfaces are not
@@ -576,10 +576,10 @@ specification or the design are recorded in those documents, not here.
     builds only**, which is how the gate runs them; a debug build prints
     the numbers and asserts nothing (it measures about 50 MB of RSS,
     against the budget of 50).
-23. **Mutant parity, fresh-trace replay, fuzzing and model checking are
-    run by hand** (`cargo xtask mutants`, `cargo xtask replay --fresh
-    <n>`, `cargo fuzz`, `quint verify`). The gate replays the fixed
-    traces only; nothing is on a schedule.
+23. **Mutant parity, fresh-trace replay, fuzzing and model checking run
+    nightly, not on pull requests** (`.github/workflows/nightly.yml`,
+    TESTING §13.1). The gate replays the fixed traces only. A failing
+    fresh trace or fuzz input is added to the fixed set by hand.
 24. **Not built, from TESTING.md:** `xtask doc-examples`, `xtask
     unsafe-inventory`, the spec-table data files, the `config_structured`
     fuzz target, `criterion` benchmarks, coverage measurement,

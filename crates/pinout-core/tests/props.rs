@@ -292,7 +292,7 @@ vars = { id = { counter = { start = -5, step = -2 } } }
 "#;
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+    #![proptest_config(ProptestConfig::with_cases(cases(64)))]
 
     /// verifies: NS-3b, P-9c, S-9, CFG-10; spec: §4.4
     #[test]
@@ -391,8 +391,17 @@ proptest! {
 
 // ----- validation as a whole -----
 
+/// `n` cases, or `PROPTEST_CASES` when it is set (the nightly run), as
+/// for the blocks that take proptest's default.
+fn cases(n: u32) -> u32 {
+    std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(n)
+}
+
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(128))]
+    #![proptest_config(ProptestConfig::with_cases(cases(128)))]
 
     /// verifies: CFG-2, NF-8b; spec: §14.3
     #[test]
