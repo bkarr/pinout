@@ -549,10 +549,11 @@ fn fresh_traces_replay_step_for_step() {
     let Some(dir) = crate::trace_dir("PINOUT_ITF_DIR") else {
         return;
     };
-    let traces = itf::load_dir(Path::new(&dir));
-    assert!(!traces.is_empty(), "no traces in {dir}");
-    replay_all(&traces);
-    eprintln!("replayed {} traces", traces.len());
+    let n = itf::for_batches(Path::new(&dir), 50, |traces| {
+        replay_all(traces);
+    });
+    assert!(n > 0, "no traces in {dir}");
+    eprintln!("replayed {n} traces");
 }
 
 /// Rebuilds the fixed trace set from the raw traces in `$PINOUT_ITF_DIR`:

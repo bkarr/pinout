@@ -86,6 +86,24 @@ pub fn load(path: &Path) -> Trace {
 }
 
 /// Every `*.itf.json` in a directory, in name order.
+/// The traces of `dir`, loaded `batch` at a time and handed to `each`
+/// batch by batch: a nightly set is gigabytes once parsed, too much to
+/// hold at once. Returns how many there were.
+pub fn for_batches(dir: &Path, batch: usize, mut each: impl FnMut(&[Trace])) -> usize {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.to_string_lossy().ends_with(".itf.json"))
+        .collect();
+    paths.sort();
+    for chunk in paths.chunks(batch) {
+        let traces: Vec<Trace> = chunk.iter().map(|p| load(p)).collect();
+        each(&traces);
+    }
+    paths.len()
+}
+
 pub fn load_dir(dir: &Path) -> Vec<Trace> {
     let mut paths: Vec<_> = std::fs::read_dir(dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
