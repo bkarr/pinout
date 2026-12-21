@@ -254,7 +254,20 @@ pub fn fuzz(root: &Path, args: &[String]) -> Result<(), String> {
         if root.join(&seeds).is_dir() {
             run_args.push(&seeds);
         }
-        run_args.extend(["--", &time, "-print_final_stats=1"]);
+        // Memory: AddressSanitizer's own bookkeeping grows over a long
+        // run (the `expr` target reached libFuzzer's default 2 GB limit on
+        // the process after an hour, while staying at 35 MB without the
+        // sanitizer). The limit on the process is raised to leave room for
+        // that; a single allocation is still held to 2 GB, so an input
+        // that makes the code allocate without bound still fails the run,
+        // and LeakSanitizer still reports leaks.
+        run_args.extend([
+            "--",
+            &time,
+            "-print_final_stats=1",
+            "-rss_limit_mb=4096",
+            "-malloc_limit_mb=2048",
+        ]);
         if let Err(e) = crate::run(root, "cargo", &run_args) {
             failed.push(format!("{t}: {e}"));
         }

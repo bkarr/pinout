@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "libshr-sys"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
 ]
@@ -165,10 +165,11 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "pinout-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "indexmap",
  "jiff",
+ "regex-lite",
  "serde",
  "serde_json",
  "thiserror",
@@ -243,6 +244,12 @@ dependencies = [
  "quote",
  "syn",
 ]
+
+[[package]]
+name = "regex-lite"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 
 [[package]]
 name = "schemars"
@@ -342,7 +349,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "shr"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "libshr-sys",
