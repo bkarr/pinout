@@ -752,7 +752,18 @@ mod tests {
         assert!(attempts > 1, "the first attempt is refused");
         listener.await.unwrap();
 
-        // Nothing listens: each attempt fails, and says why.
+        // Nothing listens: each attempt fails, and says why. The port is
+        // held by sockets that are bound and do not listen: a connection
+        // to it is refused, and no one else (another test, or the kernel
+        // picking it as the source port of a connection to itself) can get
+        // it meanwhile. `localhost` may be either address.
+        let held = tokio::net::TcpSocket::new_v4().unwrap();
+        held.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = held.local_addr().unwrap().port();
+        let held6 = tokio::net::TcpSocket::new_v6().and_then(|s| {
+            s.bind((std::net::Ipv6Addr::LOCALHOST, port).into())?;
+            Ok(s)
+        });
         let plan = builtin(
             |r| r.tcp = Some(Rendered::plain(format!("localhost:{port}"))),
             1,
@@ -764,6 +775,7 @@ mod tests {
             "{out:?}"
         );
         assert!(mem.contains("ready check failed: localhost:"));
+        drop((held, held6));
 
         // An address that is not one fails at once.
         let plan = builtin(|r| r.tcp = Some(Rendered::plain("no-port")), 5, TIMEOUT);
