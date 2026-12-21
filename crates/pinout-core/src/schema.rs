@@ -1099,19 +1099,50 @@ retries = 30
 interval = "1s"
 timeout = "2s""##,
         title: "`[process.<name>.ready]`",
-        about: "How an instance is known to be ready: a shell check, or on a managed group a `ready` message.",
+        about: "How an instance is known to be ready: a shell check, a built-in check (a TCP port, a file, an output line), or on a managed group a `ready` message. A check has one of `command`, `tcp`, `file` and `line`; one is required unless `notify = true`.",
         keys: &[
+            opt("command", Ty::Str, "", "The shell ready-check.").refs("P-6"),
             opt(
-                "command",
+                "tcp",
                 Ty::Str,
                 "",
-                "The shell ready-check. Required unless `notify = true`.",
+                "Ready when a TCP connection to this address succeeds: `port` (on 127.0.0.1) or `host:port`, an IPv6 host in brackets.",
             )
-            .refs("P-6"),
-            opt("expect_exit", Ty::Int(0, 255), "0", "The exit status that passes."),
-            opt("retries", Ty::Int(0, 1_000_000), "20", "Extra attempts."),
+            .refs("P-6d"),
+            opt(
+                "file",
+                Ty::Str,
+                "",
+                "Ready when this path exists; relative to the group's `working_dir`.",
+            )
+            .refs("P-6d"),
+            opt(
+                "line",
+                Ty::Str,
+                "",
+                "Ready when a line of the instance's output (stdout or stderr) matches this regular expression, within `timeout`. The lines written before the check starts count, up to 1000. Needs `output` to be `log` or a file.",
+            )
+            .refs("P-6d"),
+            opt(
+                "expect_exit",
+                Ty::Int(0, 255),
+                "0",
+                "The exit status that passes (`command`).",
+            ),
+            opt(
+                "retries",
+                Ty::Int(0, 1_000_000),
+                "20",
+                "Extra attempts (`command`, `tcp`, `file`).",
+            ),
             opt("interval", Ty::Dur, "\"5s\"", "Time between attempts."),
-            opt("timeout", Ty::Dur, "\"30s\"", "Time allowed per attempt.").refs("P-6b"),
+            opt(
+                "timeout",
+                Ty::Dur,
+                "\"30s\"",
+                "Time allowed per attempt; for `line`, the whole wait.",
+            )
+            .refs("P-6b"),
             opt(
                 "notify",
                 Ty::Bool,

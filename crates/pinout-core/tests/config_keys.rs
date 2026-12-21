@@ -792,3 +792,125 @@ fn executables_are_resolved_like_a_launch_would() {
         Err("`tool` is not on PATH".to_owned())
     );
 }
+
+/// verifies: P-6d; spec: §3.5, §7.3
+///
+/// The built-in ready checks: each is rendered per instance like
+/// `command`, a check has exactly one of the four, and what can be judged
+/// before the start is: the address, the pattern, and whether pinout reads
+/// the output a `line` check needs.
+#[test]
+fn built_in_ready_checks_are_read_rendered_and_checked() {
+    let ready = |keys: &str, more: &str| {
+        cfg(&[
+            ("A", more),
+            (
+                "REST",
+                &format!("[vars]\nport = 8000\n[process.a.ready]\n{keys}"),
+            ),
+        ])
+    };
+    let (_, r) = ok(
+        &ready("line = 'listening on .*:${port}$'\ntimeout = \"5s\"", ""),
+        &[],
+        &host(),
+    );
+    let plan = r.groups[0].late[0].ready.as_ref().unwrap();
+    assert_eq!(plan.line.as_ref().unwrap().text, "listening on .*:8000$");
+    assert!(plan.command.is_none() && plan.tcp.is_none() && plan.file.is_none());
+    assert!(r.groups[0].slots[0].ready_line);
+    let (_, r) = ok(&ready("tcp = \"${port}\"", ""), &[], &host());
+    assert_eq!(
+        r.groups[0].late[0]
+            .ready
+            .as_ref()
+            .unwrap()
+            .tcp
+            .as_ref()
+            .unwrap()
+            .text,
+        "8000"
+    );
+    assert!(!r.groups[0].slots[0].ready_line);
+    ok(&ready("file = \"run/a.sock\"", ""), &[], &host());
+    ok(&ready("tcp = \"[::1]:${port}\"", ""), &[], &host());
+
+    for (keys, more, code, says) in [
+        (
+            "tcp = \"${port}\"\nfile = \"x\"",
+            "",
+            "group::option",
+            "a ready check has one of `command`, `tcp`, `file` and `line`; this one has `tcp`, `file`",
+        ),
+        (
+            "retries = 3",
+            "",
+            "config::missing_key",
+            "a ready check needs one of",
+        ),
+        (
+            "tcp = \"localhost\"",
+            "",
+            "group::option",
+            "ready.tcp: `localhost` is not `port` or `host:port`",
+        ),
+        (
+            "tcp = \"::1:80\"",
+            "",
+            "group::option",
+            "ready.tcp: `::1:80`: write an IPv6 address in brackets",
+        ),
+        (
+            "tcp = \"${port}0\"",
+            "",
+            "group::option",
+            "ready.tcp: `80000` is not a port number",
+        ),
+        (
+            "line = 'listening (on'",
+            "",
+            "group::option",
+            "ready.line: not a regular expression",
+        ),
+        (
+            "line = 'up'",
+            "output = \"null\"",
+            "group::option",
+            "ready.line: pinout reads no output of this group",
+        ),
+    ] {
+        let o = check(&ready(keys, more), &[], &host());
+        let errs: Vec<&str> = o
+            .diags
+            .all()
+            .iter()
+            .filter(|d| d.code == code)
+            .map(|d| d.message.as_str())
+            .collect();
+        assert!(
+            errs.len() == 1 && errs[0].starts_with(says),
+            "{keys}:\n{}",
+            render(&o)
+        );
+    }
+
+    // A bad pattern is reported once, however many instances there are.
+    let o = check(
+        &cfg(&[
+            ("N", "50"),
+            ("REST", "[process.a.ready]\nline = 'x${pinout.instance}('"),
+        ]),
+        &[],
+        &host(),
+    );
+    assert_eq!(
+        o.diags
+            .all()
+            .iter()
+            .filter(|d| d.code == "group::option")
+            .count(),
+        1,
+        "{}",
+        render(&o)
+    );
+}

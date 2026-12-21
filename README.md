@@ -243,7 +243,7 @@ tests, and traces drawn from the models are replayed against it.
 | M4 | Control, CLI, jobs, hooks: **first usable version** (all P1) | Built |
 | M5 | Maps, reload, status, notifications, systemd, blackboard features | Built |
 | M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs |
-| M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, and the MCP server |
+| M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, the MCP server, and built-in ready checks |
 
 Every P1 and P2 requirement has a tagged test, and the gate passes in CI
 on x86_64 and aarch64. The latest release is 0.2.0. [docs/PLAN.md](docs/PLAN.md) has the status

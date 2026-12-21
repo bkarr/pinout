@@ -582,6 +582,100 @@ reads = ["board"]
     run.shutdown(0);
 }
 
+/// verifies: P-6d, ST-2; spec: §7.3
+///
+/// The built-in ready checks with the real binary: a TCP port, a file in
+/// the working directory, and an output line, both one written while the
+/// check waits and one written at once, before the check could start. A
+/// settle time of a minute shows that the checks, not the settle time,
+/// made the instances ready.
+#[test]
+fn built_in_ready_checks_make_instances_ready() {
+    let port = crate::harness::free_port();
+    let body = format!(
+        r#"
+[[stage]]
+name = "main"
+groups = ["web", "sock", "talker", "early"]
+
+[process.web]
+instances = 1
+working_dir = "{{dir}}"
+exec = "{{testproc}}"
+args = "--ready-after 300ms --ready-port {port} --hang"
+settle = "60s"
+[process.web.ready]
+tcp = "{port}"
+interval = "50ms"
+timeout = "1s"
+
+[process.sock]
+instances = 2
+working_dir = "{{dir}}"
+exec = "{{testproc}}"
+args = "--ready-after 300ms --ready-file up.${{pinout.instance}} --hang"
+settle = "60s"
+[process.sock.ready]
+file = "up.${{pinout.instance}}"
+interval = "50ms"
+
+[process.talker]
+instances = 1
+working_dir = "{{dir}}"
+exec = "/bin/sh"
+args = '''-c "echo starting; sleep 0.3; echo listening on 7000; exec sleep 600"'''
+settle = "60s"
+[process.talker.ready]
+line = '^listening on \d+$'
+timeout = "10s"
+
+[process.early]
+instances = 1
+working_dir = "{{dir}}"
+exec = "/bin/sh"
+args = '''-c "echo up and running >&2; exec sleep 600"'''
+settle = "60s"
+[process.early.ready]
+line = "up and running"
+timeout = "10s"
+"#
+    );
+    let mut run = Run::start("readyb", &body);
+    let started = std::time::Instant::now();
+    run.wait_running();
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "the checks, not the settle time, made them ready"
+    );
+    for (group, index) in [
+        ("web", 0),
+        ("sock", 0),
+        ("sock", 1),
+        ("talker", 0),
+        ("early", 0),
+    ] {
+        run.wait_inst(0, group, index, "ready");
+    }
+    // The port and the file were not there at first.
+    for group in ["web", "sock"] {
+        assert!(
+            run.find(|r| r["group"] == group && msg(r).starts_with("ready check not passed"))
+                .is_some(),
+            "{group}"
+        );
+    }
+    for (group, line) in [("talker", "listening on 7000"), ("early", "up and running")] {
+        assert!(
+            run.find(|r| r["group"] == group
+                && msg(r) == "ready check passed"
+                && r["fields"]["line"] == line)
+                .is_some(),
+            "{group}"
+        );
+    }
+    run.shutdown(0);
+}
+
 /// verifies: I-8, I-6, I-7, I-4, O-5, I-1; spec: §11.7
 ///
 /// The application tools of `pinout mcp`: status, describe, object

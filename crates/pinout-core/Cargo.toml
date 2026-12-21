@@ -19,6 +19,7 @@ serde_json = { version = "1", features = ["preserve_order"] }
 indexmap = "2"
 thiserror = "2"
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+regex-lite = "0.1"
 
 [dev-dependencies]
 pinout-core = { path = ".", features = ["testing"] }

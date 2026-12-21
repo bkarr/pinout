@@ -434,6 +434,9 @@ impl Walk {
             None => self.lit("ready", ()),
             Some(r) => {
                 self.opt("ready.command", r.command.as_ref());
+                self.opt("ready.tcp", r.tcp.as_ref());
+                self.opt("ready.file", r.file.as_ref());
+                self.opt("ready.line", r.line.as_ref());
                 self.int("ready.expect_exit", &r.expect_exit);
                 self.int("ready.retries", &r.retries);
                 self.dur("ready.interval", &r.interval);

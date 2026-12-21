@@ -31,6 +31,25 @@ use crate::vars::scope::Scopes;
 use crate::vars::secret::SecretSet;
 use crate::vars::value::Rendered;
 
+/// The built-in ready checks of a group's instances, as rendered (P-6d):
+/// the first problem is reported, once for the group.
+fn ready_checks(cx: &Cx<'_>, g: &Group, late: &[LatePlan]) {
+    let Some(model) = &g.ready else { return };
+    let problem = late
+        .iter()
+        .filter_map(|l| l.ready.as_ref())
+        .find_map(crate::plan::ready_problem);
+    if let Some((key, why)) = problem {
+        let at = match key {
+            "tcp" => model.tcp.as_ref(),
+            "line" => model.line.as_ref(),
+            _ => model.file.as_ref(),
+        }
+        .map_or(&g.at, |t| &t.at);
+        cx.report("group::option", at, format!("ready.{key}: {why}"));
+    }
+}
+
 /// Checks that need no evaluation: managed prerequisites, fan-out wiring,
 /// read-only maps.
 pub(super) fn structure(app: &App, cx: &Cx<'_>) {
@@ -61,6 +80,19 @@ pub(super) fn structure(app: &App, cx: &Cx<'_>) {
                 if s.action == StepAction::Request {
                     need("a `request` step", &s.at);
                 }
+            }
+        }
+        if let Some(t) = g.ready.as_ref().and_then(|r| r.line.as_ref()) {
+            if matches!(
+                g.output,
+                crate::model::Output::Null | crate::model::Output::Inherit
+            ) {
+                cx.report(
+                    "group::option",
+                    &t.at,
+                    "ready.line: pinout reads no output of this group; \
+                     use `output = \"log\"` or a file",
+                );
             }
         }
         for ro in &g.read_only {
@@ -365,6 +397,9 @@ impl Uses<'_> {
         }
         if let Some(r) = &g.ready {
             self.opt(r.command.as_ref(), L);
+            self.opt(r.tcp.as_ref(), L);
+            self.opt(r.file.as_ref(), L);
+            self.opt(r.line.as_ref(), L);
             self.int(&r.expect_exit, L);
             self.int(&r.retries, L);
             self.dur(&r.interval, L);
@@ -734,9 +769,11 @@ pub(super) fn dry_run(app: &App, cx: &Cx<'_>, host: &dyn Host, options: Options)
         for l in &r.late {
             targets.late(cx, g, l);
         }
+        ready_checks(cx, g, &r.late);
     }
     for (g, l) in &probe_late {
         targets.late(cx, g, l);
+        ready_checks(cx, g, std::slice::from_ref(l));
     }
 
     // The lock's directory (H-1): the lock is taken in it at startup.

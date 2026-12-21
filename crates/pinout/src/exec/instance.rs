@@ -18,7 +18,9 @@ use tokio::sync::{mpsc, watch};
 
 use super::{Ctx, lock, managed, spawn};
 use crate::observe::log::{InstanceLogger, Labels};
-use crate::observe::output::{self, CHANNEL_LINES, FileSink, MAX_LINE, Output, Source, Stream};
+use crate::observe::output::{
+    self, CHANNEL_LINES, FileSink, MAX_LINE, Output, ReadyLine, Source, Stream,
+};
 use crate::os::pidfd::{self, Process, SIGKILL};
 use crate::os::spawn::{Env, ExtraFd, SpawnSpec, Spawned, spawn as spawn_process};
 use crate::task::start::{self, ReadyOutcome, ShellContext};
@@ -48,6 +50,8 @@ pub struct Instance {
     /// The sending side of its managed channel (MP-1); dropped when it
     /// exits.
     channel: Mutex<Option<managed::Channel>>,
+    /// Its output, for a `ready.line` check (P-6d).
+    ready_line: Option<Arc<ReadyLine>>,
 }
 
 impl Instance {
@@ -285,8 +289,12 @@ pub async fn launch(
         OutputPlan::File(path) => Some(path.text.as_str()),
         _ => None,
     };
+    // `output = "null"` and `"inherit"` have no reader: validation refuses
+    // `ready.line` there.
+    let ready_line = plan.ready_line.then(|| Arc::new(ReadyLine::default()));
     let source = Source::with_levels(labels.with_pid(pid), plan.stdout_level, plan.stderr_level)
-        .tapped(slot.slot, Arc::clone(&ctx.out_taps));
+        .tapped(slot.slot, Arc::clone(&ctx.out_taps))
+        .watched(ready_line.clone());
     let (channel, reading) = match pending.map(|p| managed::start_writer(&ctx, p)) {
         Some((channel, reading)) => (Some(channel), Some(reading)),
         None => (None, None),
@@ -298,6 +306,7 @@ pub async fn launch(
         plan: Arc::clone(&plan),
         stdin: Mutex::new(stdin),
         channel: Mutex::new(channel),
+        ready_line,
     });
     lock(&ctx.instances).insert(slot.slot, Arc::clone(&inst));
     start_output(&ctx, stdout, stderr, source, file);
@@ -415,7 +424,14 @@ pub async fn await_ready(
     let outcome = tokio::select! {
         biased;
         () = cancelled(&mut cancel) => return,
-        r = start::readiness(late.ready.as_ref(), settle, &shell, &inst.process, &inst.log) => r,
+        r = start::readiness(
+            late.ready.as_ref(),
+            settle,
+            &shell,
+            &inst.process,
+            &inst.log,
+            inst.ready_line.as_deref(),
+        ) => r,
     };
     let outcome = match outcome {
         Ok(ReadyOutcome::Ready { .. }) => CheckOutcome::Ok,

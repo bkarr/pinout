@@ -874,6 +874,9 @@ pub struct LaunchPlan {
     pub stdout_level: LogLevel,
     /// Level of stderr lines.
     pub stderr_level: LogLevel,
+    /// The ready check waits for an output line (P-6d): the lines are kept
+    /// from the start, until the pattern is known.
+    pub ready_line: bool,
     /// Own process group.
     pub signal_group: bool,
     /// Niceness.
@@ -1158,6 +1161,7 @@ pub fn launch_plan(
         },
         stdout_level: g.stdout_level,
         stderr_level: g.stderr_level,
+        ready_line: g.ready.as_ref().is_some_and(|r| r.line.is_some()),
         signal_group: g.signal_group,
         nice: g.nice.as_ref().map(|n| c.i32(n, scope)),
         limits: c.limits(&g.limits, scope),
@@ -1212,6 +1216,12 @@ fn read_only_names(app: &App, g: &crate::model::Group) -> String {
 pub struct ReadyPlan {
     /// Shell command.
     pub command: Option<Rendered>,
+    /// TCP address to connect to (P-6d).
+    pub tcp: Option<Rendered>,
+    /// Path that must exist (P-6d).
+    pub file: Option<Rendered>,
+    /// Pattern an output line must match (P-6d).
+    pub line: Option<Rendered>,
     /// Exit status that means success.
     pub expect_exit: i32,
     /// Extra attempts.
@@ -1224,6 +1234,58 @@ pub struct ReadyPlan {
     pub notify: bool,
     /// Time allowed for it.
     pub notify_timeout: Duration,
+}
+
+/// The address a `ready.tcp` check connects to (P-6d): `port` means
+/// `127.0.0.1:port`; otherwise `host:port`, where the host is a name, an
+/// IPv4 address or a bracketed IPv6 address.
+///
+/// # Errors
+///
+/// What is wrong with it, for a validation error or the log.
+pub fn tcp_address(text: &str) -> Result<String, String> {
+    let port = |p: &str| match p.parse::<u16>() {
+        Ok(n) if n > 0 => Ok(n),
+        _ => Err(format!("`{p}` is not a port number (1 to 65535)")),
+    };
+    let text = text.trim();
+    if text.bytes().all(|b| b.is_ascii_digit()) && !text.is_empty() {
+        return port(text).map(|n| format!("127.0.0.1:{n}"));
+    }
+    let Some((host, p)) = text.rsplit_once(':') else {
+        return Err(format!("`{text}` is not `port` or `host:port`"));
+    };
+    if host.is_empty() || host.contains(char::is_whitespace) {
+        return Err(format!("`{text}` has no host before the port"));
+    }
+    if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
+        return Err(format!(
+            "`{text}`: write an IPv6 address in brackets, `[::1]:{p}`"
+        ));
+    }
+    port(p).map(|_| text.to_owned())
+}
+
+/// What is wrong with the rendered built-in ready checks of an instance
+/// (P-6d): the key, and why. Unknown (dry-run) values are not judged.
+#[must_use]
+pub fn ready_problem(ready: &ReadyPlan) -> Option<(&'static str, String)> {
+    if let Some(t) = ready.tcp.as_ref().filter(|t| !t.unknown) {
+        if let Err(e) = tcp_address(&t.text) {
+            return Some(("tcp", e));
+        }
+    }
+    if let Some(t) = ready.line.as_ref().filter(|t| !t.unknown) {
+        if let Err(e) = regex_lite::Regex::new(&t.text) {
+            return Some(("line", format!("not a regular expression: {e}")));
+        }
+    }
+    if let Some(t) = ready.file.as_ref().filter(|t| !t.unknown) {
+        if t.text.is_empty() {
+            return Some(("file", "the path is empty".to_owned()));
+        }
+    }
+    None
 }
 
 /// An action, rendered.
@@ -1376,6 +1438,9 @@ pub fn late_plan(c: &mut Collector<'_, '_>, scope: ScopeId) -> Option<LatePlan> 
     let plan = LatePlan {
         ready: g.ready.as_ref().map(|r| ReadyPlan {
             command: r.command.as_ref().map(|t| c.text(t, scope)),
+            tcp: r.tcp.as_ref().map(|t| c.text(t, scope)),
+            file: r.file.as_ref().map(|t| c.text(t, scope)),
+            line: r.line.as_ref().map(|t| c.text(t, scope)),
             expect_exit: c.i32(&r.expect_exit, scope),
             retries: c.u32(&r.retries, scope),
             interval: c.dur(&r.interval, scope),

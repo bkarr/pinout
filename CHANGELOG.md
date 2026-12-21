@@ -5,6 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **Built-in ready checks**: `[process.<name>.ready]` takes `tcp` (a port
+  or `host:port` accepting connections), `file` (a path existing) or
+  `line` (a regular expression that a line of the instance's output
+  matches) in place of `command`. A check has one of the four. `line`
+  needs the output read by pinout (`output = "log"` or a file), and sees
+  the lines written before the check starts.
+
 ## 0.2.0 (2026-12-20)
 
 `pinout mcp` is now a full Model Context Protocol server: agents that

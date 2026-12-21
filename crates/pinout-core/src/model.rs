@@ -546,6 +546,14 @@ pub struct Check {
 pub struct Ready {
     /// Shell command, if any.
     pub command: Option<Text>,
+    /// Built-in check: a TCP address that accepts connections, `port` or
+    /// `host:port` (P-6d).
+    pub tcp: Option<Text>,
+    /// Built-in check: a path that exists (P-6d).
+    pub file: Option<Text>,
+    /// Built-in check: a regular expression that a line of the
+    /// instance's output matches (P-6d).
+    pub line: Option<Text>,
     /// Exit status that means success.
     pub expect_exit: IntField,
     /// Extra attempts.

@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use pinout_core::event::SlotId;
 use pinout_core::model::LogLevel;
@@ -145,6 +145,92 @@ pub struct Source {
     dropped: AtomicU64,
     /// The slot and the output taps that may want its lines (I-4).
     tap: Option<(SlotId, Arc<OutputTaps>)>,
+    /// The ready check that waits for a line (P-6d).
+    ready_line: Option<Arc<ReadyLine>>,
+}
+
+/// Lines a [`ReadyLine`] keeps until its pattern is known.
+pub const READY_LINES: usize = 1000;
+
+/// The `ready.line` check of one launch (P-6d). Its pattern is rendered
+/// only once the process runs, so the lines are kept from the start, up
+/// to [`READY_LINES`], and looked at when the pattern comes; after that
+/// each line is matched as it is read, until one matches or the check
+/// ends.
+#[derive(Debug)]
+pub struct ReadyLine {
+    state: Mutex<LineState>,
+    found: tokio::sync::Notify,
+}
+
+#[derive(Debug)]
+enum LineState {
+    Keeping(Vec<String>),
+    Watching(regex_lite::Regex),
+    Matched(String),
+    Done,
+}
+
+impl Default for ReadyLine {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(LineState::Keeping(Vec::new())),
+            found: tokio::sync::Notify::new(),
+        }
+    }
+}
+
+impl ReadyLine {
+    fn state(&self) -> std::sync::MutexGuard<'_, LineState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One line of the instance's output.
+    pub(crate) fn offer(&self, line: &str) {
+        let mut state = self.state();
+        match &mut *state {
+            LineState::Keeping(lines) if lines.len() < READY_LINES => lines.push(line.to_owned()),
+            LineState::Watching(re) if re.is_match(line) => {
+                *state = LineState::Matched(line.to_owned());
+                self.found.notify_one();
+            }
+            _ => {}
+        }
+    }
+
+    /// Waits until a line matches `re`, among those kept and those still
+    /// to come, and returns it.
+    pub async fn wait_for(&self, re: regex_lite::Regex) -> String {
+        {
+            let mut state = self.state();
+            if let LineState::Keeping(lines) = &*state {
+                if let Some(l) = lines.iter().find(|l| re.is_match(l)) {
+                    let l = l.clone();
+                    *state = LineState::Done;
+                    return l;
+                }
+            }
+            if matches!(*state, LineState::Keeping(_)) {
+                *state = LineState::Watching(re);
+            }
+        }
+        loop {
+            {
+                let mut state = self.state();
+                if matches!(*state, LineState::Matched(_)) {
+                    if let LineState::Matched(l) = std::mem::replace(&mut *state, LineState::Done) {
+                        return l;
+                    }
+                }
+            }
+            self.found.notified().await;
+        }
+    }
+
+    /// Ends the check: nothing more is kept or matched.
+    pub fn stop(&self) {
+        *self.state() = LineState::Done;
+    }
 }
 
 /// One line on its way to an output tap's queue, as the fields of spec
@@ -268,6 +354,7 @@ impl Source {
             stderr_level,
             dropped: AtomicU64::new(0),
             tap: None,
+            ready_line: None,
         }
     }
 
@@ -275,6 +362,13 @@ impl Source {
     #[must_use]
     pub fn tapped(mut self, slot: SlotId, taps: Arc<OutputTaps>) -> Self {
         self.tap = Some((slot, taps));
+        self
+    }
+
+    /// The same source, whose lines a `ready.line` check sees (P-6d).
+    #[must_use]
+    pub fn watched(mut self, ready_line: Option<Arc<ReadyLine>>) -> Self {
+        self.ready_line = ready_line;
         self
     }
 
@@ -357,6 +451,9 @@ where
         // its way to the log (I-4).
         if let Some((slot, taps)) = &source.tap {
             taps.offer(*slot, &source.labels, stream, &text);
+        }
+        if let Some(r) = &source.ready_line {
+            r.offer(&text);
         }
         if *unreported > 0 {
             let summary = Output::Dropped {

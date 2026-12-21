@@ -529,8 +529,11 @@ retries     = 0                   # P2 (P-5b): extra attempts
 interval    = "2s"
 timeout     = "30s"
 
-[process.<name>.ready]            # P-6, MP-5
-command     = "..."                 # shell ready-check; optional if notify = true
+[process.<name>.ready]            # P-6, P-6d, MP-5
+command     = "..."                 # shell ready-check; or one of:
+# tcp       = "${port}"           #   a TCP port accepting, "port" or "host:port" (P-6d, P3)
+# file      = "run/up"            #   a path existing, from working_dir (P-6d, P3)
+# line      = 'listening on \d+'  #   an output line matching, a regex (P-6d, P3)
 expect_exit = 0
 retries     = 20
 interval    = "5s"
@@ -1249,6 +1252,24 @@ whatever has happened to the slot since; the core relies on it.
 - **Starting**, as soon as the process is launched:
   - with a `ready.command`: attempt 1 immediately, then up to `retries`
     more, `interval` apart, each with its `timeout` (P-6, P-6b);
+  - with a built-in check instead (P-6d, P3), the same attempts, where an
+    attempt passes when:
+    - `tcp`: a connection to the address succeeds within `timeout`. The
+      address is `port` (on 127.0.0.1) or `host:port`, with an IPv6 host
+      in brackets;
+    - `file`: the path exists; a relative path is from the group's
+      `working_dir`;
+  - with `line`: a line of the instance's stdout or stderr matches the
+    regular expression (the `regex-lite` syntax) within `timeout`, which
+    here is the whole wait; `retries` and `interval` do not apply. Lines
+    are kept from the launch until the check starts, up to 1000, so a line
+    written at once counts. It needs `output = "log"` or a file:
+    `"null"` and `"inherit"` leave pinout nothing to read
+    (`group::option`). The matching line is logged at debug;
+  - a ready check has exactly one of `command`, `tcp`, `file` and `line`.
+    Each is a template rendered per instance, like `command`. `pinout
+    check` reports an address or a pattern that cannot work, once per
+    group (`group::option`);
   - with `ready.notify` (managed): wait for the `ready` message within
     `notify_timeout` (MP-5). With both configured, both must succeed. The
     runtime's readiness task handles the command and the settle time; the
@@ -2752,7 +2773,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8), held commands (§8.8) and the MCP tools (§11.7) are built. |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8), held commands (§8.8), the MCP tools (§11.7) and the built-in ready checks (§7.3) are built. |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).

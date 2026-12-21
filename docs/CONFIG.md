@@ -517,15 +517,18 @@ interval = "1s"
 
 ## `[process.<name>.ready]`
 
-How an instance is known to be ready: a shell check, or on a managed group a `ready` message.
+How an instance is known to be ready: a shell check, a built-in check (a TCP port, a file, an output line), or on a managed group a `ready` message. A check has one of `command`, `tcp`, `file` and `line`; one is required unless `notify = true`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `command` | string | — | The shell ready-check. Required unless `notify = true`. (P-6) |
-| `expect_exit` | int* | `0` | The exit status that passes. Range: 0 to 255. |
-| `retries` | int* | `20` | Extra attempts. Range: 0 to 1000000. |
+| `command` | string | — | The shell ready-check. (P-6) |
+| `tcp` | string | — | Ready when a TCP connection to this address succeeds: `port` (on 127.0.0.1) or `host:port`, an IPv6 host in brackets. (P-6d) |
+| `file` | string | — | Ready when this path exists; relative to the group's `working_dir`. (P-6d) |
+| `line` | string | — | Ready when a line of the instance's output (stdout or stderr) matches this regular expression, within `timeout`. The lines written before the check starts count, up to 1000. Needs `output` to be `log` or a file. (P-6d) |
+| `expect_exit` | int* | `0` | The exit status that passes (`command`). Range: 0 to 255. |
+| `retries` | int* | `20` | Extra attempts (`command`, `tcp`, `file`). Range: 0 to 1000000. |
 | `interval` | dur* | `"5s"` | Time between attempts. |
-| `timeout` | dur* | `"30s"` | Time allowed per attempt. (P-6b) |
+| `timeout` | dur* | `"30s"` | Time allowed per attempt; for `line`, the whole wait. (P-6b) |
 | `notify` | bool | `false` | Managed groups only: wait for the instance's `ready` message. (MP-5) |
 | `notify_timeout` | dur* | `"60s"` | Time allowed for the `ready` message. (MP-5) |
 

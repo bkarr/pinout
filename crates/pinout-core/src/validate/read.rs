@@ -645,6 +645,9 @@ fn read_group(
     let ready = t.table("ready").map(|mut rt| {
         let r = Ready {
             command: rt.text("command"),
+            tcp: rt.text("tcp"),
+            file: rt.text("file"),
+            line: rt.text("line"),
             expect_exit: rt.int_or("expect_exit", 0, 0, 255),
             retries: rt.int_or("retries", 20, 0, 1_000_000),
             interval: rt.dur_or("interval", 5_000),
@@ -652,12 +655,27 @@ fn read_group(
             notify: rt.bool_or("notify", false),
             notify_timeout: rt.dur_or("notify_timeout", 60_000),
         };
-        if r.command.is_none() && !r.notify && !rt.has("command") {
-            cx.report(
+        let given: Vec<&str> = ["command", "tcp", "file", "line"]
+            .into_iter()
+            .filter(|k| rt.has(k))
+            .collect();
+        match given.as_slice() {
+            [] if !r.notify => cx.report(
                 "config::missing_key",
                 &rt.key_origin("command"),
-                "a ready check needs `command`, or `notify = true` on a managed group",
-            );
+                "a ready check needs one of `command`, `tcp`, `file` and `line`, or \
+                 `notify = true` on a managed group",
+            ),
+            [_, second, ..] => cx.report(
+                "group::option",
+                &rt.key_origin(second),
+                format!(
+                    "a ready check has one of `command`, `tcp`, `file` and `line`; this one \
+                     has `{}`",
+                    given.join("`, `")
+                ),
+            ),
+            _ => {}
         }
         rt.finish();
         r

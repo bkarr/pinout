@@ -390,6 +390,23 @@ interval = "1s"
 timeout  = "5s"                        # per attempt
 ```
 
+Three common checks are built in, so they need no shell or `nc`. Use
+one of them in place of `command`:
+
+```toml
+tcp  = "${port}"                     # a connection to 127.0.0.1:<port> succeeds
+tcp  = "db.internal:5432"            # or to host:port
+file = "run/server.${pinout.instance}.sock"   # the path exists (from working_dir)
+line = 'listening on .*:${port}$'    # a line of its output matches this regex
+```
+
+`tcp` and `file` are tried like a command: `retries` more times,
+`interval` apart, `timeout` each. `line` waits once, for `timeout` in all,
+and sees stdout and stderr. A line the server writes at once still counts,
+even if it comes before the check starts. pinout has to read the output
+for `line`, so it can't be used with `output = "null"` or `"inherit"`.
+`pinout check` catches a malformed address or pattern.
+
 A `pre_check` runs before every launch. It is often used to make sure a
 port is free:
 

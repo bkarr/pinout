@@ -5,10 +5,11 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use pinout_core::plan::{CheckPlan, ReadyPlan};
+use pinout_core::plan::{CheckPlan, ReadyPlan, tcp_address};
 
 use super::shell::{self, CAPTURE_LIMIT, ShellResult, ShellSpec};
 use crate::observe::log::InstanceLogger;
+use crate::observe::output::ReadyLine;
 use crate::os::pidfd::{ExitStatus, Process};
 use crate::os::spawn::Env;
 
@@ -121,41 +122,70 @@ fn evidence(r: &ShellResult) -> String {
     out
 }
 
+/// What one attempt of a check does.
+#[derive(Debug, Clone)]
+enum Probe<'a> {
+    /// A shell command that must exit with `expect`.
+    Shell { command: &'a str, expect: i32 },
+    /// A TCP address that must accept a connection (P-6d).
+    Tcp(String),
+    /// A path that must exist (P-6d).
+    File(PathBuf),
+}
+
 async fn attempt(
-    command: &str,
-    expect: i32,
+    probe: &Probe<'_>,
     timeout: Duration,
     ctx: &ShellContext,
 ) -> Result<(), (CheckFailure, String)> {
-    match shell::run(&ctx.spec(command, timeout)).await {
-        Ok(r) if r.exited_with(expect) => Ok(()),
-        Ok(r) => {
-            let failure = match r.end {
-                shell::ShellEnd::Exited(st) => CheckFailure::Status(st),
-                shell::ShellEnd::TimedOut => CheckFailure::TimedOut,
-            };
-            Err((failure, evidence(&r)))
+    match probe {
+        Probe::Shell { command, expect } => match shell::run(&ctx.spec(command, timeout)).await {
+            Ok(r) if r.exited_with(*expect) => Ok(()),
+            Ok(r) => {
+                let failure = match r.end {
+                    shell::ShellEnd::Exited(st) => CheckFailure::Status(st),
+                    shell::ShellEnd::TimedOut => CheckFailure::TimedOut,
+                };
+                Err((failure, evidence(&r)))
+            }
+            Err(e) => Err((CheckFailure::Error(e.to_string()), String::new())),
+        },
+        Probe::Tcp(address) => {
+            match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(address.as_str()))
+                .await
+            {
+                Ok(Ok(_)) => Ok(()),
+                Ok(Err(e)) => Err((
+                    CheckFailure::Error(format!("{address}: {e}")),
+                    String::new(),
+                )),
+                Err(_) => Err((CheckFailure::TimedOut, String::new())),
+            }
         }
-        Err(e) => Err((CheckFailure::Error(e.to_string()), String::new())),
+        Probe::File(path) => match std::fs::metadata(path) {
+            Ok(_) => Ok(()),
+            Err(e) => Err((
+                CheckFailure::Error(format!("{}: {e}", path.display())),
+                String::new(),
+            )),
+        },
     }
 }
 
 /// One check: what both plan types have in common.
 struct Check<'a> {
     what: &'a str,
-    command: &'a str,
-    expect: i32,
+    probe: Probe<'a>,
     retries: u32,
     interval: Duration,
     timeout: Duration,
 }
 
-/// Runs a check command up to `1 + retries` times, `interval` apart.
+/// Runs a check up to `1 + retries` times, `interval` apart.
 async fn attempts(check: Check<'_>, ctx: &ShellContext, log: &InstanceLogger) -> CheckOutcome {
     let Check {
         what,
-        command,
-        expect,
+        probe,
         retries,
         interval,
         timeout,
@@ -164,7 +194,7 @@ async fn attempts(check: Check<'_>, ctx: &ShellContext, log: &InstanceLogger) ->
     let mut n = 0u32;
     loop {
         n = n.saturating_add(1);
-        match attempt(command, expect, timeout, ctx).await {
+        match attempt(&probe, timeout, ctx).await {
             Ok(()) => return CheckOutcome::Passed { attempts: n },
             Err((last, output)) => {
                 let fields: &[(&str, &dyn std::fmt::Display)] = if output.is_empty() {
@@ -197,8 +227,10 @@ async fn attempts(check: Check<'_>, ctx: &ShellContext, log: &InstanceLogger) ->
 pub async fn pre_check(plan: &CheckPlan, ctx: &ShellContext, log: &InstanceLogger) -> CheckOutcome {
     let check = Check {
         what: "pre-check",
-        command: &plan.command.text,
-        expect: plan.expect_exit,
+        probe: Probe::Shell {
+            command: &plan.command.text,
+            expect: plan.expect_exit,
+        },
         retries: plan.retries,
         interval: plan.interval,
         timeout: plan.timeout,
@@ -206,13 +238,21 @@ pub async fn pre_check(plan: &CheckPlan, ctx: &ShellContext, log: &InstanceLogge
     attempts(check, ctx, log).await
 }
 
-/// Runs the ready check of a freshly launched instance (P-6): the first
-/// attempt at once, then up to `retries` more, `interval` apart, each with
-/// its own `timeout` (P-6b).
+/// True if the plan has a check to run: a command or a built-in check.
+#[must_use]
+pub fn has_check(plan: &ReadyPlan) -> bool {
+    plan.command.is_some() || plan.tcp.is_some() || plan.file.is_some() || plan.line.is_some()
+}
+
+/// Runs the ready check of a freshly launched instance (P-6, P-6d): a
+/// command, a TCP connection or a file, the first attempt at once, then
+/// up to `retries` more, `interval` apart, each with its own `timeout`
+/// (P-6b). An output line is waited for once, for `timeout` in all, among
+/// the lines `lines` has kept and those still to come.
 ///
 /// If the process exits at any point, the check is abandoned at once (the
 /// running attempt is killed) and [`ReadyOutcome::Exited`] is returned
-/// (P-6a). A plan without a command is ready at once: `notify` is the
+/// (P-6a). A plan without a check is ready at once: `notify` is the
 /// managed channel's business.
 ///
 /// # Errors
@@ -223,8 +263,31 @@ pub async fn ready_check(
     ctx: &ShellContext,
     process: &Process,
     log: &InstanceLogger,
+    lines: Option<&ReadyLine>,
 ) -> io::Result<ReadyOutcome> {
-    let Some(command) = &plan.command else {
+    let failed = |why: String| ReadyOutcome::Failed {
+        attempts: 1,
+        last: CheckFailure::Error(why),
+    };
+    let probe = if let Some(command) = &plan.command {
+        Probe::Shell {
+            command: &command.text,
+            expect: plan.expect_exit,
+        }
+    } else if let Some(tcp) = &plan.tcp {
+        match tcp_address(&tcp.text) {
+            Ok(a) => Probe::Tcp(a),
+            Err(e) => return Ok(failed(e)),
+        }
+    } else if let Some(file) = &plan.file {
+        let path = PathBuf::from(&file.text);
+        Probe::File(match &ctx.cwd {
+            Some(cwd) if path.is_relative() => cwd.join(path),
+            _ => path,
+        })
+    } else if let Some(pattern) = &plan.line {
+        return line_check(plan, &pattern.text, process, log, lines).await;
+    } else {
         return Ok(match process.exit_status() {
             Some(st) => ReadyOutcome::Exited(st),
             None => ReadyOutcome::Ready { attempts: 0 },
@@ -233,8 +296,7 @@ pub async fn ready_check(
     let check = attempts(
         Check {
             what: "ready check",
-            command: &command.text,
-            expect: plan.expect_exit,
+            probe,
             retries: plan.retries,
             interval: plan.interval,
             timeout: plan.timeout,
@@ -252,6 +314,58 @@ pub async fn ready_check(
     }
 }
 
+/// `ready.line` (P-6d): a line of the output matches, within `timeout`.
+async fn line_check(
+    plan: &ReadyPlan,
+    pattern: &str,
+    process: &Process,
+    log: &InstanceLogger,
+    lines: Option<&ReadyLine>,
+) -> io::Result<ReadyOutcome> {
+    let failed = |why: String| ReadyOutcome::Failed {
+        attempts: 1,
+        last: CheckFailure::Error(why),
+    };
+    let Some(lines) = lines else {
+        return Ok(failed("pinout reads no output of this instance".to_owned()));
+    };
+    let re = match regex_lite::Regex::new(pattern) {
+        Ok(re) => re,
+        Err(e) => {
+            lines.stop();
+            return Ok(failed(format!(
+                "`{pattern}` is not a regular expression: {e}"
+            )));
+        }
+    };
+    let outcome = tokio::select! {
+        biased;
+        status = process.wait() => ReadyOutcome::Exited(status?),
+        line = tokio::time::timeout(plan.timeout, lines.wait_for(re)) => match line {
+            Ok(line) => {
+                log.log(
+                    pinout_core::model::LogLevel::Debug,
+                    "ready check passed",
+                    &[("line", &line)],
+                );
+                ReadyOutcome::Ready { attempts: 1 }
+            }
+            Err(_) => {
+                let timeout = pinout_core::units::print_duration(plan.timeout);
+                let why = format!("no line matched `{pattern}` within {timeout}");
+                log.log(
+                    pinout_core::model::LogLevel::Warning,
+                    &format!("ready check failed: {why}"),
+                    &[],
+                );
+                failed(why)
+            }
+        },
+    };
+    lines.stop();
+    Ok(outcome)
+}
+
 /// For an instance with no ready check: it is ready once it has stayed
 /// alive for `settle` (P-6c).
 ///
@@ -266,7 +380,7 @@ pub async fn settle(settle: Duration, process: &Process) -> io::Result<ReadyOutc
 }
 
 /// Readiness of a freshly launched instance by whatever its plan says: the
-/// ready check if it has a command, otherwise the settle time.
+/// ready check if it has one, otherwise the settle time.
 ///
 /// # Errors
 ///
@@ -277,9 +391,10 @@ pub async fn readiness(
     ctx: &ShellContext,
     process: &Process,
     log: &InstanceLogger,
+    lines: Option<&ReadyLine>,
 ) -> io::Result<ReadyOutcome> {
     match ready {
-        Some(plan) if plan.command.is_some() => ready_check(plan, ctx, process, log).await,
+        Some(plan) if has_check(plan) => ready_check(plan, ctx, process, log, lines).await,
         Some(plan) if plan.notify => Ok(match process.exit_status() {
             Some(st) => ReadyOutcome::Exited(st),
             None => ReadyOutcome::Ready { attempts: 0 },
@@ -322,6 +437,9 @@ mod tests {
     fn ready(command: &str, retries: u32, timeout: Duration) -> ReadyPlan {
         ReadyPlan {
             command: Some(Rendered::plain(command)),
+            tcp: None,
+            file: None,
+            line: None,
             expect_exit: 0,
             retries,
             interval: 5 * MS,
@@ -441,7 +559,7 @@ mod tests {
         ]);
         let (log, _) = logger();
         let plan = ready(&format!("test -e {}", flag.display()), 10_000, TIMEOUT);
-        let out = ready_check(&plan, &ShellContext::default(), &p, &log)
+        let out = ready_check(&plan, &ShellContext::default(), &p, &log, None)
             .await
             .unwrap();
         let ReadyOutcome::Ready { attempts } = out else {
@@ -464,6 +582,7 @@ mod tests {
             &ShellContext::default(),
             &p,
             &log,
+            None,
         )
         .await
         .unwrap();
@@ -492,7 +611,7 @@ mod tests {
         // makes all three attempts, and each is killed in turn.
         let started = Instant::now();
         let plan = ready("echo x >> tries; exec sleep 600", 2, 150 * MS);
-        let out = ready_check(&plan, &ctx, &p, &log).await.unwrap();
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
         assert_eq!(
             out,
             ReadyOutcome::Failed {
@@ -513,7 +632,7 @@ mod tests {
         // A slow first attempt does not use up the time of the second.
         std::fs::remove_file(dir.path().join("tries")).unwrap();
         let cmd = "echo x >> tries; test $(wc -l < tries) -ge 2 || exec sleep 600";
-        let out = ready_check(&ready(cmd, 2, 150 * MS), &ctx, &p, &log)
+        let out = ready_check(&ready(cmd, 2, 150 * MS), &ctx, &p, &log, None)
             .await
             .unwrap();
         assert_eq!(out, ReadyOutcome::Ready { attempts: 2 });
@@ -539,6 +658,7 @@ mod tests {
             &ShellContext::default(),
             &p,
             &log,
+            None,
         )
         .await
         .unwrap();
@@ -571,14 +691,178 @@ mod tests {
         let (log, _) = logger();
         let ctx = ShellContext::default();
         let p = testproc(&["--hang"]);
-        let out = readiness(Some(&ready("true", 0, TIMEOUT)), TIMEOUT, &ctx, &p, &log)
+        let out = readiness(
+            Some(&ready("true", 0, TIMEOUT)),
+            TIMEOUT,
+            &ctx,
+            &p,
+            &log,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(out, ReadyOutcome::Ready { attempts: 1 });
+        let out = readiness(None, 20 * MS, &ctx, &p, &log, None)
+            .await
+            .unwrap();
+        assert_eq!(out, ReadyOutcome::Ready { attempts: 0 });
+        kill(&p).await;
+        let out = readiness(None, TIMEOUT, &ctx, &p, &log, None)
+            .await
+            .unwrap();
+        assert!(matches!(out, ReadyOutcome::Exited(_)));
+    }
+
+    /// A plan with a built-in check in place of the command.
+    fn builtin(set: impl FnOnce(&mut ReadyPlan), retries: u32, timeout: Duration) -> ReadyPlan {
+        let mut plan = ready("unused", retries, timeout);
+        plan.command = None;
+        set(&mut plan);
+        plan
+    }
+
+    /// verifies: P-6d; spec: §7.3
+    #[tokio::test]
+    async fn a_tcp_check_waits_for_the_port_to_accept() {
+        let (log, mem) = logger();
+        let ctx = ShellContext::default();
+        let p = testproc(&["--hang"]);
+        // A port that is free now, and listened on a little later.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let listener = tokio::spawn(async move {
+            tokio::time::sleep(100 * MS).await;
+            let l = tokio::net::TcpListener::bind(("127.0.0.1", port))
+                .await
+                .unwrap();
+            let _ = l.accept().await;
+        });
+        let plan = builtin(
+            |r| r.tcp = Some(Rendered::plain(port.to_string())),
+            10_000,
+            TIMEOUT,
+        );
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
+        let ReadyOutcome::Ready { attempts } = out else {
+            panic!("{out:?}");
+        };
+        assert!(attempts > 1, "the first attempt is refused");
+        listener.await.unwrap();
+
+        // Nothing listens: each attempt fails, and says why.
+        let plan = builtin(
+            |r| r.tcp = Some(Rendered::plain(format!("localhost:{port}"))),
+            1,
+            TIMEOUT,
+        );
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
+        assert!(
+            matches!(&out, ReadyOutcome::Failed { attempts: 2, last: CheckFailure::Error(e) } if e.contains(&format!("localhost:{port}"))),
+            "{out:?}"
+        );
+        assert!(mem.contains("ready check failed: localhost:"));
+
+        // An address that is not one fails at once.
+        let plan = builtin(|r| r.tcp = Some(Rendered::plain("no-port")), 5, TIMEOUT);
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
+        assert!(
+            matches!(out, ReadyOutcome::Failed { attempts: 1, .. }),
+            "{out:?}"
+        );
+        kill(&p).await;
+    }
+
+    /// verifies: P-6d; spec: §7.3
+    #[tokio::test]
+    async fn a_file_check_waits_for_the_file_in_the_working_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, _) = logger();
+        let ctx = ShellContext {
+            cwd: Some(dir.path().to_owned()),
+            ..ShellContext::default()
+        };
+        let p = testproc(&["--hang"]);
+        let path = dir.path().join("up");
+        let maker = tokio::spawn(async move {
+            tokio::time::sleep(100 * MS).await;
+            std::fs::write(path, "").unwrap();
+        });
+        let plan = builtin(|r| r.file = Some(Rendered::plain("up")), 10_000, TIMEOUT);
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
+        let ReadyOutcome::Ready { attempts } = out else {
+            panic!("{out:?}");
+        };
+        assert!(attempts > 1, "the first attempt finds no file");
+        maker.await.unwrap();
+
+        let plan = builtin(|r| r.file = Some(Rendered::plain("never")), 0, TIMEOUT);
+        let out = ready_check(&plan, &ctx, &p, &log, None).await.unwrap();
+        assert!(
+            matches!(&out, ReadyOutcome::Failed { attempts: 1, last: CheckFailure::Error(e) } if e.contains("never")),
+            "{out:?}"
+        );
+        kill(&p).await;
+    }
+
+    /// verifies: P-6d, P-6a; spec: §7.3
+    #[tokio::test]
+    async fn a_line_check_sees_lines_from_before_and_after_it_starts() {
+        let (log, mem) = logger();
+        let ctx = ShellContext::default();
+        let p = testproc(&["--hang"]);
+        let plan = builtin(
+            |r| r.line = Some(Rendered::plain(r"listening on \d+$")),
+            0,
+            TIMEOUT,
+        );
+
+        // Written before the pattern was known.
+        let lines = ReadyLine::default();
+        lines.offer("starting");
+        lines.offer("listening on 8080");
+        let out = ready_check(&plan, &ctx, &p, &log, Some(&lines))
             .await
             .unwrap();
         assert_eq!(out, ReadyOutcome::Ready { attempts: 1 });
-        let out = readiness(None, 20 * MS, &ctx, &p, &log).await.unwrap();
-        assert_eq!(out, ReadyOutcome::Ready { attempts: 0 });
+        assert!(mem.contains("ready check passed (line=listening on 8080)"));
+
+        // Written while the check waits.
+        let lines = std::sync::Arc::new(ReadyLine::default());
+        let writer = std::sync::Arc::clone(&lines);
+        let w = tokio::spawn(async move {
+            tokio::time::sleep(50 * MS).await;
+            writer.offer("listening on port");
+            tokio::time::sleep(50 * MS).await;
+            writer.offer("listening on 9090");
+        });
+        let out = ready_check(&plan, &ctx, &p, &log, Some(&lines))
+            .await
+            .unwrap();
+        assert_eq!(out, ReadyOutcome::Ready { attempts: 1 });
+        w.await.unwrap();
+
+        // No matching line within `timeout`.
+        let mut short = plan.clone();
+        short.timeout = 100 * MS;
+        let lines = ReadyLine::default();
+        lines.offer("listening soon");
+        let out = ready_check(&short, &ctx, &p, &log, Some(&lines))
+            .await
+            .unwrap();
+        assert!(
+            matches!(&out, ReadyOutcome::Failed { attempts: 1, last: CheckFailure::Error(e) } if e.starts_with("no line matched")),
+            "{out:?}"
+        );
         kill(&p).await;
-        let out = readiness(None, TIMEOUT, &ctx, &p, &log).await.unwrap();
-        assert!(matches!(out, ReadyOutcome::Exited(_)));
+
+        // The process exits first.
+        let p = testproc(&["--exit-code", "7"]);
+        let out = ready_check(&plan, &ctx, &p, &log, Some(&ReadyLine::default()))
+            .await
+            .unwrap();
+        assert_eq!(out, ReadyOutcome::Exited(ExitStatus::Exited(7)));
     }
 }
