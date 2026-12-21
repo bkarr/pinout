@@ -568,31 +568,32 @@ fn it_24_an_unanswered_set_times_out_and_reverts() {
 /// verifies: MP-8; spec: §10.4
 ///
 /// IT-24: an instance that stops answering `ping` is taken for hung and
-/// restarted, as if `restart` had been asked for it.
+/// restarted, as if `restart` had been asked for it. The timeout leaves a
+/// loaded runner time to answer the pings before the hang: with 300 ms, a
+/// helper that stalled in its handshake was restarted before its first
+/// `pong`.
 #[test]
 fn it_24_a_hung_instance_is_restarted() {
     let mut run = managed(
         "mlive",
         "--pong-count 3",
-        "[process.m.liveness]\ninterval = \"100ms\"\ntimeout = \"300ms\"",
+        "[process.m.liveness]\ninterval = \"200ms\"\ntimeout = \"2s\"",
     );
     run.wait_running();
     let first = run.pid_of(0, "m", 0);
+    let pongs = |run: &Run| {
+        mlog(run)
+            .iter()
+            .filter(|l| l.starts_with("> pong "))
+            .count()
+    };
+    wait_until("three pongs from the first process", || pongs(&run) >= 3);
     let (at, _) = run.wait_for("the hang", |r| {
-        is_inst(r, "m", 0) && msg(r).contains("liveness: no `pong` within 300ms: restarting")
+        is_inst(r, "m", 0) && msg(r).contains("liveness: no `pong` within 2s: restarting")
     });
     let second = run.pid_of(at, "m", 0);
     assert_ne!(first, second);
     wait_until("the first process to be gone", || !alive(first));
-    assert!(
-        mlog(&run)
-            .iter()
-            .filter(|l| l.starts_with("> pong "))
-            .count()
-            >= 3,
-        "{:?}",
-        mlog(&run)
-    );
     run.shutdown(0);
 }
 
