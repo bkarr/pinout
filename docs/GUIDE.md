@@ -48,7 +48,7 @@ Build pinout and the test helper the examples use:
 ```sh
 cargo build --release
 bin=$PWD/target/release
-$bin/pinout --version          # pinout 0.1.0 (libshr 0.20.1)
+$bin/pinout --version          # pinout 0.2.0 (libshr 0.20.1)
 ```
 
 `pinout-testproc` is a small program that the tests and examples use to
@@ -128,7 +128,7 @@ pinout logs to stderr by default. Each stage starts only once the stage
 before it is ready:
 
 ```
-INFO  pinout 0.1.0 starting application quotes (pid 48121)
+INFO  pinout 0.2.0 starting application quotes (pid 48121)
 INFO  store/writer#0[48129] started
 INFO  store/auditor#0[48130] started
 INFO  store/writer#0[48129] ready

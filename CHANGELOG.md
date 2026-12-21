@@ -5,6 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.2.0 (2026-12-20)
+
+`pinout mcp` is now a full Model Context Protocol server: agents that
+speak MCP can read and write the application's maps, look at its status,
+metrics and output, and send it control commands, within the access the
+configuration gives them.
+
 - **MCP map tools**: `pinout mcp <target>` is a Model Context Protocol
   server on stdio (it answered "not implemented yet"). Its tools read and
   write the application's maps: `map_get`, `map_scan`, `map_add`,

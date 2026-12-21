@@ -246,7 +246,7 @@ tests, and traces drawn from the models are replayed against it.
 | M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, and the MCP server |
 
 Every P1 and P2 requirement has a tagged test, and the gate passes in CI
-on x86_64 and aarch64. The first release is 0.1.0. [docs/PLAN.md](docs/PLAN.md) has the status
+on x86_64 and aarch64. The latest release is 0.2.0. [docs/PLAN.md](docs/PLAN.md) has the status
 of every work package and, in its §16, what is still open.
 
 ## License

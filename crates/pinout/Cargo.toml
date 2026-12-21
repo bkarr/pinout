@@ -12,8 +12,8 @@ default = ["p2"]
 p2 = []
 
 [dependencies]
-pinout-core = { path = "../pinout-core", version = "0.1.0" }
-shr = { path = "../shr", version = "0.1.0" }
+pinout-core = { path = "../pinout-core", version = "0.2.0" }
+shr = { path = "../shr", version = "0.2.0" }
 clap = { version = "4", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
@@ -27,7 +27,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std", "tz-sys
 insta = "1"
 jsonschema = { version = "0.66", default-features = false }
 tempfile = "3"
-shr = { path = "../shr", version = "0.1.0", features = ["testing"] }
+shr = { path = "../shr", version = "0.2.0", features = ["testing"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [lints]

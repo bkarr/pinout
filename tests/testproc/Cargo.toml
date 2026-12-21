@@ -15,10 +15,10 @@ path = "src/main.rs"
 [dependencies]
 libc = "0.2"
 # For the flags that use a queue.
-shr = { path = "../../crates/shr", version = "0.1.0" }
+shr = { path = "../../crates/shr", version = "0.2.0" }
 
 [dev-dependencies]
-shr = { path = "../../crates/shr", version = "0.1.0", features = ["testing"] }
+shr = { path = "../../crates/shr", version = "0.2.0", features = ["testing"] }
 tempfile = "3"
 
 # Test and build tooling, not shipped: it does not take the workspace
