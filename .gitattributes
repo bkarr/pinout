@@ -1,0 +1,3 @@
+# The Quint models start with an Emacs modeline for Bluespec highlighting,
+# which GitHub would otherwise count as Bluespec.
+spec/*.qnt linguist-detectable=false
