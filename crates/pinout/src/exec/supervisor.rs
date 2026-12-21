@@ -394,6 +394,7 @@ impl Executor {
                                     run_shell: false,
                                     check_owned: false,
                                 },
+                                overlay: None,
                             },
                             &host,
                         ),

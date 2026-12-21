@@ -3,6 +3,7 @@
 //! all (CFG-2a).
 
 mod check;
+mod overlay;
 mod read;
 mod vars;
 
@@ -40,6 +41,17 @@ pub struct Input<'a> {
     pub cli_vars: &'a [String],
     /// What the run may do.
     pub options: Options,
+    /// An overlay merged into the config (spec §9 step 6).
+    pub overlay: Option<OverlayInput<'a>>,
+}
+
+/// An overlay file: its name, for diagnostics, and its text.
+#[derive(Debug, Clone, Copy)]
+pub struct OverlayInput<'a> {
+    /// Name of the overlay file.
+    pub name: &'a str,
+    /// Its text.
+    pub text: &'a str,
 }
 
 /// One group as rendered by the dry run.
@@ -77,6 +89,8 @@ pub struct Outcome {
     pub sources: Sources,
     /// The dry-run rendering, if validation got that far.
     pub resolved: Option<Resolved>,
+    /// The groups the overlay names, in its order (empty without one).
+    pub overlay_groups: Vec<String>,
 }
 
 /// Validates a config (spec §14.3). Nothing is created or started; the
@@ -105,15 +119,43 @@ pub fn validate(input: &Input<'_>, host: &dyn Host) -> Outcome {
                 diags: diags.into_inner(),
                 sources,
                 resolved: None,
+                overlay_groups: Vec::new(),
             };
         }
     };
+    let mut root = root;
+    let mut overlay_groups = Vec::new();
+    if let Some(o) = input.overlay {
+        let ocx = Cx {
+            file: sources.add(o.name, o.text),
+            diags: &diags,
+        };
+        match parse_toml(o.text) {
+            Ok(tree) => overlay_groups = overlay::merge(&ocx, &mut root, tree),
+            Err(e) => {
+                let at = Origin {
+                    file: ocx.file,
+                    span: e.span,
+                    path: Arc::from(""),
+                };
+                ocx.report("toml::syntax", &at, e.message.replace('\n', "; "));
+                return Outcome {
+                    app: None,
+                    diags: diags.into_inner(),
+                    sources,
+                    resolved: None,
+                    overlay_groups,
+                };
+            }
+        }
+    }
     let Some(draft) = read::read_config(&cx, &root) else {
         return Outcome {
             app: None,
             diags: diags.into_inner(),
             sources,
             resolved: None,
+            overlay_groups,
         };
     };
     let mut app = draft.app;
@@ -184,5 +226,6 @@ pub fn validate(input: &Input<'_>, host: &dyn Host) -> Outcome {
         diags,
         sources,
         resolved: Some(resolved),
+        overlay_groups,
     }
 }

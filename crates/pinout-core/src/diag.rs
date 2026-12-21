@@ -334,6 +334,10 @@ pub const CODES: &[CodeInfo] = &[
     e("varfile::missing", "a variable file that cannot be read"),
     e("varfile::syntax", "a variable file that cannot be parsed"),
     e(
+        "overlay::table",
+        "an overlay table or key that an overlay may not have",
+    ),
+    e(
         "varfile::path",
         "a variable file path that refers to [vars]",
     ),

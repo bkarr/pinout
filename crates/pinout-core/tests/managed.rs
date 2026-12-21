@@ -219,6 +219,7 @@ fn a_setting_of_another_type_is_refused() {
             config_text: &cfg,
             cli_vars: &[],
             options: pinout_core::validate::Options::default(),
+            overlay: None,
         },
         &host,
     );

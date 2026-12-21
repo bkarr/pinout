@@ -11,6 +11,11 @@ here from the first usable version on.
   matches) in place of `command`. A check has one of the four. `line`
   needs the output read by pinout (`output = "log"` or a file), and sees
   the lines written before the check starts.
+- **`pinout check --overlay <file>`** validates the config with an
+  overlay merged in: a second TOML file that redefines some groups, adds
+  tool groups, variables and objects (SPECIFICATION §9 step 6). What an
+  overlay may not change is reported as `overlay::table`, and every error
+  at its place in the overlay. Applying one with `reload` comes next.
 - **Fixed: a running instance taken for a dead one.** When the system's
   wall clock was stepped, as a virtual machine's clock is every few
   seconds, `ctl`, `status`, `describe`, `map` and `list` could say that a

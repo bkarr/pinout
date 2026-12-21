@@ -442,6 +442,7 @@ impl Replay {
                             config_text: &text,
                             cli_vars: &[],
                             options: Options::default(),
+                            overlay: None,
                         },
                         &self.host,
                     );

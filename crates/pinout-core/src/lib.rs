@@ -45,4 +45,4 @@ pub mod vars;
 
 pub use app::{AppState, Core, Internal};
 pub use event::{Effect, Event, SlotId, SlotRef, Time};
-pub use validate::{Input, Options, Outcome, validate};
+pub use validate::{Input, Options, Outcome, OverlayInput, validate};

@@ -244,6 +244,10 @@ pub struct CheckArgs {
     /// Treat warnings as errors.
     #[arg(long)]
     pub strict: bool,
+    /// Check the config with this overlay merged in, as `reload
+    /// overlay=<file>` would apply it.
+    #[arg(long, value_name = "FILE")]
+    pub overlay: Option<String>,
 }
 
 /// `pinout ctl`.

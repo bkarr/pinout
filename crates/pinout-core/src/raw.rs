@@ -20,6 +20,9 @@ use crate::vars::value::Value;
 pub struct Node {
     /// Where it is in the file.
     pub span: Span,
+    /// The file it is in, when that is not the file being read: a value an
+    /// overlay merged into the config (spec §9 step 6).
+    pub file: Option<FileId>,
     /// What it is.
     pub kind: NodeKind,
 }
@@ -132,7 +135,11 @@ fn conv_value(v: &TValue, fallback: Span) -> Node {
                 .collect(),
         ),
     };
-    Node { span, kind }
+    Node {
+        span,
+        file: None,
+        kind,
+    }
 }
 
 fn conv_table(t: &toml_edit::Table, fallback: Span) -> Node {
@@ -150,6 +157,7 @@ fn conv_table(t: &toml_edit::Table, fallback: Span) -> Node {
     }
     Node {
         span,
+        file: None,
         kind: NodeKind::Table(entries),
     }
 }
@@ -161,6 +169,7 @@ fn conv_item(item: &Item, fallback: Span) -> Option<Node> {
         Item::Table(t) => Some(conv_table(t, fallback)),
         Item::ArrayOfTables(a) => Some(Node {
             span: span_of(a.span(), fallback),
+            file: None,
             kind: NodeKind::Array(a.iter().map(|t| conv_table(t, fallback)).collect()),
         }),
     }
@@ -220,7 +229,7 @@ impl<'n, 'c, 'd> Val<'n, 'c, 'd> {
             cx,
             node,
             at: Origin {
-                file: cx.file,
+                file: node.file.unwrap_or(cx.file),
                 span: Some(node.span),
                 path: Arc::from(path),
             },
@@ -543,16 +552,23 @@ impl<'n, 'c, 'd> TableR<'n, 'c, 'd> {
     /// The origin of a key of this table, present or not.
     #[must_use]
     pub fn key_origin(&self, key: &str) -> Origin {
-        let span = self
+        let (file, span) = self
             .entries
             .iter()
             .find(|e| e.key == key)
-            .map_or(self.at.span, |e| Some(e.node.span));
+            .map_or((self.at.file, self.at.span), |e| {
+                (self.file_of(e), Some(e.node.span))
+            });
         Origin {
-            file: self.cx.file,
+            file,
             span,
             path: Arc::from(self.child_path(key)),
         }
+    }
+
+    /// The file an entry is in: its key is where its value is.
+    fn file_of(&self, e: &Entry) -> FileId {
+        e.node.file.unwrap_or(self.cx.file)
     }
 
     /// True if the key is present.
@@ -595,7 +611,7 @@ impl<'n, 'c, 'd> TableR<'n, 'c, 'd> {
             .map(|e| {
                 let path = self.child_path(&e.key);
                 let key_at = Origin {
-                    file: self.cx.file,
+                    file: self.file_of(e),
                     span: Some(e.key_span),
                     path: Arc::from(path.as_str()),
                 };
@@ -614,7 +630,7 @@ impl<'n, 'c, 'd> TableR<'n, 'c, 'd> {
         for (e, used) in self.entries.iter().zip(&self.used) {
             if !used {
                 let at = Origin {
-                    file: self.cx.file,
+                    file: self.file_of(e),
                     span: Some(e.key_span),
                     path: Arc::from(self.child_path(&e.key)),
                 };

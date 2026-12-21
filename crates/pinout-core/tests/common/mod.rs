@@ -69,6 +69,25 @@ pub fn check_with(config: &str, vars: &[&str], host: &FakeHost, options: Options
             config_text: config,
             cli_vars: &vars,
             options,
+            overlay: None,
+        },
+        host,
+    )
+}
+
+/// Validates a config with an overlay (`overlay.toml`).
+pub fn check_overlay(config: &str, overlay: &str, vars: &[&str], host: &FakeHost) -> Outcome {
+    let vars: Vec<String> = vars.iter().map(|s| (*s).to_owned()).collect();
+    validate(
+        &Input {
+            config_name: "app.toml",
+            config_text: config,
+            cli_vars: &vars,
+            options: Options::default(),
+            overlay: Some(pinout_core::OverlayInput {
+                name: "overlay.toml",
+                text: overlay,
+            }),
         },
         host,
     )

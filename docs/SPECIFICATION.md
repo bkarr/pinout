@@ -1651,7 +1651,8 @@ commands held for an operator:
      and deletes the surplus slots in its scale step. In between, the
      backoff timer of such a slot may fire. The slot is then deleted, not
      launched (`spec/reload.qnt`, `backoffFire`).
-6. **Overlays** (C-7f, P3; not built). An overlay is a second TOML file
+6. **Overlays** (C-7f, P3; reading and `pinout check --overlay` are
+   built, the reload commands are not yet). An overlay is a second TOML file
    that redefines some groups for a while (a debug build, more logging,
    an extra tracing tool) without editing the config. The running
    configuration is then **the config as if the overlay were edited into
@@ -1674,7 +1675,9 @@ commands held for an operator:
        by key. A nested table (`ready`, `restart_seq`, `liveness`,
        `control`, `env`, …) is merged the same way; any other value,
        arrays and arrays of tables (`on_ready`, `stop`) included, replaces
-       the config's. A key can be replaced but not removed. `tool` cannot
+       the config's. The definitions in a group's `vars` are replaced
+       whole, as those of `[vars]` are: a `{ shell = … }` and a `{ file =
+       … }` never mix. A key can be replaced but not removed. `tool` cannot
        be changed, since an overlay cannot change stages.
      - `[process.<name>]` for a group the config does not have: a whole
        new group, which must be a tool group (`tool = true`).
@@ -1689,8 +1692,9 @@ commands held for an operator:
      Anything else (`[app]`, `[[stage]]`, `[fanout]`, `[job]`, `[watch]`,
      an object of the config, `tool` on a group of the config) is a
      validation error, `overlay::table`, at its place in the overlay file.
-     Every other error is reported with positions in whichever file the
-     key came from.
+     What it refused is left out and the rest is validated, so one run
+     reports every error (CFG-2a). Every other error is reported with
+     positions in whichever file the key came from.
    - **Failure.** A reload whose config or overlay does not validate, or
      is rejected, changes nothing: an overlay that was applied stays
      applied, and one that was being applied is not.
@@ -2706,6 +2710,10 @@ that depends on a value not known without running shell variables is
 reported as not run. `--show` prints the resolved application, with secrets
 redacted (CLI-2c). Exit 0 unless there are errors, or warnings with
 `--strict` (CLI-2d).
+
+`--overlay <file>` validates the config with the overlay merged in, as
+`reload overlay=<file>` would (§9 step 6); errors in what the overlay
+gives are reported at their place in it.
 
 ### 14.4 `ctl` (CLI-1b, CLI-1h)
 

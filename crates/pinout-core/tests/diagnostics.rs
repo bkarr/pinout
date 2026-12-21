@@ -12,7 +12,7 @@
 
 mod common;
 
-use common::{cfg, check, check_with, host, render};
+use common::{cfg, check, check_overlay, check_with, host, render};
 use pinout_core::Options;
 use pinout_core::diag::{CODES, Severity};
 use pinout_core::host::FakeHost;
@@ -25,6 +25,7 @@ struct Fixture {
     vars: &'static [&'static str],
     host: FakeHost,
     run_shell: bool,
+    overlay: Option<&'static str>,
 }
 
 fn fx(code: &'static str, parts: &[(&str, &str)]) -> Fixture {
@@ -34,6 +35,7 @@ fn fx(code: &'static str, parts: &[(&str, &str)]) -> Fixture {
         vars: &[],
         host: host(),
         run_shell: false,
+        overlay: None,
     }
 }
 
@@ -45,6 +47,10 @@ fn fixtures() -> Vec<Fixture> {
         Fixture {
             config: "[app\n".to_owned(),
             ..fx("toml::syntax", &[])
+        },
+        Fixture {
+            overlay: Some("[app]\nid = \"other\"\n"),
+            ..fx("overlay::table", &[])
         },
         fx("config::unknown_key", &[("APP", "bogus = 1")]),
         fx("config::type", &[("A", "shell = \"yes\"")]),
@@ -326,6 +332,9 @@ fn fixtures() -> Vec<Fixture> {
 }
 
 fn run(f: &Fixture) -> Outcome {
+    if let Some(overlay) = f.overlay {
+        return check_overlay(&f.config, overlay, f.vars, &f.host);
+    }
     check_with(
         &f.config,
         f.vars,

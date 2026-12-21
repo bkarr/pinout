@@ -185,6 +185,7 @@ pub fn app(config: &str, host: &FakeHost) -> Arc<App> {
             config_text: config,
             cli_vars: &[],
             options: Options::default(),
+            overlay: None,
         },
         host,
     );
@@ -290,6 +291,7 @@ impl Harness {
                 config_text: &self.config,
                 cli_vars: &[],
                 options: Options::default(),
+                overlay: None,
             },
             &self.host,
         )

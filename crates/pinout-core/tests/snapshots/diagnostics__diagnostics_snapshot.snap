@@ -1,10 +1,11 @@
 ---
 source: crates/pinout-core/tests/diagnostics.rs
-assertion_line: 409
 expression: out
 ---
 ## toml::syntax
 app.toml:1:5: invalid table header; expected `.`, `]`
+## overlay::table
+overlay.toml:1:2: app: an overlay cannot change `[app]`; it may have `[process.<name>]`, `[vars]`, new `[objects]` and `format`
 ## config::unknown_key
 app.toml:4:1: app.bogus: unknown key `bogus`
 ## config::type

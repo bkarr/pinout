@@ -536,9 +536,11 @@ specification or the design are recorded in those documents, not here.
 16. ~~**`pinout mcp` serves the map tools only**~~: resolved; the
     application tools of I-8 (status, describe, object metrics, output
     tails and allow-listed control) are built (SPECIFICATION §11.7).
-17. **Not started at all:** reload overlays (C-7f), affinity and NUMA
-    policy (P-12a). The built-in ready checks (P-6d) are built
-    (SPECIFICATION §7.3).
+17. **Not started at all:** affinity and NUMA policy (P-12a). The
+    built-in ready checks (P-6d) are built (SPECIFICATION §7.3). Reload
+    overlays (C-7f) are under way: reading an overlay and `pinout check
+    --overlay` are built; the reload commands, their queueing and the
+    status field are next (SPECIFICATION §9 step 6).
 
 ### 16.5 Documentation and interfaces
 

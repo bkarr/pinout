@@ -151,6 +151,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
                 run_shell: false,
                 check_owned: true,
             },
+            overlay: None,
         },
         &host,
     );

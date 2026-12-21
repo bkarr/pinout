@@ -576,6 +576,7 @@ inherit_env = ["KEEP_ME", "PFX_*"]
                     run_shell: false,
                     check_owned: false,
                 },
+                overlay: None,
             },
             &host,
         );

@@ -899,7 +899,7 @@ mod props {
             let host = testing::host();
             let prints = |text: &str| {
                 let out = validate(
-                    &Input { config_name: "g.toml", config_text: text, cli_vars: &[], options: Options::default() },
+                    &Input { config_name: "g.toml", config_text: text, cli_vars: &[], options: Options::default(), overlay: None, },
                     &host,
                 );
                 let app = out.app.unwrap();

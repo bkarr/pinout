@@ -975,6 +975,7 @@ fn a_tool_group_cannot_be_critical() {
             config_text: &cfg,
             cli_vars: &[],
             options: pinout_core::validate::Options::default(),
+            overlay: None,
         },
         &host,
     );

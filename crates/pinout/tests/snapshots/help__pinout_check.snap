@@ -11,12 +11,13 @@ Arguments:
   [VARS]...  Variable files and `name=value` pairs, in any order; later wins
 
 Options:
-      --run-shell  Run shell variables, to check the values that depend on them
-      --preflight  Also run each startup instance's pre-check and report the results
-      --show       Print the resolved application, with secrets redacted
-      --strict     Treat warnings as errors
-  -h, --help       Print help
-  -V, --version    Print version
+      --run-shell       Run shell variables, to check the values that depend on them
+      --preflight       Also run each startup instance's pre-check and report the results
+      --show            Print the resolved application, with secrets redacted
+      --strict          Treat warnings as errors
+      --overlay <FILE>  Check the config with this overlay merged in, as `reload overlay=<file>` would apply it
+  -h, --help            Print help
+  -V, --version         Print version
 
 Diagnostics go to standard error, the --show document to standard output.
 

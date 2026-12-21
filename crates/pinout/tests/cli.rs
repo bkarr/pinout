@@ -95,6 +95,50 @@ fn check_reports_every_error_and_exits_1() {
     }
 }
 
+/// verifies: C-7f, CLI-2; spec: §9, §14.3
+#[test]
+fn check_validates_the_config_with_an_overlay() {
+    let dir = dir_with(GOOD);
+    std::fs::write(
+        dir.path().join("debug.toml"),
+        "[process.sleeper]\nargs = \"61\"\n[vars]\ncount = 1\n",
+    )
+    .unwrap();
+    let out = pinout(
+        dir.path(),
+        &["check", "app.toml", "--overlay", "debug.toml", "--show"],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let shown = text(&out.stdout);
+    assert!(shown.contains("61"), "{shown}");
+    assert!(!shown.contains("hello"), "{shown}");
+
+    // What an overlay may not contain, at its place in the overlay; an
+    // error of a value it gives, too.
+    std::fs::write(
+        dir.path().join("debug.toml"),
+        "[process.sleeper]\ninstances = -1\n\n[app]\nid = \"x\"\n",
+    )
+    .unwrap();
+    let out = pinout(
+        dir.path(),
+        &["check", "app.toml", "--overlay", "debug.toml"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    for expected in [
+        "debug.toml:4:2: app: an overlay cannot change `[app]`",
+        "debug.toml:2:13: process.sleeper.instances: -1 is out of range",
+        "app.toml: failed: 3 error(s), 0 warning(s)",
+    ] {
+        assert!(err.contains(expected), "missing {expected:?} in:\n{err}");
+    }
+
+    let out = pinout(dir.path(), &["check", "app.toml", "--overlay", "nope.toml"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).starts_with("nope.toml: cannot read overlay:"));
+}
+
 /// verifies: CLI-2d, P-11f, BB-8; spec: §14.3
 #[test]
 fn warnings_fail_only_with_strict() {

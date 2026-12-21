@@ -7,7 +7,7 @@ use pinout_core::host::Host;
 use pinout_core::model::{App, InheritEnv};
 use pinout_core::plan::LaunchPlan;
 use pinout_core::validate::{Outcome, Resolved};
-use pinout_core::{Input, Options, validate};
+use pinout_core::{Input, Options, OverlayInput, validate};
 
 use crate::cli::CheckArgs;
 use crate::exit::ExitCode;
@@ -36,6 +36,19 @@ pub fn run(args: &CheckArgs, host: &dyn Host) -> CheckOutput {
             };
         }
     };
+    let overlay_text = match &args.overlay {
+        None => None,
+        Some(path) => match host.read_file(path) {
+            Ok(t) => Some(t),
+            Err(e) => {
+                return CheckOutput {
+                    stdout: String::new(),
+                    stderr: format!("{path}: cannot read overlay: {e}\n"),
+                    exit: ExitCode::Config,
+                };
+            }
+        },
+    };
     let input = Input {
         config_name: &args.config,
         config_text: &text,
@@ -44,6 +57,11 @@ pub fn run(args: &CheckArgs, host: &dyn Host) -> CheckOutput {
             run_shell: args.run_shell,
             check_owned: false,
         },
+        overlay: args
+            .overlay
+            .as_deref()
+            .zip(overlay_text.as_deref())
+            .map(|(name, text)| OverlayInput { name, text }),
     };
     let outcome = validate(&input, host);
     let mut out = report(&outcome, args);
