@@ -723,10 +723,15 @@ control = { allow = ["restart", "tap-output", "untap-output"], approve = true }
     assert!(!err, "{done}");
     assert_eq!(m.end(), Some(0));
 
-    // Inside, as `careful`: its command waits for an operator, and it
-    // gets no output tail, whose tap would be held too.
+    // Inside, as `careful`: its command waits for an operator; its output
+    // tail does not, as taps are never held.
     let mut m = Mcp::start(&run, Some("careful"));
-    assert_eq!(names(&m.tools()), ["control"]);
+    assert_eq!(names(&m.tools()), ["output_tail", "control"]);
+    let (err, tail) = m.call("output_tail", json!({"selector": "ticker", "seconds": 1}));
+    assert!(
+        !err && !tail["lines"].as_array().unwrap().is_empty(),
+        "{tail}"
+    );
     assert!(
         m.told.contains("wait for an operator's approval"),
         "{}",

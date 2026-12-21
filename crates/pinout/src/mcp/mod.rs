@@ -524,7 +524,8 @@ impl Server {
             }
             if channel.holds() {
                 text.push_str(
-                    " Commands this session sends, other than status and describe, wait for \
+                    " Commands this session sends, other than status, describe and output \
+                     taps, wait for \
                      an operator's approval before they run.",
                 );
             }

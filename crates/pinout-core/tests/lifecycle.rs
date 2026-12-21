@@ -1170,7 +1170,8 @@ fn a_group_control_queue_accepts_only_what_it_allows() {
 /// verifies: I-7, I-6, C-1c; spec: §8.1, §8.5, §8.8
 ///
 /// With `approve = true`, what a group's queue may send is held until an
-/// operator approves or denies it; `status` is answered at once. The
+/// operator approves or denies it; `status` and output taps are answered
+/// at once. The
 /// requester hears nothing until then, and the group cannot decide on its
 /// own commands.
 #[test]
@@ -1179,7 +1180,8 @@ fn a_group_command_is_held_until_approved_or_denied() {
     let cfg = one_group(
         1,
         "",
-        "control = { allow = [\"restart\", \"status\", \"approve\"], approve = true }",
+        "control = { allow = [\"restart\", \"status\", \"approve\", \"tap-output\", \
+         \"untap-output\"], approve = true }",
     );
     let mut h = running(&cfg);
     let from_group = |line: &str| {
@@ -1199,6 +1201,10 @@ fn a_group_command_is_held_until_approved_or_denied() {
     // Looking is not held.
     h.event(from_group("@reply=gs status"));
     assert!(!replies_to(&h, "gs").is_empty());
+    h.event(from_group("@reply=gt tap-output a"));
+    assert!(!replies_to(&h, "gt").is_empty());
+    h.event(from_group("@reply=gu untap-output 99"));
+    assert!(!replies_to(&h, "gu").is_empty());
 
     h.event(from_group("@id=5 @reply=ga restart a"));
     h.event(from_group("@reply=gb restart a#0"));

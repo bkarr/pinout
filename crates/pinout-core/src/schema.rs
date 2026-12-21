@@ -1061,7 +1061,7 @@ maps = { prices = "r" }"##,
                 "approve",
                 Ty::Bool,
                 "false",
-                "Hold the commands that `allow` admits, except `status` and `describe`, until an operator \
+                "Hold the commands that `allow` admits, except `status`, `describe`, `tap-output` and `untap-output`, until an operator \
                  runs `pinout ctl <target> approve <id>` or `deny <id>`. Held commands are logged with their \
                  id and listed by `pinout status`.",
             )

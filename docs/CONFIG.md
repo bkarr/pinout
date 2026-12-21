@@ -484,7 +484,7 @@ What the group's instances may ask of pinout.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `allow` | [control command] | `[]` | Control commands the group may send, on a control queue of its own. (I-6) |
-| `approve` | bool | `false` | Hold the commands that `allow` admits, except `status` and `describe`, until an operator runs `pinout ctl <target> approve <id>` or `deny <id>`. Held commands are logged with their id and listed by `pinout status`. (I-7) |
+| `approve` | bool | `false` | Hold the commands that `allow` admits, except `status`, `describe`, `tap-output` and `untap-output`, until an operator runs `pinout ctl <target> approve <id>` or `deny <id>`. Held commands are logged with their id and listed by `pinout status`. (I-7) |
 | `maps` | table of `"r"` \| `"rw"` | `{}` | Maps the instances may reach through control, by logical name: read, or read and write. (BB-9) |
 
 ```toml

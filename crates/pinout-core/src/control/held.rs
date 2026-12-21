@@ -69,9 +69,17 @@ impl HeldCommands {
 }
 
 impl Core {
-    /// True if a command from group `g`'s queue is to be held.
+    /// True if a command from group `g`'s queue is to be held. What only
+    /// looks is never held: `status`, `describe`, and an output tap and its
+    /// end (spec §8.8).
     pub(crate) fn needs_approval(&self, g: &str, command: &Command) -> bool {
-        if matches!(command, Command::Status | Command::Describe { .. }) {
+        if matches!(
+            command,
+            Command::Status
+                | Command::Describe { .. }
+                | Command::TapOutput(_)
+                | Command::UntapOutput(_)
+        ) {
             return false;
         }
         self.group_by_name(g)

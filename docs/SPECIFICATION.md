@@ -1507,8 +1507,10 @@ commands held for an operator:
   out. It is held, under an id that pinout gives it (1, 2, …, never
   reused while pinout runs), and logged at warning in the command audit
   trail: ``command 3 from group:agent held for approval: restart worker
-  (`pinout ctl demo approve 3` or `deny 3`)``. `status` and `describe`
-  change nothing and are answered at once.
+  (`pinout ctl demo approve 3` or `deny 3`)``. `status`, `describe`,
+  `tap-output` and `untap-output` change nothing and are answered at
+  once: they only look, and a held tap would have no one to read it by
+  the time it was approved.
 - The requester gets no reply while its command is held. Approved, the
   command is carried out as if it had just arrived, with the requester's
   `@id` and `@reply`, so it gets the command's own replies. Denied, it
@@ -2138,12 +2140,11 @@ but protocol messages.
     group's processes. The server reads them from the manifest's `allow`
     line (§5.5). `status` and `object_metrics` need `status`, `describe`
     needs `describe`, and `output_tail` needs both `tap-output` and
-    `untap-output` and no `approve`: a held tap would give the call
-    nothing, and if approved later it would have no one to read or end
-    it. `control` is offered if anything is allowed, and its
+    `untap-output`. `control` is offered if anything is allowed, and its
     description lists what. A group without `control.allow` gets no
-    application tools. With `approve`, a command other than `status` and
-    `describe` gets no outcome until an operator decides. `control` then
+    application tools. With `approve`, a command other than `status`,
+    `describe` and the output taps gets no outcome until an operator
+    decides (§8.8). `control` then
     waits 10 s by default and answers that the command is waiting for
     approval; it stays held.
 

@@ -112,11 +112,8 @@ impl Channel {
         match tool {
             AppTool::Status | AppTool::ObjectMetrics => self.allows("status"),
             AppTool::Describe => self.allows("describe"),
-            // A held tap would answer nothing now, and if approved later
-            // would be created with no one to read or end it.
-            AppTool::OutputTail => {
-                !self.approve && self.allows("tap-output") && self.allows("untap-output")
-            }
+            // Output taps are never held (spec §8.8).
+            AppTool::OutputTail => self.allows("tap-output") && self.allows("untap-output"),
             AppTool::Control => self.allow.as_ref().is_none_or(|a| !a.is_empty()),
         }
     }
@@ -219,7 +216,8 @@ impl AppTool {
             Self::Control => {
                 let held = if channel.approve {
                     format!(
-                        " Commands other than status and describe are held until an operator \
+                        " Commands other than status, describe and output taps are held until \
+                         an operator \
                          approves them; this tool waits {} s by default, then says the \
                          command is waiting.",
                         HELD_WAIT.as_secs()
@@ -307,8 +305,14 @@ impl Calls<'_> {
                 self.channel.commands()
             )));
         }
-        let holds =
-            self.channel.approve && !matches!(command, Command::Status | Command::Describe { .. });
+        let holds = self.channel.approve
+            && !matches!(
+                command,
+                Command::Status
+                    | Command::Describe { .. }
+                    | Command::TapOutput(_)
+                    | Command::UntapOutput(_)
+            );
         let timeout = timeout.unwrap_or(if holds {
             HELD_WAIT
         } else {

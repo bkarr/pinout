@@ -741,7 +741,8 @@ WARN  command 3 from group:fixer held for approval: restart worker (`pinout ctl 
 `pinout status` lists what is waiting (`held 3 from group fixer for
 2m: restart worker`). `pinout ctl demo approve 3` carries it out, and
 `pinout ctl demo deny 3` drops it; the agent gets the command's replies,
-or `ok: false`. `status` and `describe` are answered without waiting.
+or `ok: false`. `status`, `describe` and output taps (`tap-output`,
+`untap-output`) are answered without waiting.
 Commands still waiting at shutdown are refused.
 
 ### Signals
@@ -1125,13 +1126,13 @@ The application tools follow the group's `control.allow` the same way. An
 agent group with
 
 ```toml
-control = { allow = ["status", "describe", "restart"], approve = true }
+control = { allow = ["status", "describe", "tap-output", "untap-output", "restart"], approve = true }
 ```
 
-gets `status`, `object_metrics`, `describe` and `control`, and `control`
-may only send `restart`. Its commands go through its own control queue,
+gets `status`, `object_metrics`, `describe`, `output_tail` and
+`control`, and `control` may only send those commands. Its commands go through its own control queue,
 so pinout checks them as for any of its processes. With `approve`, a
-restart waits for you: `control` answers after 10 s that the command is
+restart waits for you, though looking (status, describe, output) does not: `control` answers after 10 s that the command is
 waiting for approval, and `pinout ctl <app> approve <id>` runs it (the
 id is in `pinout ctl <app> status`, under `held`). A group without
 `control.allow` gets only the map tools.

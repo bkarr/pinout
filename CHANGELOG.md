@@ -19,6 +19,9 @@ here from the first usable version on.
   `control.approve` the `control` tool says that a command is waiting for
   an operator. The manifest has a new line, `allow <group> <commands>
   [approve]`, which older versions skip.
+- **Held commands**: with `control.approve`, `tap-output` and
+  `untap-output` are now answered at once, like `status` and `describe`,
+  instead of waiting for an operator.
 
 ## 0.1.0 (2026-12-20)
 
