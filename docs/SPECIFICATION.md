@@ -1012,6 +1012,7 @@ pinout keeps a text file `/dev/shm/pinout_ctl_<app_id>_<pid>.manifest`:
 
 ```
 pinout demo_eu1 4242 1797069600            header: app id, pinout's pid, its start time
+start 51342                                 its start in clock ticks since boot
 queue pinout_ctl_demo_eu1_4242 control control
 queue work_q_4242 owned work_q              <kind> <physical name> <role> <logical name>
 map registry exported registry
@@ -1024,6 +1025,12 @@ proc server 3 48211                         proc <group> <index> <pid>
   and the start time of the pinout *process* in seconds since the epoch
   (from `/proc/<pid>/stat` and the boot time). The start time tells a live
   owner from an unrelated process that was later given the same pid.
+- The **`start`** line gives the same start in clock ticks since boot
+  (field 22 of `/proc/<pid>/stat`). The header's start time is computed
+  from the boot time, which moves whenever the wall clock is stepped (a
+  virtual machine's clock is stepped every few seconds); the ticks never
+  move. A reader that finds the line compares the ticks and ignores the
+  header's start time. Manifests of 0.2.0 and earlier have no such line.
 - One line per **object**. The role is `owned`, `exported`, `persist` (an
   exported object marked `persist`), `imported`, `runtime` (SO-5, §5.4) or
   `control` (a control queue). Cleanup destroys objects whose role is
@@ -2653,8 +2660,8 @@ live instances, the command lists them and exits 4 (CLI-1g).
 manifest whose queue is gone). It splits each into an app id and a pid and
 decides whether the owner is alive: the pid exists, `/proc/<pid>/exe` is a
 pinout binary, and, when the instance's manifest can be read, the process
-started when the manifest's header says it did, so a reused pid is not
-mistaken for the owner. It reads uptime from `/proc/<pid>/stat`, and prints
+started when the manifest says it did (its `start` line, or else its
+header, §5.5), so a reused pid is not mistaken for the owner. It reads uptime from `/proc/<pid>/stat`, and prints
 id, pid, alive or dead, and uptime.
 
 Commands that talk to an instance (`ctl`, `status`, `describe`, `map`)

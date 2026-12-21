@@ -11,6 +11,14 @@ here from the first usable version on.
   matches) in place of `command`. A check has one of the four. `line`
   needs the output read by pinout (`output = "log"` or a file), and sees
   the lines written before the check starts.
+- **Fixed: a running instance taken for a dead one.** When the system's
+  wall clock was stepped, as a virtual machine's clock is every few
+  seconds, `ctl`, `status`, `describe`, `map` and `list` could say that a
+  running pinout was "not running", and `clean` could take it for an
+  ended one and remove its objects. The manifest now records
+  pinout's start in clock ticks since boot (a `start` line), which no
+  clock change moves, and that is what is compared. Instances started by
+  0.2.0 and earlier are still told apart by their start time.
 
 ## 0.2.0 (2026-12-20)
 

@@ -513,6 +513,28 @@ impl Quotes {
         );
     }
 
+    /// For a stream without its end marker: what pinout logged about the
+    /// process that wrote it, to tell how it ended.
+    fn print_open_ended(&self, ticks: &SeqResult) {
+        let records = self.run.records();
+        for line in ticks.streams.iter().filter(|l| l.contains("end=-")) {
+            let Some(pid) = line
+                .split_whitespace()
+                .nth(1)
+                .and_then(|s| s.rsplit('.').next())
+                .and_then(|p| p.parse::<u64>().ok())
+            else {
+                continue;
+            };
+            eprintln!("open-ended: {line}; pinout's records of pid {pid}:");
+            for r in records.iter().filter(|r| {
+                r["pid"].as_u64() == Some(pid) || msg(r).contains(&format!("pid {pid}"))
+            }) {
+                eprintln!("  | {r}");
+            }
+        }
+    }
+
     /// The end: the last tap goes, the application shuts down cleanly,
     /// and the auditor's count is looked at.
     fn finish(mut self, what: &str) {
@@ -550,6 +572,9 @@ impl Quotes {
         } else {
             // No fault, ordered taps only: every tick, once, in order.
             ticks.assert_ordered("the ticks");
+            if ticks.get("ended") != ticks.get("streams") {
+                self.print_open_ended(&ticks);
+            }
             assert_eq!(ticks.get("ended"), ticks.get("streams"), "{ticks:#?}");
         }
         // (A run that was not driven for a time has no samples.)

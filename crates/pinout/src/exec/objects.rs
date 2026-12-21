@@ -47,9 +47,16 @@ pub type SharedManifest = Arc<Mutex<ManifestState>>;
 
 /// A new, empty manifest for this pinout.
 #[must_use]
-pub fn new_manifest(app_id: &str, pid: u32, start_time: u64) -> SharedManifest {
+pub fn new_manifest(
+    app_id: &str,
+    pid: u32,
+    start_time: u64,
+    start_ticks: Option<u64>,
+) -> SharedManifest {
+    let mut manifest = Manifest::new(app_id, pid, start_time);
+    manifest.start_ticks = start_ticks;
     Arc::new(Mutex::new(ManifestState {
-        manifest: Manifest::new(app_id, pid, start_time),
+        manifest,
         active: false,
         dirty: false,
         closed: false,

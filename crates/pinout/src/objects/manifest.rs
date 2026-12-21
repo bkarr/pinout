@@ -19,6 +19,10 @@
 //! The start time is the start of the pinout **process** in seconds since
 //! the epoch, as [`crate::discover::process_start`] computes it. It tells a
 //! live owner from an unrelated process that was later given the same pid.
+//! It moves with the wall clock, which may be stepped while pinout runs, so
+//! the line `start <ticks>` gives the start in clock ticks since boot
+//! ([`crate::discover::start_ticks`]), which nothing moves; readers use it
+//! when it is there.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -145,6 +149,9 @@ pub struct Manifest {
     pub pid: u32,
     /// Start of the pinout process, seconds since the epoch.
     pub start_time: u64,
+    /// Start of the pinout process in clock ticks since boot: the `start`
+    /// line, absent from the manifests of older versions.
+    pub start_ticks: Option<u64>,
     /// Objects, in creation order.
     pub objects: Vec<ObjectLine>,
     /// Map access rights.
@@ -167,6 +174,7 @@ impl Manifest {
             app_id: app_id.to_owned(),
             pid,
             start_time,
+            start_ticks: None,
             objects: Vec::new(),
             access: Vec::new(),
             allow: Vec::new(),
@@ -243,6 +251,9 @@ impl Manifest {
     pub fn render(&self) -> String {
         use std::fmt::Write as _;
         let mut out = format!("pinout {} {} {}\n", self.app_id, self.pid, self.start_time);
+        if let Some(ticks) = self.start_ticks {
+            let _ = writeln!(out, "start {ticks}");
+        }
         for o in &self.objects {
             if word_ok(&o.kind) && word_ok(&o.physical) && !o.logical.contains('\n') {
                 let _ = writeln!(
@@ -300,6 +311,13 @@ impl Manifest {
         let start = start.parse().map_err(|_| ManifestError::Header)?;
         let mut m = Self::new(app_id, pid, start);
         for line in lines {
+            let mut words = line.split_whitespace();
+            if let (Some("start"), Some(ticks), None) = (words.next(), words.next(), words.next()) {
+                if let Ok(ticks) = ticks.parse() {
+                    m.start_ticks = Some(ticks);
+                }
+                continue;
+            }
             let mut words = line.split_whitespace();
             if let (Some("allow"), Some(group), Some(commands), approve, None) = (
                 words.next(),
@@ -471,6 +489,7 @@ mod tests {
         });
         m.set_proc("server", 3, 48211);
         m.set_proc("client", 0, 48300);
+        m.start_ticks = Some(51_342);
         m
     }
 
@@ -480,6 +499,7 @@ mod tests {
         assert_eq!(
             sample().render(),
             "pinout demo_eu1 4242 1797069600\n\
+             start 51342\n\
              queue pinout_ctl_demo_eu1_4242 control control\n\
              queue pinout_gctl_demo_eu1_4242_tools control tools\n\
              queue work_q_4242 owned work_q\n\

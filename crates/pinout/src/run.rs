@@ -309,7 +309,8 @@ pub fn run(args: &RunArgs) -> ExitCode {
 
     let pid = host.pid();
     let start_time = discover::process_start(Path::new("/proc"), pid).unwrap_or(0);
-    let manifest = objects::new_manifest(&plan.id.text, pid, start_time);
+    let start_ticks = discover::start_ticks(Path::new("/proc"), pid);
+    let manifest = objects::new_manifest(&plan.id.text, pid, start_time, start_ticks);
     let setup = Setup {
         core,
         plan,

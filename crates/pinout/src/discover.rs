@@ -73,10 +73,16 @@ pub fn parent_pid(proc: &Path, pid: u32) -> Option<u32> {
     stat_fields(proc, pid)?.get(1)?.parse().ok()
 }
 
+/// When `pid` started, in clock ticks since boot: field 22 of proc(5).
+/// Unlike [`process_start`], no change of the wall clock moves it.
+#[must_use]
+pub fn start_ticks(proc: &Path, pid: u32) -> Option<u64> {
+    stat_fields(proc, pid)?.get(19)?.parse().ok()
+}
+
 /// Seconds since boot at which `pid` started.
 fn start_since_boot(proc: &Path, pid: u32) -> Option<f64> {
-    // Field 22 of proc(5), in clock ticks.
-    let ticks: u64 = stat_fields(proc, pid)?.get(19)?.parse().ok()?;
+    let ticks = start_ticks(proc, pid)?;
     #[allow(clippy::cast_precision_loss, reason = "tick counts are far below 2^53")]
     Some(ticks as f64 / sys::clock_ticks() as f64)
 }
@@ -138,13 +144,17 @@ pub fn owner_alive(roots: &Roots, app_id: &str, pid: u32) -> bool {
     if !sys::pid_exists(pid) || !is_pinout(&roots.proc, pid) {
         return false;
     }
-    match (
-        Manifest::read_for(&roots.shm, app_id, pid),
-        process_start(&roots.proc, pid),
-    ) {
-        (Some(m), Some(start)) => m.start_time.abs_diff(start) <= 1,
-        _ => true,
+    let Some(m) = Manifest::read_for(&roots.shm, app_id, pid) else {
+        return true;
+    };
+    // The start in ticks since boot, when the manifest has it: exact, and
+    // not moved by a step of the wall clock, which moves the boot time
+    // that the start in seconds since the epoch is computed from (a
+    // virtual machine's clock is stepped every few seconds).
+    if let Some(ticks) = m.start_ticks {
+        return start_ticks(&roots.proc, pid).is_none_or(|t| t == ticks);
     }
+    process_start(&roots.proc, pid).is_none_or(|start| m.start_time.abs_diff(start) <= 1)
 }
 
 /// Finds every instance with a control queue in `roots.shm` (spec §14.2).
@@ -477,6 +487,20 @@ mod tests {
             .unwrap();
         assert!(!owner_alive(&r, "app", me));
         assert!(!scan(&r, false).unwrap()[0].alive);
+
+        // With the start in ticks since boot, that decides. A step of the
+        // wall clock moves the boot time, and with it the start in seconds
+        // since the epoch, by any amount: the owner is still alive.
+        let ticks = start_ticks(&r.proc, me).unwrap();
+        let mut m = Manifest::new("app", me, start - 3600);
+        m.start_ticks = Some(ticks);
+        m.write(dir.path()).unwrap();
+        assert!(owner_alive(&r, "app", me));
+        // And a process that started at another tick is someone else.
+        m.start_time = start;
+        m.start_ticks = Some(ticks + 1);
+        m.write(dir.path()).unwrap();
+        assert!(!owner_alive(&r, "app", me));
 
         // A live process that is not pinout does not count either.
         let mut sleeper = std::process::Command::new("/bin/sleep")

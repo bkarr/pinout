@@ -461,13 +461,47 @@ impl Run {
     }
 }
 
+impl Run {
+    /// For a failed test: whether pinout was still running, and the end
+    /// of what it logged, so that a failure far from here (a nightly run)
+    /// can be understood from its output alone.
+    fn print_log_tail(&self, status: Option<std::process::ExitStatus>, n: usize) {
+        let records = self.log.records.lock().unwrap();
+        let other = self.log.other.lock().unwrap();
+        eprintln!(
+            "--- pinout (pid {}): {}; the last {} of its {} log records:",
+            self.pid,
+            status.map_or_else(|| "still running".to_owned(), |s| format!("exited, {s}")),
+            n.min(records.len()),
+            records.len()
+        );
+        for r in records.iter().skip(records.len().saturating_sub(n)) {
+            eprintln!("  | {r}");
+        }
+        if !other.is_empty() {
+            eprintln!(
+                "--- other output of pinout (the last {}):",
+                n.min(other.len())
+            );
+            for l in other.iter().skip(other.len().saturating_sub(n)) {
+                eprintln!("  | {l}");
+            }
+        }
+        eprintln!("---");
+    }
+}
+
 impl Drop for Run {
     /// Teardown and leak check (TESTING §8.1): a pinout that is still
     /// running is killed and cleaned up after; whatever a finished run
     /// left behind fails the test.
     fn drop(&mut self) {
         let mut child = self.child.take().unwrap();
-        let finished = child.try_wait().ok().flatten().is_some();
+        let status = child.try_wait().ok().flatten();
+        let finished = status.is_some();
+        if std::thread::panicking() {
+            self.print_log_tail(status, 300);
+        }
         if !finished {
             let _ = child.kill();
         }
