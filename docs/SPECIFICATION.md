@@ -1466,6 +1466,7 @@ ignored, and gets a reply of `ok: false` (C-1b).
 | `restart <selector>` | P1 | Restart with the restart sequence. A whole group goes in batches. Bypasses backoff and clears failed state (C-2e, S-4b). |
 | `scale <group> <n>` | P2 | Set the instance count (C-2f, S-9). |
 | `reload [<group>]` | P2 | §9 (C-2g). |
+| `reload overlay=<path>` / `reload no-overlay` | P3 | Apply or remove an overlay (§9 step 6, C-7f); not built. |
 | `status` | P2 | Status document (O-5). |
 | `describe [history]` | P2 | Describe document (I-1); with `history`, the metric samples too. |
 | `loglevel <level> [<group>]` | P2 | Change log level (O-1f). |
@@ -1556,7 +1557,8 @@ commands held for an operator:
 
 ## 9. Reload (C-7, P2)
 
-1. **Load.** Re-read the config file and variable files, re-apply the
+1. **Load.** Re-read the config file, the overlay file if one is applied
+   or being applied (step 6), and the variable files, re-apply the
    original command-line vars (§4.2), and validate the whole result, off
    the supervisor. On any error, nothing changes, and the errors are
    logged and sent in the reply (C-7). The check that owned objects do not
@@ -1642,9 +1644,65 @@ commands held for an operator:
      and deletes the surplus slots in its scale step. In between, the
      backoff timer of such a slot may fire. The slot is then deleted, not
      launched (`spec/reload.qnt`, `backoffFire`).
-6. **Overlay** (C-7f, P3; not built): `reload --overlay <file>` merges
-   `[process.*]` tables from the overlay over the config before step 2. A
-   later `reload` without `--overlay` returns to the plain config.
+6. **Overlays** (C-7f, P3; not built). An overlay is a second TOML file
+   that redefines some groups for a while (a debug build, more logging,
+   an extra tracing tool) without editing the config. The running
+   configuration is then **the config as if the overlay were edited into
+   it**: steps 1 to 5 apply to that result exactly as to any other, so an
+   overlay is never a different kind of reload, only a different input
+   (`spec/reload.qnt`, `rl_overlay`: applied, reverted, applied again).
+   - **Commands.** `reload overlay=<path>` applies an overlay, or replaces
+     the one applied; there is at most one. `reload no-overlay` removes it.
+     A plain `reload`, SIGHUP and a watch's `reload` keep it: they re-read
+     both files. `reload <group>` keeps it too, and reloads that group
+     from the config with the overlay; an overlay cannot be combined with
+     `<group>`, since it applies to the application as a whole.
+   - **Path.** `pinout ctl` makes a relative path absolute from its own
+     working directory before sending the command. A relative path that
+     arrives otherwise (a group's control queue, a watch) is resolved
+     against the directory pinout was started in, as other relative paths
+     are (§4.2).
+   - **What an overlay may contain.** `format = 1` (optional), and:
+     - `[process.<name>]` for a group of the config: merged into it key
+       by key. A nested table (`ready`, `restart_seq`, `liveness`,
+       `control`, `env`, …) is merged the same way; any other value,
+       arrays and arrays of tables (`on_ready`, `stop`) included, replaces
+       the config's. A key can be replaced but not removed. `tool` cannot
+       be changed, since an overlay cannot change stages.
+     - `[process.<name>]` for a group the config does not have: a whole
+       new group, which must be a tool group (`tool = true`).
+     - `[vars]`: definitions that replace the config's of the same name,
+       or add new ones (layer 0, §4.2). Variable files and command-line
+       values still win over them. A changed variable changes every group
+       that uses it (C-7c).
+     - `[objects.<name>]` for an object the config does not have. An
+       object of the config cannot be redefined: that reload would be
+       rejected anyway (step 3).
+
+     Anything else (`[app]`, `[[stage]]`, `[fanout]`, `[job]`, `[watch]`,
+     an object of the config, `tool` on a group of the config) is a
+     validation error, `overlay::table`, at its place in the overlay file.
+     Every other error is reported with positions in whichever file the
+     key came from.
+   - **Failure.** A reload whose config or overlay does not validate, or
+     is rejected, changes nothing: an overlay that was applied stays
+     applied, and one that was being applied is not.
+   - **Queued reloads** (C-7g). A request carries one of: keep the
+     overlay, apply `<path>`, remove it. When requests merge, an explicit
+     apply or remove wins over keep, and a later explicit one wins over
+     an earlier one; the scopes merge as before.
+   - **Visibility.** While an overlay is applied, the status document has
+     `app.overlay = {"path": ..., "since_s": ..., "groups": [...]}` (the
+     groups the overlay names), `pinout status` shows `overlay
+     /srv/demo/debug.toml since 12m: valve, tracer`, and each reload that
+     keeps it logs at warning `overlay /srv/demo/debug.toml is still
+     applied`, so a forgotten overlay does not go unnoticed. Applying and
+     removing one are audited like any command, and logged with the
+     groups the overlay changes.
+   - **Restart.** An overlay lives in the running pinout only. A new
+     `pinout run` starts from the config alone; to start with an overlay,
+     edit it into the config. `pinout check <config> --overlay <file>`
+     validates the result before it is applied (§14.3).
 
 ---
 
@@ -2565,7 +2623,7 @@ it.
 
 ```
 pinout run      <config> [vars...] [--daemon] [--clean-stale]
-pinout check    <config> [vars...] [--run-shell] [--preflight] [--show] [--strict]
+pinout check    <config> [vars...] [--run-shell] [--preflight] [--show] [--strict] [--overlay <file>]
 pinout ctl      <target> <command> [args...] [--no-wait] [--timeout <dur>]
 pinout list     [--json]
 pinout clean    <target> [--force]
