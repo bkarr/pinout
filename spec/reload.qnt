@@ -523,3 +523,31 @@ module rl_full {
     BATCH = 2, MIN_READY = 1, MAX_FAULTS = 2, MAX_CMDS = 1,
   ).*
 }
+
+// An overlay applied, reverted and applied again (C-7f): A → A' → A → A'.
+// The overlay gives `a` a new version that also uses q2, and adds `d` on
+// q2. The revert rolls `a` back to a version installed before, removes
+// `d` and destroys q2; the second apply creates q2 again and adds `d`
+// again. Any of the three may be requested while the one before is in
+// progress.
+module rl_overlay {
+  import reload(
+    GROUPS = Set("a", "d"),
+    MAXC = 2,
+    CFGS = [
+      { objs: Set("q1"), groups: Set("a"), defs: Map(
+          "a" -> { ver: 0, uses: Set("q1"), count: 2 },
+          "d" -> { ver: 0, uses: Set(), count: 0 }) },
+      { objs: Set("q1", "q2"), groups: Set("a", "d"), defs: Map(
+          "a" -> { ver: 1, uses: Set("q1", "q2"), count: 2 },
+          "d" -> { ver: 0, uses: Set("q2"), count: 1 }) },
+      { objs: Set("q1"), groups: Set("a"), defs: Map(
+          "a" -> { ver: 0, uses: Set("q1"), count: 2 },
+          "d" -> { ver: 0, uses: Set(), count: 0 }) },
+      { objs: Set("q1", "q2"), groups: Set("a", "d"), defs: Map(
+          "a" -> { ver: 1, uses: Set("q1", "q2"), count: 2 },
+          "d" -> { ver: 0, uses: Set("q2"), count: 1 }) },
+    ],
+    BATCH = 1, MIN_READY = 1, MAX_FAULTS = 1, MAX_CMDS = 1,
+  ).*
+}

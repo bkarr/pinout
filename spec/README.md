@@ -194,6 +194,7 @@ quint verify reload.qnt --main rl_full --backend tlc --invariant safety
 | `rl_change` | `a` changes and moves from `q2` to `q3`; `b` removed; `c` added; `q2` removed, `q3` added | 1 / 1 | 7,065 | ok |
 | `rl_two`    | the change above, then a count-only reload (`a` 2 → 1, `c` 1 → 2), possibly queued during the first | 1 / 0 | 3,681 | ok |
 | `rl_full`   | as `rl_two` | 2 / 1 | 112,358 | ok |
+| `rl_overlay` | an overlay applied, reverted and applied again (C-7f): `a` gets a new version that also uses `q2`, and `d` on `q2` is added; the revert rolls `a` back, removes `d` and destroys `q2`; the second apply creates them again | 1 / 1 | 25,195 | ok |
 
 `rl_cmds` exists because of `startCmd`: the operator can start only a slot
 that is `stopped`, and a slot gets there only through `stopCmd`, which
@@ -223,7 +224,12 @@ run in the table, `quint run reload.qnt --main rl_cmds --invariant safety
 The situations below are reachable (checked with witness invariants),
 including a process still using a removed queue during the destroy step, a
 crash mid-roll, a queued reload, shutdown mid-reload, and a backoff timer
-firing for a slot the new configuration no longer has.
+firing for a slot the new configuration no longer has. For `rl_overlay`,
+TLC shows that the revert and the second apply both settle (so
+`converged` judges them), that a slot running the overlay's version is
+rolled back to the base one, that the revert can be queued during the
+apply, that the revert's destroy step waits while a process still uses
+`q2`, and that `q2` exists again after the revert destroyed it.
 
 | mutant | caught by |
 |--------|-----------|

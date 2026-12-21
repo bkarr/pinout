@@ -63,6 +63,7 @@ const CHECKS: &[Check] = &[
     ok("reload.qnt", "rl_cmds"),
     ok("reload.qnt", "rl_change"),
     ok("reload.qnt", "rl_two"),
+    ok("reload.qnt", "rl_overlay"),
     ok("reload.qnt", "rl_full"),
     ok("tap.qnt", "tap_small"),
     ok("tap.qnt", "tap_restarts"),
