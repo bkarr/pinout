@@ -364,6 +364,14 @@ impl Mcp {
                                "clientInfo": {"name": "it", "version": "0"}}),
         );
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18", "{r}");
+        let told = r["result"]["instructions"].as_str().unwrap().to_owned();
+        assert_eq!(told.contains("map_update"), as_group.is_none(), "{told}");
+        if as_group.is_some() {
+            assert!(
+                told.ends_with("This session may only read, and only `board`."),
+                "{told}"
+            );
+        }
         m.send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         m
     }

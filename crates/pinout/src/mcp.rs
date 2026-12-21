@@ -428,14 +428,36 @@ impl Server {
                 "title": "pinout",
                 "version": env!("CARGO_PKG_VERSION"),
             },
-            "instructions": format!(
-                "Tools for the shared maps of the pinout application `{}`. Values are strings \
-                 or lists of strings. To change an entry without overwriting someone else's \
-                 change, read it with map_get, then map_update with its token; on a token \
-                 mismatch, read it again and retry.",
-                self.target
-            ),
+            "instructions": self.instructions(),
         })
+    }
+
+    /// What the client is told at `initialize`, for the access it has:
+    /// the compare-and-swap advice only where `map_update` is offered.
+    fn instructions(&self) -> String {
+        let mut text = format!(
+            "Tools for the shared maps of the pinout application `{}`. Values are strings or \
+             lists of strings.",
+            self.target
+        );
+        let Ok(manifest) = mapcli::manifest_of(&self.target, &self.roots) else {
+            return text;
+        };
+        let writable = self.maps_for(&manifest, Tool::Update);
+        let readable = self.maps_for(&manifest, Tool::Get);
+        if writable.is_empty() {
+            text.push_str(&format!(
+                " This session may only read, and only {}.",
+                names(&readable)
+            ));
+        } else {
+            text.push_str(
+                " To change an entry without overwriting someone else's change, read it with \
+                 map_get, then map_update with its token; on a token mismatch, read it again \
+                 and retry.",
+            );
+        }
+        text
     }
 
     fn tools_call(&self, params: &Json) -> Result<Json, (i64, String)> {
@@ -470,6 +492,16 @@ impl Server {
                 })
             }
         })
+    }
+}
+
+/// Map names for a sentence: `board`, `board` and `facts`, or nothing.
+fn names(maps: &[String]) -> String {
+    let quoted: Vec<String> = maps.iter().map(|m| format!("`{m}`")).collect();
+    match quoted.as_slice() {
+        [] => "no map".to_owned(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
     }
 }
 
