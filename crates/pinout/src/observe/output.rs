@@ -29,11 +29,11 @@ use tokio::sync::mpsc::error::TrySendError;
 use super::log::{Labels, Logger};
 use super::rotate::RotatingFile;
 
-/// Longest line passed on whole, and the size of the read buffer: 64 KiB.
+/// Longest line passed on whole: 64 KiB.
 pub const MAX_LINE: usize = 64 * 1024;
 
 /// How much is read from a child's stream at a time.
-const READ_CHUNK: usize = 8 * 1024;
+const READ_CHUNK: usize = 4 * 1024;
 /// Lines the channel between the readers and the log writer holds.
 pub const CHANNEL_LINES: usize = 4096;
 /// Appended to each piece of an over-long line except the last.
