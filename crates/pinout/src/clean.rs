@@ -503,7 +503,18 @@ mod tests {
         spec.stdin = Stdio::Null;
         spec.stdout = Stdio::Null;
         spec.stderr = Stdio::Null;
-        Process::new(spawn(spec).unwrap().pidfd).unwrap()
+        let p = Process::new(spawn(spec).unwrap().pidfd).unwrap();
+        // Until the child has called exec, /proc shows the environment it
+        // inherited from this process, without the marker.
+        let started = Instant::now();
+        while !has_marker(Path::new("/proc"), p.pid(), &marker(app, pid)) {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "the marked process never showed its marker"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        p
     }
 
     /// A unique application id for a test.
