@@ -10,8 +10,15 @@ here from the first usable version on.
   write the application's maps: `map_get`, `map_scan`, `map_add`,
   `map_put`, `map_update` and `map_delete`, with compare-and-swap tokens.
   Started inside an instance of the application, it offers only what the
-  group's map access allows, as `pinout map` does. The other tools of
-  I-8 (status, describe, control) are not built yet.
+  group's map access allows, as `pinout map` does.
+- **MCP application tools**: `pinout mcp` also offers `status`,
+  `describe`, `object_metrics`, `output_tail` (listen to some instances'
+  output for a few seconds) and `control` (send a control command).
+  Inside an instance, a group gets the tools its `control.allow` admits,
+  its commands go through its own control queue, and with
+  `control.approve` the `control` tool says that a command is waiting for
+  an operator. The manifest has a new line, `allow <group> <commands>
+  [approve]`, which older versions skip.
 
 ## 0.1.0 (2026-12-20)
 

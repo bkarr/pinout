@@ -21,7 +21,7 @@ use super::{Ctx, lock};
 use crate::board;
 use crate::control::reader::Reader;
 use crate::exit::ExitCode;
-use crate::objects::manifest::{AccessLine, Manifest, ObjectLine, Role};
+use crate::objects::manifest::{AccessLine, AllowLine, Manifest, ObjectLine, Role};
 use crate::objects::{self, ControlQueue, CreateError, ObjectSet};
 
 /// The least time between two writes of the manifest for process changes
@@ -123,14 +123,16 @@ impl Objects {
         self.snapshot_failed.load(Ordering::Acquire)
     }
 
-    /// Replaces the manifest's `access` lines (spec §5.5, BB-3a): at
-    /// startup, and when a reload has installed a new configuration.
-    pub fn set_access(&self, access: Vec<AccessLine>) {
+    /// Replaces the manifest's `access` and `allow` lines (spec §5.5,
+    /// BB-3a, I-8): at startup, and when a reload has installed a new
+    /// configuration.
+    pub fn set_access(&self, access: Vec<AccessLine>, allow: Vec<AllowLine>) {
         let mut state = lock(&self.manifest);
-        if state.manifest.access == access {
+        if state.manifest.access == access && state.manifest.allow == allow {
             return;
         }
         state.manifest.access = access;
+        state.manifest.allow = allow;
         state.dirty = true;
         drop(state);
         self.changed.notify_one();

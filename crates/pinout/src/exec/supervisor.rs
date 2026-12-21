@@ -29,7 +29,7 @@ use crate::control::reply::ReplyWriter;
 use crate::host::RealHost;
 use crate::host::systemd::{self, Systemd};
 use crate::http::Query;
-use crate::objects::manifest::AccessLine;
+use crate::objects::manifest::{AccessLine, AllowLine};
 use crate::observe::log::Labels;
 use crate::observe::metrics;
 
@@ -553,6 +553,24 @@ async fn watch_paths(ctx: Arc<Ctx>, watches: Arc<[WatchPlan]>) {
     }
 }
 
+/// The manifest's `allow` lines for a configuration (spec §5.5): the
+/// commands each group may send on its own control queue, for the tools
+/// of `pinout mcp` (I-8).
+fn allow_lines(core: &Core) -> Vec<AllowLine> {
+    core.app()
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let c = g.control.as_ref().filter(|c| !c.allow.is_empty())?;
+            Some(AllowLine {
+                group: g.name.clone(),
+                commands: c.allow.clone(),
+                approve: c.approve,
+            })
+        })
+        .collect()
+}
+
 /// The manifest's `access` lines for a configuration (spec §5.5): what
 /// each group may do to each map, for the guard of `pinout map` (BB-3a).
 fn access_lines(core: &Core) -> Vec<AccessLine> {
@@ -640,7 +658,8 @@ pub async fn run(
     let host = exec.host.clone();
     ctx.fanouts.configure(fanout::specs(&core));
     let mut config = Arc::as_ptr(core.app());
-    ctx.objects.set_access(access_lines(&core));
+    ctx.objects
+        .set_access(access_lines(&core), allow_lines(&core));
     let mut watchdog = exec
         .systemd
         .as_ref()
@@ -677,7 +696,8 @@ pub async fn run(
         if Arc::as_ptr(core.app()) != config {
             // A reload installed a new configuration.
             config = Arc::as_ptr(core.app());
-            ctx.objects.set_access(access_lines(&core));
+            ctx.objects
+                .set_access(access_lines(&core), allow_lines(&core));
         }
         next = loop {
             let waited = tokio::select! {

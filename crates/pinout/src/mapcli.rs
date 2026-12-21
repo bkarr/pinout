@@ -254,13 +254,23 @@ pub(crate) fn stored_json(value: &shr::ItemRef<'_>) -> Json {
 
 /// The manifest of the instance a target names.
 pub(crate) fn manifest_of(target: &str, roots: &Roots) -> Result<Manifest, Failure> {
+    found(target, roots).map(|(_, m)| m)
+}
+
+/// The instance a target names, and its manifest.
+pub(crate) fn found(
+    target: &str,
+    roots: &Roots,
+) -> Result<(crate::discover::Instance, Manifest), Failure> {
     let instance = ctl::find(target, roots)?;
-    Manifest::read_for(&roots.shm, &instance.app_id, instance.pid).ok_or_else(|| {
-        Failure::new(
-            ExitCode::Target,
-            format!("{}:{} has no manifest", instance.app_id, instance.pid),
-        )
-    })
+    let manifest =
+        Manifest::read_for(&roots.shm, &instance.app_id, instance.pid).ok_or_else(|| {
+            Failure::new(
+                ExitCode::Target,
+                format!("{}:{} has no manifest", instance.app_id, instance.pid),
+            )
+        })?;
+    Ok((instance, manifest))
 }
 
 /// The maps of a manifest, by logical name, with their physical names.

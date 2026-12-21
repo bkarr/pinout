@@ -116,11 +116,14 @@ impl Drop for ReplyQueue {
 }
 
 /// One reply item.
-struct ReplyItem {
+pub(crate) struct ReplyItem {
     done: bool,
-    ok: bool,
-    message: String,
-    data: Option<serde_json::Value>,
+    /// The command succeeded.
+    pub(crate) ok: bool,
+    /// What happened.
+    pub(crate) message: String,
+    /// The document of `status` and `describe`, the tap of `tap-output`.
+    pub(crate) data: Option<serde_json::Value>,
 }
 
 fn parse_reply(bytes: &[u8], id: u64) -> Option<ReplyItem> {
@@ -145,8 +148,15 @@ fn parse_reply(bytes: &[u8], id: u64) -> Option<ReplyItem> {
 }
 
 fn send(instance: &Instance, line: &str) -> Result<(), Failure> {
-    let name = control_queue_name(&instance.app_id, instance.pid);
-    Queue::open(&name, Mode::Write)
+    send_to(
+        instance,
+        &control_queue_name(&instance.app_id, instance.pid),
+        line,
+    )
+}
+
+fn send_to(instance: &Instance, name: &str, line: &str) -> Result<(), Failure> {
+    Queue::open(name, Mode::Write)
         .and_then(|q| q.add(line.as_bytes()))
         .map_err(|e| {
             let why = if e.is_full() {
@@ -170,7 +180,7 @@ fn ctl(
     let me = std::process::id();
     // Checked here, so a mistyped command is a usage error at once and
     // not a round trip.
-    let mut request: Request = parse::parse(line_of(args).as_bytes(), &Source::Cli(me));
+    let request: Request = parse::parse(line_of(args).as_bytes(), &Source::Cli(me));
     let command = match &request.command {
         Ok(c) => c.clone(),
         Err(why) => return Err(Failure::new(ExitCode::Usage, why.to_string())),
@@ -191,18 +201,50 @@ fn ctl(
         return Ok(ExitCode::Ok);
     }
 
-    let id = 1;
+    let queue = control_queue_name(&instance.app_id, instance.pid);
+    let r = exchange(&instance, &queue, request, 1, timeout, roots)?;
+    match &r.data {
+        Some(data) if show == Show::Data || r.message.is_empty() => {
+            let text = serde_json::to_string_pretty(data).unwrap_or_default();
+            let _ = writeln!(out, "{text}");
+        }
+        _ if r.message.is_empty() => {}
+        _ => {
+            let _ = writeln!(out, "{}", r.message.trim_end_matches('\n'));
+        }
+    }
+    Ok(if r.ok {
+        ExitCode::Ok
+    } else {
+        ExitCode::Command
+    })
+}
+
+/// Sends `request` on the control queue `queue` of `instance`, with a
+/// reply queue of this process numbered `id`, and waits at most `timeout`
+/// for its outcome (spec §8.3).
+pub(crate) fn exchange(
+    instance: &Instance,
+    queue: &str,
+    mut request: Request,
+    id: u64,
+    timeout: Duration,
+    roots: &Roots,
+) -> Result<ReplyItem, Failure> {
+    let me = std::process::id();
     let reply_name = reply_queue_name(&instance.app_id, me, id);
-    let queue = Queue::create(&reply_name, REPLY_DEPTH, Mode::Read).map_err(|e| {
+    let created = Queue::create(&reply_name, REPLY_DEPTH, Mode::Read).map_err(|e| {
         Failure::new(
             ExitCode::Runtime,
             format!("cannot create the reply queue: {e}"),
         )
     })?;
-    let reply = ReplyQueue(Some(queue));
+    let reply = ReplyQueue(Some(created));
     request.id = Some(id);
     request.reply = Some(reply_name);
-    send(&instance, &render(&request)?)?;
+    let line = parse::render_request(&request)
+        .ok_or_else(|| Failure::new(ExitCode::Usage, "the command cannot be sent"))?;
+    send_to(instance, queue, &line)?;
 
     let deadline = Instant::now().checked_add(timeout);
     let mut buf = RecvBuf::new();
@@ -215,24 +257,10 @@ fn ctl(
             .remove_timeout(&mut buf, POLL)
             .map_err(|e| Failure::new(ExitCode::Runtime, format!("cannot read the reply: {e}")))?;
         if let Some(r) = item.and_then(|i| parse_reply(i.bytes(), id)) {
-            if !r.done {
-                continue;
+            if r.done {
+                return Ok(r);
             }
-            match &r.data {
-                Some(data) if show == Show::Data || r.message.is_empty() => {
-                    let text = serde_json::to_string_pretty(data).unwrap_or_default();
-                    let _ = writeln!(out, "{text}");
-                }
-                _ if r.message.is_empty() => {}
-                _ => {
-                    let _ = writeln!(out, "{}", r.message.trim_end_matches('\n'));
-                }
-            }
-            return Ok(if r.ok {
-                ExitCode::Ok
-            } else {
-                ExitCode::Command
-            });
+            continue;
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(Failure::new(

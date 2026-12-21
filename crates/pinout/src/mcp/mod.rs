@@ -8,7 +8,9 @@
 //! ```
 //!
 //! It offers the map tools of BB-9: `map_get`, `map_scan`, `map_add`,
-//! `map_put`, `map_update` and `map_delete`, each with a `map` argument.
+//! `map_put`, `map_update` and `map_delete`, each with a `map` argument;
+//! and the application tools of I-8 (`app`): `status`, `describe`,
+//! `object_metrics`, `output_tail` and `control`.
 //! Run inside an instance of the target, it keeps to that group's map
 //! access, as `pinout map` does (BB-3a): a tool lists only the maps the
 //! group may use for it, and a tool none of them allows is not offered.
@@ -19,6 +21,8 @@
 //!
 //! Standard output carries protocol messages only; diagnostics go to
 //! standard error.
+
+mod app;
 
 use std::io::{BufRead, Write};
 
@@ -206,7 +210,7 @@ impl Tool {
 /// that it can correct itself.
 #[derive(Debug, Clone, PartialEq)]
 struct ToolError {
-    message: String,
+    pub(crate) message: String,
     /// The entry's token now, after `exists` or a token mismatch.
     token: Option<i64>,
 }
@@ -253,6 +257,8 @@ pub struct Server {
     roots: Roots,
     caller: Caller,
     version: Option<String>,
+    /// The number of the last reply queue used.
+    next_id: u64,
 }
 
 impl Server {
@@ -264,6 +270,7 @@ impl Server {
             roots,
             caller,
             version: None,
+            next_id: 0,
         }
     }
 
@@ -280,10 +287,17 @@ impl Server {
             .collect()
     }
 
+    /// True if the caller runs inside an instance of the application of
+    /// `manifest`, so that the group's access applies.
+    fn guarded(&self, manifest: &Manifest) -> bool {
+        let target = format!("{}_{}", manifest.app_id, manifest.pid);
+        access::applies(self.caller.instance.as_deref(), &target, false)
+    }
+
     /// `tools/list`: the tools the caller may use, each with its maps.
     fn tools(&self) -> Result<Json, Failure> {
-        let manifest = mapcli::manifest_of(&self.target, &self.roots)?;
-        let tools: Vec<Json> = TOOLS
+        let (instance, manifest) = mapcli::found(&self.target, &self.roots)?;
+        let mut tools: Vec<Json> = TOOLS
             .into_iter()
             .filter_map(|t| {
                 let maps = self.maps_for(&manifest, t);
@@ -302,7 +316,45 @@ impl Server {
                 })
             })
             .collect();
+        let guarded = self.guarded(&manifest);
+        if let Some(channel) = app::Channel::of(instance, &manifest, &self.caller, guarded) {
+            tools.extend(
+                app::APP_TOOLS
+                    .into_iter()
+                    .filter(|t| channel.offers(*t))
+                    .map(|t| t.listing(&manifest.app_id, &channel)),
+            );
+        }
         Ok(json!({ "tools": tools }))
+    }
+
+    /// `tools/call` for an application tool.
+    fn call_app(
+        &mut self,
+        tool: app::AppTool,
+        args: &JsonMap<String, Json>,
+    ) -> Result<Json, ToolError> {
+        let (instance, manifest) = mapcli::found(&self.target, &self.roots)?;
+        let guarded = self.guarded(&manifest);
+        let channel =
+            app::Channel::of(instance, &manifest, &self.caller, guarded).ok_or_else(|| {
+                ToolError::new(format!(
+                    "`{}` needs a control queue, and this group has none (`control.allow`)",
+                    tool.name()
+                ))
+            })?;
+        if !channel.offers(tool) {
+            return Err(ToolError::new(format!(
+                "this group's `control.allow` does not allow `{}`",
+                tool.name()
+            )));
+        }
+        app::Calls {
+            channel: &channel,
+            roots: &self.roots,
+            next_id: &mut self.next_id,
+        }
+        .call(tool, args)
     }
 
     /// `tools/call` for a tool that exists: its result, or why it failed.
@@ -433,46 +485,72 @@ impl Server {
     }
 
     /// What the client is told at `initialize`, for the access it has:
-    /// the compare-and-swap advice only where `map_update` is offered.
+    /// the maps it may read and write, with the compare-and-swap advice
+    /// where `map_update` is offered, and the application tools.
     fn instructions(&self) -> String {
-        let mut text = format!(
-            "Tools for the shared maps of the pinout application `{}`. Values are strings or \
-             lists of strings.",
-            self.target
-        );
-        let Ok(manifest) = mapcli::manifest_of(&self.target, &self.roots) else {
+        let mut text = format!("Tools for the pinout application `{}`.", self.target);
+        let Ok((instance, manifest)) = mapcli::found(&self.target, &self.roots) else {
             return text;
         };
-        let writable = self.maps_for(&manifest, Tool::Update);
         let readable = self.maps_for(&manifest, Tool::Get);
-        if writable.is_empty() {
-            text.push_str(&format!(
-                " This session may only read, and only {}.",
-                names(&readable)
-            ));
-        } else {
-            text.push_str(
-                " To change an entry without overwriting someone else's change, read it with \
-                 map_get, then map_update with its token; on a token mismatch, read it again \
-                 and retry.",
-            );
+        let writable = self.maps_for(&manifest, Tool::Update);
+        if !readable.is_empty() || !writable.is_empty() {
+            text.push_str(" Its shared maps hold strings or lists of strings.");
+            if writable.is_empty() {
+                text.push_str(&format!(
+                    " This session may only read maps, and only {}.",
+                    names(&readable)
+                ));
+            } else {
+                text.push_str(
+                    " To change an entry without overwriting someone else's change, read it \
+                     with map_get, then map_update with its token; on a token mismatch, read \
+                     it again and retry.",
+                );
+            }
+        }
+        let guarded = self.guarded(&manifest);
+        if let Some(channel) = app::Channel::of(instance, &manifest, &self.caller, guarded) {
+            let offered: Vec<String> = app::APP_TOOLS
+                .into_iter()
+                .filter(|t| channel.offers(*t))
+                .map(|t| t.name().to_owned())
+                .collect();
+            if !offered.is_empty() {
+                text.push_str(&format!(
+                    " To look at the application and act on it: {}.",
+                    names(&offered)
+                ));
+            }
+            if channel.holds() {
+                text.push_str(
+                    " Commands this session sends, other than status and describe, wait for \
+                     an operator's approval before they run.",
+                );
+            }
         }
         text
     }
 
-    fn tools_call(&self, params: &Json) -> Result<Json, (i64, String)> {
+    fn tools_call(&mut self, params: &Json) -> Result<Json, (i64, String)> {
         let name = params
             .get("name")
             .and_then(Json::as_str)
             .ok_or((INVALID_PARAMS, "`name` is missing".to_owned()))?;
-        let tool = Tool::of(name).ok_or((INVALID_PARAMS, format!("unknown tool: {name}")))?;
         let empty = JsonMap::new();
         let args = match params.get("arguments") {
             None | Some(Json::Null) => &empty,
             Some(Json::Object(a)) => a,
             Some(_) => return Err((INVALID_PARAMS, "`arguments` is not an object".to_owned())),
         };
-        Ok(match self.call(tool, args) {
+        let outcome = if let Some(tool) = Tool::of(name) {
+            self.call(tool, args)
+        } else if let Some(tool) = app::AppTool::of(name) {
+            self.call_app(tool, args)
+        } else {
+            return Err((INVALID_PARAMS, format!("unknown tool: {name}")));
+        };
+        Ok(match outcome {
             Ok(data) => json!({
                 "content": [{ "type": "text", "text": data.to_string() }],
                 "structuredContent": data,

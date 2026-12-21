@@ -1106,7 +1106,10 @@ drops. `status` shows the counts.
 
 `pinout mcp <app>` is an MCP server, on standard input and output, with
 tools for the application's maps: `map_get`, `map_scan`, `map_add`,
-`map_put`, `map_update` and `map_delete`. An agent that can use MCP
+`map_put`, `map_update` and `map_delete`. It also has tools for the
+application itself: `status`, `describe`, `object_metrics`,
+`output_tail`, which listens to some instances' output for a few seconds,
+and `control`, which sends a command such as `restart worker#2`. An agent that can use MCP
 servers starts it as one, for example in an `.mcp.json`:
 
 ```json
@@ -1116,7 +1119,22 @@ servers starts it as one, for example in an `.mcp.json`:
 Started from inside the application, by one of its instances, the server
 offers only what that group may do with `pinout map`: a group that only
 `reads = ["board"]` gets `map_get` and `map_scan` on `board`, and nothing
-else. From an operator's shell every map is offered.
+else. From an operator's shell every map and tool is offered.
+
+The application tools follow the group's `control.allow` the same way. An
+agent group with
+
+```toml
+control = { allow = ["status", "describe", "restart"], approve = true }
+```
+
+gets `status`, `object_metrics`, `describe` and `control`, and `control`
+may only send `restart`. Its commands go through its own control queue,
+so pinout checks them as for any of its processes. With `approve`, a
+restart waits for you: `control` answers after 10 s that the command is
+waiting for approval, and `pinout ctl <app> approve <id>` runs it (the
+id is in `pinout ctl <app> status`, under `held`). A group without
+`control.allow` gets only the map tools.
 
 The tools give tokens as `pinout map` does: read an entry with `map_get`,
 change it with `map_update` and the token, and on a token mismatch read it

@@ -92,6 +92,18 @@ pub struct ObjectLine {
     pub logical: String,
 }
 
+/// The commands a group may send on its own control queue (§8.1, I-6),
+/// and whether they wait for approval (I-7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowLine {
+    /// The group.
+    pub group: String,
+    /// Its `control.allow`, in order.
+    pub commands: Vec<String>,
+    /// `control.approve`.
+    pub approve: bool,
+}
+
 /// One map a group may access (§11.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessLine {
@@ -137,6 +149,8 @@ pub struct Manifest {
     pub objects: Vec<ObjectLine>,
     /// Map access rights.
     pub access: Vec<AccessLine>,
+    /// `allow` lines.
+    pub allow: Vec<AllowLine>,
     /// Live process instances.
     pub procs: Vec<ProcLine>,
 }
@@ -155,6 +169,7 @@ impl Manifest {
             start_time,
             objects: Vec::new(),
             access: Vec::new(),
+            allow: Vec::new(),
             procs: Vec::new(),
         }
     }
@@ -250,6 +265,13 @@ impl Manifest {
                 let _ = writeln!(out, "access {} {} {mode}", a.group, a.map);
             }
         }
+        for a in &self.allow {
+            let commands = a.commands.join(",");
+            if word_ok(&a.group) && !a.commands.is_empty() && word_ok(&commands) {
+                let held = if a.approve { " approve" } else { "" };
+                let _ = writeln!(out, "allow {} {commands}{held}", a.group);
+            }
+        }
         for p in &self.procs {
             if word_ok(&p.group) {
                 let _ = writeln!(out, "proc {} {} {}", p.group, p.index, p.pid);
@@ -278,6 +300,23 @@ impl Manifest {
         let start = start.parse().map_err(|_| ManifestError::Header)?;
         let mut m = Self::new(app_id, pid, start);
         for line in lines {
+            let mut words = line.split_whitespace();
+            if let (Some("allow"), Some(group), Some(commands), approve, None) = (
+                words.next(),
+                words.next(),
+                words.next(),
+                words.next(),
+                words.next(),
+            ) {
+                if matches!(approve, None | Some("approve")) {
+                    m.allow.push(AllowLine {
+                        group: group.to_owned(),
+                        commands: commands.split(',').map(str::to_owned).collect(),
+                        approve: approve.is_some(),
+                    });
+                }
+                continue;
+            }
             let mut words = line.split_whitespace();
             let (Some(first), Some(second), Some(third)) =
                 (words.next(), words.next(), words.next())
@@ -420,6 +459,16 @@ mod tests {
             read: true,
             write: false,
         });
+        m.allow.push(AllowLine {
+            group: "tools".into(),
+            commands: vec!["status".into(), "restart".into()],
+            approve: true,
+        });
+        m.allow.push(AllowLine {
+            group: "viewer".into(),
+            commands: vec!["describe".into()],
+            approve: false,
+        });
         m.set_proc("server", 3, 48211);
         m.set_proc("client", 0, 48300);
         m
@@ -440,6 +489,8 @@ mod tests {
              queue pinout_rt_demo_eu1_4242_1 runtime tap 1\n\
              access workers registry rw\n\
              access viewer registry r\n\
+             allow tools status,restart approve\n\
+             allow viewer describe\n\
              proc server 3 48211\n\
              proc client 0 48300\n"
         );
@@ -465,6 +516,10 @@ mod tests {
                     proc server 1 12 extra\n\
                     proc server 2 13\n\
                     access g m rwx\n\
+                    allow g status maybe\n\
+                    allow g\n\
+                    allow g status approve extra\n\
+                    allow agent status,restart\n\
                     queue only-two\n\
                     \n\
                     map m_7 borrowed m\n";
@@ -480,6 +535,14 @@ mod tests {
             }]
         );
         assert!(m.access.is_empty());
+        assert_eq!(
+            m.allow,
+            [AllowLine {
+                group: "agent".into(),
+                commands: vec!["status".into(), "restart".into()],
+                approve: false,
+            }]
+        );
 
         for bad in [
             "",

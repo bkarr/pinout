@@ -337,6 +337,8 @@ struct Mcp {
     child: std::process::Child,
     out: std::io::BufReader<std::process::ChildStdout>,
     next: u64,
+    /// The instructions given at `initialize`.
+    told: String,
 }
 
 impl Mcp {
@@ -357,6 +359,7 @@ impl Mcp {
             child,
             out,
             next: 0,
+            told: String::new(),
         };
         let r = m.request(
             "initialize",
@@ -364,14 +367,10 @@ impl Mcp {
                                "clientInfo": {"name": "it", "version": "0"}}),
         );
         assert_eq!(r["result"]["protocolVersion"], "2025-06-18", "{r}");
-        let told = r["result"]["instructions"].as_str().unwrap().to_owned();
-        assert_eq!(told.contains("map_update"), as_group.is_none(), "{told}");
-        if as_group.is_some() {
-            assert!(
-                told.ends_with("This session may only read, and only `board`."),
-                "{told}"
-            );
-        }
+        r["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .clone_into(&mut m.told);
         m.send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
         m
     }
@@ -466,8 +465,9 @@ reads = ["board"]
 
     // Outside: everything.
     let mut m = Mcp::start(&run, None);
+    assert!(m.told.contains("map_update"), "{}", m.told);
     let tools = m.tools();
-    let names: Vec<&str> = tools.iter().map(|(n, _)| n.as_str()).collect();
+    let names: Vec<&str> = tools.iter().map(|(n, _)| n.as_str()).take(6).collect();
     assert_eq!(
         names,
         [
@@ -482,6 +482,7 @@ reads = ["board"]
     assert!(
         tools
             .iter()
+            .take(6)
             .all(|(_, maps)| *maps == json!(["board", "side"]))
     );
 
@@ -542,6 +543,13 @@ reads = ["board"]
 
     // Inside, as the reader: reads of the board only.
     let mut m = Mcp::start(&run, Some("reader"));
+    assert!(
+        m.told
+            .contains("This session may only read maps, and only `board`.")
+            && !m.told.contains("map_update"),
+        "{}",
+        m.told
+    );
     let tools = m.tools();
     assert_eq!(
         tools,
@@ -571,6 +579,178 @@ reads = ["board"]
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    run.shutdown(0);
+}
+
+/// verifies: I-8, I-6, I-7, I-4, O-5, I-1; spec: §11.7
+///
+/// The application tools of `pinout mcp`: status, describe, object
+/// metrics, a bounded output tail that removes its tap, and control.
+/// Outside the application they are all offered; inside an instance a
+/// group gets those its `control.allow` admits, its commands go through
+/// its own queue, and with `approve` a command waits and says so.
+#[test]
+fn mcp_application_tools_follow_the_groups_control_access() {
+    let body = r#"
+[objects.jobs]
+kind = "queue"
+
+[objects.board]
+kind = "map"
+
+[[stage]]
+name = "main"
+groups = ["ticker"]
+
+[process.ticker]
+instances = 1
+working_dir = "{dir}"
+exec = "/bin/sh"
+args = '''-c "n=0; while :; do n=$((n+1)); echo tick $n; sleep 0.1; done"'''
+settle = "20ms"
+
+[process.agent]
+tool = true
+working_dir = "{dir}"
+exec = "/bin/true"
+reads = ["board"]
+control = { allow = ["status", "restart"] }
+
+[process.careful]
+tool = true
+working_dir = "{dir}"
+exec = "/bin/true"
+control = { allow = ["restart"], approve = true }
+"#;
+    let mut run = Run::start("mcp2", body);
+    run.wait_running();
+    use serde_json::json;
+    let names = |tools: &[(String, serde_json::Value)]| -> Vec<String> {
+        tools.iter().map(|(n, _)| n.clone()).collect()
+    };
+
+    // Outside: every tool.
+    let mut m = Mcp::start(&run, None);
+    let all = names(&m.tools());
+    for t in [
+        "status",
+        "describe",
+        "object_metrics",
+        "output_tail",
+        "control",
+    ] {
+        assert!(all.iter().any(|n| n == t), "{t} in {all:?}");
+    }
+    assert!(m.told.contains("output_tail"), "{}", m.told);
+    let (err, status) = m.call("status", json!({}));
+    assert!(!err, "{status}");
+    assert_eq!(status["app"]["state"], "running");
+    let (err, described) = m.call("describe", json!({"history": true}));
+    assert!(!err && described["graph"].is_array(), "{described}");
+    let (err, metrics) = m.call("object_metrics", json!({"object": "jobs"}));
+    assert!(!err, "{metrics}");
+    assert_eq!(metrics["objects"].as_array().unwrap().len(), 1);
+    assert_eq!(metrics["objects"][0]["logical"], "jobs");
+    let (err, none) = m.call("object_metrics", json!({"object": "nope"}));
+    assert!(
+        err && none["error"] == "there is no object `nope`",
+        "{none}"
+    );
+
+    let (err, tail) = m.call("output_tail", json!({"selector": "ticker", "seconds": 1}));
+    assert!(!err, "{tail}");
+    let lines = tail["lines"].as_array().unwrap();
+    assert!(lines.len() >= 3, "{tail}");
+    for l in lines {
+        assert_eq!(l["group"], "ticker", "{l}");
+        assert_eq!(l["stream"], "out", "{l}");
+        assert!(l["line"].as_str().unwrap().starts_with("tick "), "{l}");
+    }
+    let (_, few) = m.call(
+        "output_tail",
+        json!({"selector": "ticker", "seconds": 5, "max_lines": 2}),
+    );
+    assert_eq!(few["lines"].as_array().unwrap().len(), 2, "{few}");
+    assert_eq!(few["truncated"], true);
+    // Both taps are gone again.
+    assert!(m.call("status", json!({})).1.get("taps").is_none());
+
+    let first = run.pid_of(0, "ticker", 0);
+    let mark = run.mark();
+    let (err, done) = m.call("control", json!({"command": "restart ticker"}));
+    assert!(!err && done["ok"] == true, "{done}");
+    let (_, audit) = run.wait_after(mark, "the audit line", |r| {
+        r["fields"]["audit"] == "true" && msg(r).contains("restart ticker")
+    });
+    assert!(msg(&audit).contains("mcp:"), "{audit}");
+    assert_ne!(run.pid_of(mark, "ticker", 0), first);
+    let (err, bad) = m.call("control", json!({"command": "frobnicate"}));
+    assert!(
+        err && bad["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("not a control command"),
+        "{bad}"
+    );
+    assert_eq!(m.end(), Some(0));
+
+    // Inside, as `agent`: what its allow-list admits, through its queue.
+    let mut m = Mcp::start(&run, Some("agent"));
+    assert_eq!(
+        names(&m.tools()),
+        ["map_get", "map_scan", "status", "object_metrics", "control"]
+    );
+    assert!(!m.call("status", json!({})).0);
+    let (err, refused) = m.call("control", json!({"command": "stop ticker"}));
+    assert!(err, "{refused}");
+    assert!(
+        refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("may not send `stop`"),
+        "{refused}"
+    );
+    let (err, refused) = m.call("describe", json!({}));
+    assert!(
+        err && refused["error"]
+            .as_str()
+            .unwrap()
+            .contains("does not allow `describe`"),
+        "{refused}"
+    );
+    let (err, done) = m.call("control", json!({"command": "restart ticker"}));
+    assert!(!err, "{done}");
+    assert_eq!(m.end(), Some(0));
+
+    // Inside, as `careful`: its command waits for an operator.
+    let mut m = Mcp::start(&run, Some("careful"));
+    assert_eq!(names(&m.tools()), ["control"]);
+    assert!(
+        m.told.contains("wait for an operator's approval"),
+        "{}",
+        m.told
+    );
+    let (err, waiting) = m.call(
+        "control",
+        json!({"command": "restart ticker", "timeout_s": 2}),
+    );
+    assert!(err, "{waiting}");
+    assert!(
+        waiting["error"]
+            .as_str()
+            .unwrap()
+            .contains("waiting for an operator's approval"),
+        "{waiting}"
+    );
+    assert_eq!(m.end(), Some(0));
+    let doc = crate::p2::status(&run);
+    assert_eq!(doc["held"][0]["group"], "careful", "{doc}");
+    run.ctl_ok(&["deny", &doc["held"][0]["id"].to_string()]);
+
+    // A group without a control queue gets none of these tools.
+    let mut m = Mcp::start(&run, Some("ticker"));
+    assert!(m.tools().is_empty());
+    assert_eq!(m.end(), Some(0));
     run.shutdown(0);
 }
 

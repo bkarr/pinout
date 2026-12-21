@@ -1013,6 +1013,7 @@ queue pinout_ctl_demo_eu1_4242 control control
 queue work_q_4242 owned work_q              <kind> <physical name> <role> <logical name>
 map registry exported registry
 access workers registry rw                  access <group> <map> r|w|rw
+allow agent status,restart approve          allow <group> <commands> [approve]
 proc server 3 48211                         proc <group> <index> <pid>
 ```
 
@@ -1027,6 +1028,9 @@ proc server 3 48211                         proc <group> <index> <pid>
 - One **`access`** line per group and map the group may access (§11.3):
   `r` (get, dump), `w` or `rw`. A group with a map in its `writes` but not
   its `reads` gets `w`.
+- One **`allow`** line per group with a `control.allow` (§8.1): its
+  commands, comma-separated, and `approve` if it has `control.approve`
+  (§8.8). `pinout mcp` offers a group the tools these admit (§11.7).
 - One **`proc`** line per live process instance. The tee children of
   fan-outs and taps (§10.8, §11.5) have `proc` lines too, under the group
   `pinout.tee`.
@@ -2078,20 +2082,20 @@ group's `reads` or `writes`:
 With `"fail"` there is no warning: a full map makes writers get an error,
 which they see and can handle.
 
-### 11.7 MCP map tools (BB-9, P3)
+### 11.7 MCP tools (BB-9, I-8, P3)
 
 `pinout mcp <target>` is a Model Context Protocol server on standard
 input and output: one JSON-RPC 2.0 message per line, protocol versions
 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 (a client that asks for
 another is offered the newest). It serves tools only: the map tools of
-BB-9, the first part of I-8. Standard output carries nothing but protocol
-messages.
+BB-9 and the application tools of I-8. Standard output carries nothing
+but protocol messages.
 
 - **Target.** It is resolved as for `ctl` (§14.2) when the server starts;
   a target that is not running exits 4 before anything is served. Each
   call reads the manifest again, so a reload, or a new pinout of the same
   application, is followed.
-- **Tools.** Each takes the map's logical name, `map`:
+- **Map tools.** Each takes the map's logical name, `map`:
 
   | Tool | Arguments | Result |
   |---|---|---|
@@ -2103,24 +2107,55 @@ messages.
   | `map_delete` | `map`, `key`, `token` (optional) | `{key, deleted: true}`; with a token, only if the entry still has it |
 
   A value is a string or a list of strings; a stored value of another
-  type is read in the snapshot's form (§11.2). The result is in
-  `structuredContent`, and as JSON text in `content`.
-- **Access.** Outside the application every map is offered. Run inside
-  an instance of the target, the server applies the group's map access
-  as `pinout map` does (§11.3, BB-3a), with `read_only` (§11.8): a tool's
-  `map` argument lists only the maps the group may use with it (read for
-  `map_get` and `map_scan`, write for the rest), and a tool that no map
-  allows is left out of `tools/list`. A call on another map is refused.
+  type is read in the snapshot's form (§11.2). The map tools do not go
+  through pinout: they call libshr directly, as `pinout map` does.
+- **Application tools.** Each sends one or two control commands (§8) and
+  waits for the outcome, as `pinout ctl` does (§14.4). Its commands carry
+  `@from=mcp:<pid>`, so pinout logs them with that source; through a
+  group's queue the source is `group:<name>` (§8.1):
+
+  | Tool | Arguments | Commands | Result |
+  |---|---|---|---|
+  | `status` | none | `status` | the status document (§12.5) |
+  | `describe` | `history` (default false) | `describe [history]` | the describe document (§12.5) |
+  | `object_metrics` | `object` (optional), `history` (default false) | `status`, or `describe history` | `{objects: [...]}`, the status document's `objects`, or the one named |
+  | `output_tail` | `selector`, `seconds` (1 to 60, default 5), `max_lines` (1 to 5000, default 200) | `tap-output`, then `untap-output` | `{lines: [{group, index, pid, stream, line}], truncated}` |
+  | `control` | `command`, `timeout_s` (1 to 600, optional) | the command | `{ok, message, data?}` |
+
+  `output_tail` reads its tap (§12.6) for `seconds`, or until `max_lines`
+  lines, then ends it; it ends it also when reading fails. `control`
+  waits as long as `pinout ctl` would (§14.4) unless given `timeout_s`.
+- **Access.** Outside the application every tool and map is offered, and
+  commands go to the main control queue. Run inside an instance of the
+  target, the server applies the group's access:
+  - Map tools follow the group's map access, as `pinout map` does (§11.3,
+    BB-3a), with `read_only` (§11.8). A tool's `map` argument lists only
+    the maps the group may use with it (read for `map_get` and
+    `map_scan`, write for the rest). A tool that no map allows is left
+    out of `tools/list`, and a call on another map is refused.
+  - Commands go to the group's own control queue, so pinout applies its
+    `control.allow` and `control.approve` (§8.1, §8.8), as for any of the
+    group's processes. The server reads them from the manifest's `allow`
+    line (§5.5). `status` and `object_metrics` need `status`, `describe`
+    needs `describe`, and `output_tail` needs both `tap-output` and
+    `untap-output`. `control` is offered if anything is allowed, and its
+    description lists what. A group without `control.allow` gets no
+    application tools. With `approve`, a command other than `status` and
+    `describe` gets no outcome until an operator decides. `control` then
+    waits 10 s by default and answers that the command is waiting for
+    approval; it stays held.
+
   As with `pinout map`, this guards against mistakes; it is not a security
   boundary (BB-10).
 - **Errors.** What goes wrong in a call is a result with `isError: true`
-  and `{error}`, for the model to read: a missing key, an absent map,
-  access denied, a bad argument. After `exists` or a token mismatch it
-  also has the entry's current `token`, so the agent can read and retry.
-  An unknown tool or method, a message that is not JSON, and a batch are
+  and `{error}`, for the model to read. For example: a missing key, an
+  absent map, access denied, a bad argument, a command that is not
+  allowed or that failed. After `exists` or a token mismatch it also has
+  the entry's current `token`, so the agent can read and retry. An
+  unknown tool or method, a message that is not JSON, and a batch are
   JSON-RPC errors.
-- The rest of I-8 (describe, status, metrics, output taps and control as
-  tools) is not built.
+- **Results.** A result is in `structuredContent`, and as JSON text in
+  `content`.
 
 ### 11.8 Isolation and read-only access (BB-10, BB-11)
 
@@ -2516,7 +2551,7 @@ pinout schema   [config | status | describe]                     (P2)
 pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
                                            [--stdin | --file <path>]   (P2, 11.3)
 pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>]   (P2, internal)
-pinout mcp      <target>                                         (P3, map tools only)
+pinout mcp      <target>                                         (P3)
 ```
 
 `[vars...]` are variable files and `name=value` pairs, in any order; later
@@ -2714,7 +2749,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8), held commands (§8.8) and the MCP map tools (§11.7) are built. |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8), held commands (§8.8) and the MCP tools (§11.7) are built. |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).
