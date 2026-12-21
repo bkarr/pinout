@@ -1102,6 +1102,27 @@ blocking = ["ev_audit"]       # must not miss one: the fan-out waits for room
 Outputs not in `blocking` drop items when they are full, and count the
 drops. `status` shows the counts.
 
+### Agents that speak MCP
+
+`pinout mcp <app>` is an MCP server, on standard input and output, with
+tools for the application's maps: `map_get`, `map_scan`, `map_add`,
+`map_put`, `map_update` and `map_delete`. An agent that can use MCP
+servers starts it as one, for example in an `.mcp.json`:
+
+```json
+{ "mcpServers": { "board": { "command": "pinout", "args": ["mcp", "board_r1"] } } }
+```
+
+Started from inside the application, by one of its instances, the server
+offers only what that group may do with `pinout map`: a group that only
+`reads = ["board"]` gets `map_get` and `map_scan` on `board`, and nothing
+else. From an operator's shell every map is offered.
+
+The tools give tokens as `pinout map` does: read an entry with `map_get`,
+change it with `map_update` and the token, and on a token mismatch read it
+again. A failed call says why, with the current token where there is one,
+so the agent can retry.
+
 ### Isolation: what pinout does not protect
 
 Every process runs as pinout's user, and can open every object in

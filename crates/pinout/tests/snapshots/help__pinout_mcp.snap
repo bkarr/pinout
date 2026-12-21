@@ -2,7 +2,7 @@
 source: crates/pinout/tests/help.rs
 expression: "help(&[&name])"
 ---
-Serve the Model Context Protocol for a running application (not implemented in this version)
+Serve the Model Context Protocol on stdin and stdout: tools for the maps of a running application
 
 Usage: pinout mcp <TARGET>
 

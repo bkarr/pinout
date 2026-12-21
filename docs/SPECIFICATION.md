@@ -2080,13 +2080,47 @@ which they see and can handle.
 
 ### 11.7 MCP map tools (BB-9, P3)
 
-Not built: `pinout mcp` exists as a subcommand and answers "not implemented
-yet". As specified, `pinout mcp` (I-8) exposes, for each map on the calling group's allow-list,
-the tools `map_get`, `map_add`, `map_put`, `map_update` (with a token),
-`map_delete` and `map_scan` (by prefix). The
-allow-list is `control = { maps = { board = "rw", facts = "r" } }`, where
-`r` allows get and scan, and `rw` allows everything. These tools may be
-delivered before the rest of `pinout mcp`.
+`pinout mcp <target>` is a Model Context Protocol server on standard
+input and output: one JSON-RPC 2.0 message per line, protocol versions
+2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05 (a client that asks for
+another is offered the newest). It serves tools only: the map tools of
+BB-9, the first part of I-8. Standard output carries nothing but protocol
+messages.
+
+- **Target.** It is resolved as for `ctl` (§14.2) when the server starts;
+  a target that is not running exits 4 before anything is served. Each
+  call reads the manifest again, so a reload, or a new pinout of the same
+  application, is followed.
+- **Tools.** Each takes the map's logical name, `map`:
+
+  | Tool | Arguments | Result |
+  |---|---|---|
+  | `map_get` | `map`, `key` | `{key, value, token, type}` |
+  | `map_scan` | `map`, `prefix` (default `""`), `limit` (1 to 1000, default 100) | `{entries: [{key, value}], truncated}`, sorted by key |
+  | `map_add` | `map`, `key`, `value` | `{key, token}`; only if the key is absent |
+  | `map_put` | `map`, `key`, `value` | `{key, token}` |
+  | `map_update` | `map`, `key`, `token`, `value` | `{key, token}`; only if the entry still has `token` |
+  | `map_delete` | `map`, `key`, `token` (optional) | `{key, deleted: true}`; with a token, only if the entry still has it |
+
+  A value is a string or a list of strings; a stored value of another
+  type is read in the snapshot's form (§11.2). The result is in
+  `structuredContent`, and as JSON text in `content`.
+- **Access.** Outside the application every map is offered. Run inside
+  an instance of the target, the server applies the group's map access
+  as `pinout map` does (§11.3, BB-3a), with `read_only` (§11.8): a tool's
+  `map` argument lists only the maps the group may use with it (read for
+  `map_get` and `map_scan`, write for the rest), and a tool that no map
+  allows is left out of `tools/list`. A call on another map is refused.
+  As with `pinout map`, this guards against mistakes; it is not a security
+  boundary (BB-10).
+- **Errors.** What goes wrong in a call is a result with `isError: true`
+  and `{error}`, for the model to read: a missing key, an absent map,
+  access denied, a bad argument. After `exists` or a token mismatch it
+  also has the entry's current `token`, so the agent can read and retry.
+  An unknown tool or method, a message that is not JSON, and a batch are
+  JSON-RPC errors.
+- The rest of I-8 (describe, status, metrics, output taps and control as
+  tools) is not built.
 
 ### 11.8 Isolation and read-only access (BB-10, BB-11)
 
@@ -2482,7 +2516,7 @@ pinout schema   [config | status | describe]                     (P2)
 pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
                                            [--stdin | --file <path>]   (P2, 11.3)
 pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>]   (P2, internal)
-pinout mcp      <target>                                         (P3, not built)
+pinout mcp      <target>                                         (P3, map tools only)
 ```
 
 `[vars...]` are variable files and `name=value` pairs, in any order; later
@@ -2680,7 +2714,7 @@ names no requirement fails it.
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
 | M5 | Replies, `status`, `describe`, maps, reload, scale, notifications, event hooks, journald, systemd, pid file, watches, secrets from files; map seeding and snapshots, `pinout map` with its access guard, `max_runtime`, `max_instances`, finish condition, fan-out, eviction warning | P2 core | Built. |
 | M6 | Managed protocol, settings, taps, tee, output taps, tool groups, group control queues | **All P2 requirements met** — 1.0 | Built; the core is checked against `spec/tap.qnt`, and every P2 requirement has a tagged test. The managed channel, tap and untap under load (ordered and unordered), output taps, tool groups and group control queues are tested end to end; the soak and chaos suites have been run for 300 s each. CI passes on x86_64 and aarch64, and a static musl binary is built and tested on x86_64. The guide has no generated config reference (NF-9). |
-| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8) and held commands (§8.8) are built. Of the rest, some keys are parsed and validated, each with a warning that it has no effect (§14.3). |
+| M7 | Overlays, approval, MCP (map tools may come first), calendar schedules, lock, affinity, read-only maps | P3 as needed | The lock (§13.7), calendar schedules (§13.3), read-only maps (§11.8), held commands (§8.8) and the MCP map tools (§11.7) are built. |
 
 The detailed status of every work package, and the list of known
 deviations and open items, is in [PLAN.md](PLAN.md).

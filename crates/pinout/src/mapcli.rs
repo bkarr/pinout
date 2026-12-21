@@ -92,7 +92,7 @@ fn runtime(message: impl Into<String>) -> Failure {
 }
 
 /// The group's access, from the manifest's `access` lines.
-fn group_access(manifest: &Manifest, group: &str) -> GroupAccess {
+pub(crate) fn group_access(manifest: &Manifest, group: &str) -> GroupAccess {
     let lines = || manifest.access.iter().filter(|a| a.group == group);
     GroupAccess {
         group: group.to_owned(),
@@ -161,7 +161,7 @@ fn token_of(text: &str) -> Result<Token, Failure> {
 
 /// A stored value as JSON: a string, an array of strings, or the base64
 /// form.
-fn value_json(v: &SeedValue) -> Json {
+pub(crate) fn value_json(v: &SeedValue) -> Json {
     match v {
         SeedValue::Utf8(s) => json!(s),
         SeedValue::Vector(f) => json!(f),
@@ -218,23 +218,9 @@ fn get(
         .map_err(|e| runtime(e.to_string()))?
         .ok_or_else(|| refused(format!("key not found: {key}")))?;
     if json {
-        let value = board::stored_value(&item.value).map_or_else(
-            || {
-                // A vector with a field that is not text: every field in
-                // its own form.
-                Json::Array(
-                    item.value
-                        .fields
-                        .iter()
-                        .map(|(t, b)| value_json(&snapshot::stored_item(&board::type_name(t), b)))
-                        .collect(),
-                )
-            },
-            |v| value_json(&v),
-        );
         let doc = json!({
             "key": key,
-            "value": value,
+            "value": stored_json(&item.value),
             "token": item.token.get(),
             "type": board::type_name(item.value.ty),
         });
@@ -247,6 +233,55 @@ fn get(
     }
     let _ = writeln!(err, "token {}", item.token);
     Ok(())
+}
+
+/// A stored value as JSON ([`value_json`]); a vector with a field that is
+/// not text has every field in its own form.
+pub(crate) fn stored_json(value: &shr::ItemRef<'_>) -> Json {
+    board::stored_value(value).map_or_else(
+        || {
+            Json::Array(
+                value
+                    .fields
+                    .iter()
+                    .map(|(t, b)| value_json(&snapshot::stored_item(&board::type_name(t), b)))
+                    .collect(),
+            )
+        },
+        |v| value_json(&v),
+    )
+}
+
+/// The manifest of the instance a target names.
+pub(crate) fn manifest_of(target: &str, roots: &Roots) -> Result<Manifest, Failure> {
+    let instance = ctl::find(target, roots)?;
+    Manifest::read_for(&roots.shm, &instance.app_id, instance.pid).ok_or_else(|| {
+        Failure::new(
+            ExitCode::Target,
+            format!("{}:{} has no manifest", instance.app_id, instance.pid),
+        )
+    })
+}
+
+/// The maps of a manifest, by logical name, with their physical names.
+pub(crate) fn maps_of(manifest: &Manifest) -> Vec<(String, String)> {
+    manifest
+        .objects
+        .iter()
+        .filter(|o| o.kind == "map" && o.role != crate::objects::manifest::Role::Control)
+        .map(|o| (o.logical.clone(), o.physical.clone()))
+        .collect()
+}
+
+/// Opens a map by its physical name; `object` names it in messages.
+pub(crate) fn open_map(physical: &str, object: &str) -> Result<Map, Failure> {
+    Map::open(physical).map_err(|e| {
+        if e.is_not_found() {
+            Failure::new(ExitCode::Target, format!("map `{object}` no longer exists"))
+        } else {
+            runtime(e.to_string())
+        }
+    })
 }
 
 fn dump(

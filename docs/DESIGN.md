@@ -1465,7 +1465,7 @@ as they run. See [PLAN.md](PLAN.md) for the current state.
   4. open the map and do one call.
 
   The guard is `pinout_core::board::access`, a pure function, written so
-  that the MCP tools (BB-9, not built) can share it. Exit codes: invalid
+  that the MCP tools (`pinout::mcp`) share it. Exit codes: invalid
   UTF-8 in a value is a usage error (64); a full map with
   `when_full = "fail"` is a runtime failure (2).
 - **`max_runtime`** is a slot timer (`TimerKey::MaxRuntime`) set at
@@ -1606,6 +1606,7 @@ a line that finds it full is dropped and counted.
 | Daemon (H-7) | `host::daemon`, `host::pidfile` | Double fork through `os::sys`, **before** the tokio runtime is built (forking a multi-threaded process is unsafe). §6.2 step 3 is therefore ordered so that validation (single-threaded, no runtime) finishes first. |
 | systemd (H-8) | `host::systemd` | The `sd_notify` protocol spoken directly as datagrams to `NOTIFY_SOCKET`; no `sd-notify` dependency. The watchdog ping is sent from the supervisor loop, so a wedged supervisor stops petting it. |
 | Lock (H-1, P3) | built | `host/lock.rs`: `SingletonLock::acquire` in `run`, before the pid file; released when it is dropped, at every return of `run`. The link-count method of SPECIFICATION §13.7, with an `flock` around breaking a stale lock. The validator checks that `dir` exists (`path::lock_dir`). |
+| MCP map tools (BB-9, I-8, P3) | built | `pinout::mcp`: a synchronous loop over stdin lines, like `pinout map` with no tokio runtime. `Server::handle` takes one JSON-RPC message and returns at most one; `tools/list` and every `tools/call` read the manifest again, and use `mapcli`'s helpers and `board::access` for the guard, so the CLI and the tools cannot disagree. A failed call is a result with `isError`, not a JSON-RPC error, so that the model sees it. |
 | Held commands (I-7, P3) | built | `control/held.rs`: `on_command` checks `allow`, then holds what a group with `approve = true` sends (not `status` or `describe`) in `Core::held`, a list of at most 64 with the parsed command, the text without its envelope, and the reply target. `approve` re-checks `allow` and passes the command to `execute`, the dispatcher that `on_command` also uses, so an approved command runs as one that has just arrived. `begin_shutdown` answers and drops the list. The status document's `held` lists it. |
 | Read-only maps (BB-11, P3) | built | The plan puts a group's `read_only` in `PINOUT_READ_ONLY` and, for a managed group, appends the setting `read_only` (`plan::READ_ONLY_SETTING`). `GroupAccess::on` never gives write access to a read-only map, so the manifest's `access` lines, and the guard of `pinout map`, refuse it. The validator rules out a read-only map in `writes` or `rw` in `control.maps`, and a setting named `read_only`. Opening the map read-only is the process's part (`Map::open_read_only`). |
 | Calendar schedules (H-5c, P3) | built | `cron.rs` in the core parses five-field cron and finds the next time in a `jiff` time zone, with no I/O. `Host::wall_clock` and `Host::time_zone` give the core the wall clock (the fake host's keeps pace with the harness's clock) and the zone (`TimeZone::try_system`). A scheduled job's timer is armed for its next run, or for 60 s if that is sooner, so a step of the wall clock is followed within a minute. |
@@ -1912,7 +1913,7 @@ it after:
 | M4 | `control`, `sched` | readers, `ctl`, `list`, `clean`, signals, health, jobs, hooks, daemon |
 | M5 | `reload`, `board`, `status`, `notify`, `schema`; reload conformance | replies, maps, snapshots, `pinout map`, notifications, systemd, fan-out, HTTP documents |
 | M6 | `managed`, `managed::tap`; tap conformance | channel tasks, tap supervision, output taps (§10.6) |
-| M7 | partly built | built: lock, calendar schedules, read-only maps, held commands; not built: overlays, MCP |
+| M7 | partly built | built: lock, calendar schedules, read-only maps, held commands, MCP map tools; not built: overlays, the rest of MCP |
 
 ---
 
@@ -1976,8 +1977,8 @@ as built; [PLAN.md](PLAN.md) tracks the open items.
 - `clippy::undocumented_unsafe_blocks` and the `disallowed-methods` list
   for the clock (§14.3).
 - A `criterion` benchmark for the status documents (§12.3).
-- The P3 items not built yet: overlays, `pinout mcp`, affinity, built-in
-  ready checks, skiplists.
+- The P3 items not built yet: overlays, the MCP tools other than the map
+  tools, affinity, built-in ready checks, skiplists.
 - SO-1b in full: a new kind is one trait impl in `shr`, but the core and
   the binary each need a small addition too (§4.4).
 

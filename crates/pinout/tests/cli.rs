@@ -260,13 +260,10 @@ fn usage_errors_exit_64() {
 /// verifies: CLI-1, CLI-1b, CLI-1e, CLI-1f; spec: §14.1
 ///
 /// Every subcommand of the synopsis parses its arguments and fails for
-/// its own reasons; only `mcp` (P3) is declared and not built.
+/// its own reasons.
 #[test]
 fn every_subcommand_of_the_synopsis_is_declared() {
     let dir = dir_with(GOOD);
-    let out = pinout(dir.path(), &["mcp", "demo"]);
-    assert_eq!(out.status.code(), Some(64));
-    assert_eq!(text(&out.stderr), "pinout mcp: not implemented yet\n");
     #[cfg(feature = "p2")]
     {
         // No such application: exit 4, from each of them.
@@ -290,6 +287,7 @@ fn every_subcommand_of_the_synopsis_is_declared() {
                 "--no-guard",
                 "--stdin",
             ],
+            &["mcp", "no_such_app_anywhere"],
         ];
         for args in cases {
             let out = pinout(dir.path(), args);

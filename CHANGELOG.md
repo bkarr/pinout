@@ -5,7 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
-Nothing yet.
+- **MCP map tools**: `pinout mcp <target>` is a Model Context Protocol
+  server on stdio (it answered "not implemented yet"). Its tools read and
+  write the application's maps: `map_get`, `map_scan`, `map_add`,
+  `map_put`, `map_update` and `map_delete`, with compare-and-swap tokens.
+  Started inside an instance of the application, it offers only what the
+  group's map access allows, as `pinout map` does. The other tools of
+  I-8 (status, describe, control) are not built yet.
 
 ## 0.1.0 (2026-12-20)
 

@@ -353,13 +353,14 @@ them. The soak and chaos suites exist and have been run for 300 s each
 ## 10. M7 — P3, as needed
 
 Not scheduled; the singleton lock (H-1, H-1a), calendar schedules
-(H-5c), read-only maps (BB-11) and held commands (I-7) are built. What
-the code already does about the others: `pinout mcp` is in the CLI and prints "not
-implemented yet"; `kind = "skiplist"` is recognised and refused as not
-available. See §16.4.
+(H-5c), read-only maps (BB-11), held commands (I-7) and the MCP map
+tools (BB-9) are built. What the code already does about the others:
+`kind = "skiplist"` is recognised and refused as not available. See
+§16.4.
 
 Each item is independent, and is taken up when someone
-needs it: reload overlays (C-7f), `pinout mcp` (I-8; map tools BB-9 may come first), affinity and NUMA
+needs it: reload overlays (C-7f), the rest of `pinout mcp` (I-8:
+describe, status, metrics, output taps and control as tools), affinity and NUMA
 policy (P-12a),
 built-in ready checks (P-6d), skiplists (SO-6c).
 
@@ -534,8 +535,9 @@ specification or the design are recorded in those documents, not here.
     job's `schedule`, `read_only` and `control.approve` are built
     (SPECIFICATION §13.7, §13.3, §11.8, §8.8), and the warning
     `config::not_implemented` is gone with them.
-16. **`pinout mcp` is in the CLI and prints "not implemented yet"**
-    (I-8, BB-9), with exit 64.
+16. **`pinout mcp` serves the map tools only** (BB-9, SPECIFICATION
+    §11.7); the rest of I-8 (describe, status, metrics, output taps and
+    control as tools) is not built.
 17. **Not started at all:** reload overlays (C-7f), affinity and NUMA
     policy (P-12a), built-in ready checks (P-6d).
 

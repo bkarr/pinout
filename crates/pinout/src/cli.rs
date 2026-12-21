@@ -158,8 +158,8 @@ a usage error."
         #[arg(long)]
         drain: Option<String>,
     },
-    /// Serve the Model Context Protocol for a running application (not
-    /// implemented in this version).
+    /// Serve the Model Context Protocol on stdin and stdout: tools for the
+    /// maps of a running application.
     Mcp {
         /// `<app_id>` or `<app_id>:<pid>`.
         target: String,

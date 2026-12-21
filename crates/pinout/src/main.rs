@@ -14,6 +14,7 @@ mod host;
 mod http;
 mod httpreq;
 mod mapcli;
+mod mcp;
 mod objects;
 mod observe;
 mod os;
@@ -68,6 +69,7 @@ const fn is_p2(command: &Command) -> bool {
             | Command::Describe { .. }
             | Command::Schema { .. }
             | Command::Map { .. }
+            | Command::Mcp { .. }
             | Command::Tee { .. }
     )
 }
@@ -161,10 +163,7 @@ fn dispatch(cli: &Cli) -> ExitCode {
             copy,
             drain,
         } => tee::main(from, to, copy, drain.as_deref()),
-        other => {
-            eprintln!("pinout {}: not implemented yet", other.name());
-            ExitCode::Usage
-        }
+        Command::Mcp { target } => mcp::run(target, &mut std::io::stderr().lock()),
     }
 }
 

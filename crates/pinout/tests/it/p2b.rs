@@ -332,6 +332,240 @@ settle = "20ms"
     run.shutdown(0);
 }
 
+/// A `pinout mcp` session: one request per line in, one line out.
+struct Mcp {
+    child: std::process::Child,
+    out: std::io::BufReader<std::process::ChildStdout>,
+    next: u64,
+}
+
+impl Mcp {
+    fn start(run: &Run, as_group: Option<&str>) -> Self {
+        let mut cmd = Command::new(pinout_bin());
+        cmd.args(["mcp", &run.target()])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .env_remove("PINOUT_INSTANCE")
+            .env_remove("PINOUT_GROUP");
+        if let Some(g) = as_group {
+            cmd.env("PINOUT_INSTANCE", format!("{}_{}", run.id, run.pid))
+                .env("PINOUT_GROUP", g);
+        }
+        let mut child = cmd.spawn().unwrap();
+        let out = std::io::BufReader::new(child.stdout.take().unwrap());
+        let mut m = Self {
+            child,
+            out,
+            next: 0,
+        };
+        let r = m.request(
+            "initialize",
+            serde_json::json!({"protocolVersion": "2025-06-18", "capabilities": {},
+                               "clientInfo": {"name": "it", "version": "0"}}),
+        );
+        assert_eq!(r["result"]["protocolVersion"], "2025-06-18", "{r}");
+        m.send(&serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+        m
+    }
+
+    fn send(&mut self, msg: &serde_json::Value) {
+        use std::io::Write as _;
+        let stdin = self.child.stdin.as_mut().unwrap();
+        writeln!(stdin, "{msg}").unwrap();
+        stdin.flush().unwrap();
+    }
+
+    fn request(&mut self, method: &str, params: serde_json::Value) -> serde_json::Value {
+        use std::io::BufRead as _;
+        self.next += 1;
+        let id = self.next;
+        self.send(
+            &serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+        );
+        let mut line = String::new();
+        self.out.read_line(&mut line).unwrap();
+        let r: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(r["id"], id, "{r}");
+        r
+    }
+
+    /// The tools offered, by name, with the maps each takes.
+    fn tools(&mut self) -> Vec<(String, serde_json::Value)> {
+        let r = self.request("tools/list", serde_json::json!({}));
+        r["result"]["tools"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{r}"))
+            .iter()
+            .map(|t| {
+                (
+                    t["name"].as_str().unwrap().to_owned(),
+                    t["inputSchema"]["properties"]["map"]["enum"].clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// A tool call: (isError, structuredContent).
+    fn call(&mut self, tool: &str, args: serde_json::Value) -> (bool, serde_json::Value) {
+        let r = self.request(
+            "tools/call",
+            serde_json::json!({"name": tool, "arguments": args}),
+        );
+        let result = &r["result"];
+        let text: serde_json::Value =
+            serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(text, result["structuredContent"], "{r}");
+        (result["isError"].as_bool().unwrap(), text)
+    }
+
+    fn end(mut self) -> Option<i32> {
+        drop(self.child.stdin.take());
+        self.child.wait().unwrap().code()
+    }
+}
+
+/// verifies: BB-9, I-8, BB-3a; spec: §11.7
+///
+/// `pinout mcp` serves the map tools over stdio. Outside the
+/// application every map is offered and every write works, with the
+/// tokens of compare-and-swap; inside an instance, a group is offered
+/// only what its map access allows, and the rest is refused.
+#[test]
+fn mcp_map_tools_inside_and_outside_the_application() {
+    let body = r#"
+[objects.board]
+kind = "map"
+seed = { greeting = "hello", "task/1" = "open", "task/2" = "done" }
+
+[objects.side]
+kind = "map"
+
+[[stage]]
+name = "main"
+groups = ["reader"]
+
+[process.reader]
+instances = 1
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--hang"
+settle = "20ms"
+reads = ["board"]
+"#;
+    let mut run = Run::start("mcp1", body);
+    run.wait_running();
+    use serde_json::json;
+
+    // Outside: everything.
+    let mut m = Mcp::start(&run, None);
+    let tools = m.tools();
+    let names: Vec<&str> = tools.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "map_get",
+            "map_scan",
+            "map_add",
+            "map_put",
+            "map_update",
+            "map_delete"
+        ]
+    );
+    assert!(
+        tools
+            .iter()
+            .all(|(_, maps)| *maps == json!(["board", "side"]))
+    );
+
+    let (err, got) = m.call("map_get", json!({"map": "board", "key": "greeting"}));
+    assert!(!err, "{got}");
+    assert_eq!(got["value"], "hello");
+    let token = got["token"].as_i64().unwrap();
+    let (err, put) = m.call(
+        "map_update",
+        json!({"map": "board", "key": "greeting", "token": token, "value": "hi"}),
+    );
+    assert!(!err, "{put}");
+    let (err, stale) = m.call(
+        "map_update",
+        json!({"map": "board", "key": "greeting", "token": token, "value": "again"}),
+    );
+    assert!(
+        err && stale["error"].as_str().unwrap().contains("token mismatch"),
+        "{stale}"
+    );
+    assert_eq!(stale["token"], put["token"]);
+    let (err, exists) = m.call(
+        "map_add",
+        json!({"map": "board", "key": "greeting", "value": "x"}),
+    );
+    assert!(err && exists["token"] == put["token"], "{exists}");
+    let (err, _) = m.call(
+        "map_put",
+        json!({"map": "side", "key": "v", "value": ["a", "b"]}),
+    );
+    assert!(!err);
+    assert_eq!(
+        m.call("map_get", json!({"map": "side", "key": "v"})).1["value"],
+        json!(["a", "b"])
+    );
+    let (err, scan) = m.call("map_scan", json!({"map": "board", "prefix": "task/"}));
+    assert!(!err);
+    assert_eq!(
+        scan,
+        json!({"entries": [{"key": "task/1", "value": "open"}, {"key": "task/2", "value": "done"}],
+               "truncated": false})
+    );
+    let (_, one) = m.call("map_scan", json!({"map": "board", "limit": 1}));
+    assert_eq!(one["truncated"], true);
+    assert_eq!(one["entries"].as_array().unwrap().len(), 1);
+    let (err, _) = m.call("map_delete", json!({"map": "side", "key": "v"}));
+    assert!(!err);
+    let (err, gone) = m.call("map_get", json!({"map": "side", "key": "v"}));
+    assert!(err && gone["error"] == "key not found: v", "{gone}");
+    let (err, none) = m.call("map_get", json!({"map": "nope", "key": "k"}));
+    assert!(err && none["error"] == "there is no map `nope`", "{none}");
+    // What pinout map sees is what the tools wrote.
+    assert_eq!(
+        text(&map(&run, "board", &["get", "greeting"]).stdout),
+        "hi\n"
+    );
+    assert_eq!(m.end(), Some(0));
+
+    // Inside, as the reader: reads of the board only.
+    let mut m = Mcp::start(&run, Some("reader"));
+    let tools = m.tools();
+    assert_eq!(
+        tools,
+        [
+            ("map_get".to_owned(), json!(["board"])),
+            ("map_scan".to_owned(), json!(["board"]))
+        ]
+    );
+    assert!(
+        !m.call("map_get", json!({"map": "board", "key": "greeting"}))
+            .0
+    );
+    let (err, denied) = m.call("map_put", json!({"map": "board", "key": "k", "value": "v"}));
+    assert!(err, "{denied}");
+    assert_eq!(
+        denied["error"],
+        "access denied: group reader has r on board"
+    );
+    let (err, denied) = m.call("map_get", json!({"map": "side", "key": "k"}));
+    assert!(err && denied["error"] == "access denied: group reader has no access on side");
+    assert_eq!(m.end(), Some(0));
+
+    // A target that is not running: exit 4 before serving.
+    let out = Command::new(pinout_bin())
+        .args(["mcp", "no_such_app"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", text(&out.stderr));
+    run.shutdown(0);
+}
+
 /// verifies: BB-3, CLI-1g, CLI-3; spec: §11.3, §14.1
 ///
 /// `pinout map`: every operation, the tokens of the compare-and-swap,
