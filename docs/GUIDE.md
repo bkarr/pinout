@@ -1109,7 +1109,7 @@ tools for the application's maps: `map_get`, `map_scan`, `map_add`,
 `map_put`, `map_update` and `map_delete`. It also has tools for the
 application itself: `status`, `describe`, `object_metrics`,
 `output_tail`, which listens to some instances' output for a few seconds,
-and `control`, which sends a command such as `restart worker#2`. An agent that can use MCP
+and `control`, which sends a command such as `restart worker #2`. An agent that can use MCP
 servers starts it as one, for example in an `.mcp.json`:
 
 ```json

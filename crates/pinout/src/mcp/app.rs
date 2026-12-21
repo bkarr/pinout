@@ -23,6 +23,11 @@ use crate::discover::{Instance, Roots};
 use crate::mapcli::Caller;
 use crate::objects::manifest::Manifest;
 
+/// How a tool's description explains instance selectors (spec §8.4).
+const SELECTORS: &str = "Instances are chosen by a selector: `*` (every group), a group, or a \
+     group and then, as a separate word, `#<index>`, a pid, or `name=value`: `worker #2`, \
+     `worker 48211`, `worker region=eu`.";
+
 /// The longest `output_tail` listens.
 pub const TAIL_MAX_S: u64 = 60;
 /// `output_tail` listens this long unless asked otherwise.
@@ -107,7 +112,11 @@ impl Channel {
         match tool {
             AppTool::Status | AppTool::ObjectMetrics => self.allows("status"),
             AppTool::Describe => self.allows("describe"),
-            AppTool::OutputTail => self.allows("tap-output") && self.allows("untap-output"),
+            // A held tap would answer nothing now, and if approved later
+            // would be created with no one to read or end it.
+            AppTool::OutputTail => {
+                !self.approve && self.allows("tap-output") && self.allows("untap-output")
+            }
             AppTool::Control => self.allow.as_ref().is_none_or(|a| !a.is_empty()),
         }
     }
@@ -183,16 +192,15 @@ impl AppTool {
             Self::OutputTail => (
                 format!(
                     "Listen to the output of some instances for a few seconds, then return \
-                     the lines they wrote, with the instance and the stream of each. The \
-                     selector is `*`, a group, `group#index`, a group and a pid, or \
-                     `group name=value`. Listens {TAIL_DEFAULT_S} s unless told otherwise \
+                     the lines they wrote, with the instance and the stream of each. \
+                     {SELECTORS} Listens {TAIL_DEFAULT_S} s unless told otherwise \
                      (at most {TAIL_MAX_S} s)."
                 ),
                 object_schema(
                     props(&[
                         (
                             "selector",
-                            json!({"type": "string", "description": "Which instances: `*`, `worker`, `worker#2`."}),
+                            json!({"type": "string", "description": "Which instances: `*`, `worker`, `worker #2`."}),
                         ),
                         (
                             "seconds",
@@ -222,8 +230,8 @@ impl AppTool {
                 (
                     format!(
                         "Send one control command to the application and return its outcome, \
-                         e.g. `restart worker#2`, `scale worker 4`, `stop worker`, \
-                         `loglevel debug`. This session may send {}.{held}",
+                         e.g. `restart worker #2`, `scale worker 4`, `stop worker`, \
+                         `loglevel debug`. {SELECTORS} This session may send {}.{held}",
                         channel.commands()
                     ),
                     object_schema(

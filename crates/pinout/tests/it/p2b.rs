@@ -620,7 +620,7 @@ control = { allow = ["status", "restart"] }
 tool = true
 working_dir = "{dir}"
 exec = "/bin/true"
-control = { allow = ["restart"], approve = true }
+control = { allow = ["restart", "tap-output", "untap-output"], approve = true }
 "#;
     let mut run = Run::start("mcp2", body);
     run.wait_running();
@@ -677,7 +677,8 @@ control = { allow = ["restart"], approve = true }
 
     let first = run.pid_of(0, "ticker", 0);
     let mark = run.mark();
-    let (err, done) = m.call("control", json!({"command": "restart ticker"}));
+    // The selector form the tool's description gives.
+    let (err, done) = m.call("control", json!({"command": "restart ticker #0"}));
     assert!(!err && done["ok"] == true, "{done}");
     let (_, audit) = run.wait_after(mark, "the audit line", |r| {
         r["fields"]["audit"] == "true" && msg(r).contains("restart ticker")
@@ -722,7 +723,8 @@ control = { allow = ["restart"], approve = true }
     assert!(!err, "{done}");
     assert_eq!(m.end(), Some(0));
 
-    // Inside, as `careful`: its command waits for an operator.
+    // Inside, as `careful`: its command waits for an operator, and it
+    // gets no output tail, whose tap would be held too.
     let mut m = Mcp::start(&run, Some("careful"));
     assert_eq!(names(&m.tools()), ["control"]);
     assert!(

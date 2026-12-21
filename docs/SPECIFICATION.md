@@ -2138,7 +2138,9 @@ but protocol messages.
     group's processes. The server reads them from the manifest's `allow`
     line (§5.5). `status` and `object_metrics` need `status`, `describe`
     needs `describe`, and `output_tail` needs both `tap-output` and
-    `untap-output`. `control` is offered if anything is allowed, and its
+    `untap-output` and no `approve`: a held tap would give the call
+    nothing, and if approved later it would have no one to read or end
+    it. `control` is offered if anything is allowed, and its
     description lists what. A group without `control.allow` gets no
     application tools. With `approve`, a command other than `status` and
     `describe` gets no outcome until an operator decides. `control` then
