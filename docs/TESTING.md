@@ -444,7 +444,7 @@ file. Each target asserts no panic, plus the oracle listed. Run one with
 
 | Target | Input | Oracle beyond no-crash | Status |
 |---|---|---|---|
-| `config` | arbitrary bytes as a TOML config | diagnostics are well-formed (valid spans inside the input) | built |
+| `config` | arbitrary bytes as a TOML config; what follows a `#--- overlay` line is merged in as an overlay (SPECIFICATION §9) | diagnostics are well-formed (valid spans inside the input) | built |
 | `template` | template text | render with a fixed scope never panics; parse/print round trip | built |
 | `expr` | expression text | agrees with the reference evaluator | built |
 | `control_line` | one control queue item (bytes) | accepted lines round-trip through render | built |
@@ -811,23 +811,25 @@ request that lowers coverage of `pinout-core` must say why.
 1. `cargo fmt --all --check`;
 2. `cargo clippy --workspace --all-targets -- -D warnings` (the deny
    lints of DESIGN §14.3);
-3. `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-Dwarnings`;
-4. `cargo test --workspace`: unit, property, core, conformance (the fixed
+3. `cargo check --manifest-path fuzz/Cargo.toml --bins`: the fuzz
+   targets (§7), a workspace of their own, still compile;
+4. `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS=-Dwarnings`;
+5. `cargo test --workspace`: unit, property, core, conformance (the fixed
    traces) and integration tests;
-5. the fixed-trace replay on its own (`cargo xtask replay`, §5.2);
-6. `cargo build -p pinout --no-default-features` (the P1-only build) and
+6. the fixed-trace replay on its own (`cargo xtask replay`, §5.2);
+7. `cargo build -p pinout --no-default-features` (the P1-only build) and
    `cargo test -p pinout --no-default-features`;
-7. the stress runs: the integration suite run again, twice, pinned to one
+8. the stress runs: the integration suite run again, twice, pinned to one
    CPU with `taskset`, its tests still in parallel, so that the tests,
    pinout and the processes it supervises contend for that CPU and
    timing races show. `PINOUT_STRESS_RUNS` sets the number of runs (0
    skips them). Without `taskset` the runs are not pinned, and the gate
    says so;
-8. the performance measurements of §11, in a release build, one at a
+9. the performance measurements of §11, in a release build, one at a
    time;
-9. the compile check of the sources for the static musl target (NF-1a),
+10. the compile check of the sources for the static musl target (NF-1a),
    which skips itself where that Rust target is not installed;
-10. `cargo xtask trace --require P2` (§3.2).
+11. `cargo xtask trace --require P2` (§3.2).
 
 On the development machine the whole gate takes about four and a half
 minutes with a warm build cache, three of them the stress runs.

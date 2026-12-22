@@ -45,6 +45,7 @@ fn app() -> &'static Arc<App> {
             config_name: "fixed.toml",
             config_text: CONFIG,
             cli_vars: &[],
+            overlay: None,
             options: Options::default(),
         };
         validate(&input, &host())

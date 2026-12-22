@@ -1,10 +1,11 @@
 //! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference|dist|release-check|release-notes|props|models|stress|fuzz>`.
 //!
 //! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
-//!   clippy, documentation, the tests, the fixed-trace replay, the P1-only
-//!   build and its tests, the integration suite again on one CPU (the
-//!   stress runs), the performance measurements in a release build, the
-//!   compile check for the static target, and `trace --require P2`.
+//!   clippy, the compile check of the fuzz targets, documentation, the
+//!   tests, the fixed-trace replay, the P1-only build and its tests, the
+//!   integration suite again on one CPU (the stress runs), the
+//!   performance measurements in a release build, the compile check for
+//!   the static target, and `trace --require P2`.
 //!   `PINOUT_STRESS_RUNS` sets how many stress runs there are (default 2;
 //!   0 skips them).
 //! - `trace` prints the requirement/test matrix (TESTING 3.2);
@@ -139,6 +140,16 @@ fn ci(root: &Path) -> Result<(), String> {
                 "-D",
                 "warnings",
             ],
+        ),
+    )?;
+    // The fuzz targets are their own workspace, which nothing above
+    // builds: check that they still compile against the crates they fuzz.
+    step(
+        "fuzz targets compile",
+        run(
+            root,
+            "cargo",
+            &["check", "--manifest-path", "fuzz/Cargo.toml", "--bins"],
         ),
     )?;
     step(

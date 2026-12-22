@@ -1,0 +1,141 @@
+format = 1
+
+[app]
+id             = "demo_${region}"
+title          = "demo request service"
+variable_files = ["/etc/demo/${region}.toml"]
+notify         = "events_q"
+
+[app.logging]
+output = "syslog"
+
+[app.health]
+port = 4409
+
+[vars]
+base   = "/opt/demo/${region}"
+nodes  = { shell = "numactl --hardware | awk '/available/ {print $2}'", type = "integer" }
+limit  = { expr = "max(1, ${server_count} / 8)" }
+min_servers = { expr = "${server_count} / 2" }
+
+[objects]
+query_q   = { max_depth = "${server_count}" }
+output_q  = { max_depth = "${server_count}" }
+token_q   = { max_depth = "${server_count}" }
+events_q  = { max_depth = 4096 }
+token_map = { kind = "map", max_size = "64MiB" }
+
+[[stage]]
+name   = "sinks"
+groups = ["perf_log"]
+
+[[stage]]
+name   = "workers"
+groups = ["server", "handler"]
+
+[[stage]]
+name   = "sources"
+groups = ["reader", "token_monitor"]
+
+[process.perf_log]
+instances   = 2
+working_dir = "${base}/perf_log"
+exec        = "./perf_log"
+args        = "${region} ${output_q}"
+reads       = ["output_q"]
+
+[process.server]
+instances   = "${server_count}"
+critical    = { min_ready = "${min_servers}" }
+prefix      = "numactl --preferred=${node} --cpunodebind=${node}"
+working_dir = "${base}/server"
+exec        = "./server"
+args        = "--id server${id} --port ${port}"
+stop = [
+  { action = "shell", command = "echo quit. | nc -w 60 127.0.0.1 ${port}" },
+  { action = "terminate", wait = 60 },
+  { action = "kill", wait = 90 },
+]
+
+[process.server.vars]
+port = { counter = { start = "${port_base}" } }
+id   = { counter = { start = 1 } }
+node = { expr = "${id} % ${nodes}" }
+
+[process.server.pre_check]
+command     = "ss -ltn | grep -q ':${port} '"
+expect_exit = 1
+retries     = 5
+interval    = "2s"
+
+[process.server.ready]
+command  = "echo ping. | nc -w 2 localhost ${port}"
+retries  = 20
+interval = "5s"
+
+[[process.server.on_ready]]
+queue  = "${token_q}"
+fields = ["${port}", "server${id}"]
+
+[process.server.restart_seq]
+batch = "${limit}"
+steps = [
+  { action = "shell", command = "echo quit. | nc -w 120 127.0.0.1 ${port}" },
+  { action = "terminate", wait = 60 },
+]
+
+[process.handler]
+instances   = "${server_count}"
+managed     = true
+working_dir = "${base}/handler"
+exec        = "./handler"
+settings    = { input = "${query_q}", output = "${output_q}", tokens = "${token_q}" }
+reads       = ["query_q", "token_q"]
+writes      = ["output_q"]
+
+[process.reader]
+instances   = "${reader_count}"
+working_dir = "${base}/reader"
+exec        = "./reader"
+args        = "${hub} ${query_q}"
+writes      = ["query_q"]
+vars        = { hub = { cycle = "${hubs}" } }
+env         = { MQ_PASSWORD = "${pinout.env.DEMO_MQ_PW}" }
+inherit_env = "none"
+
+[process.token_monitor]
+instances   = 1
+critical    = true
+working_dir = "${base}/token_monitor"
+exec        = "./token_monitor"
+args        = "300 ${token_q} ${pinout.control_q}"
+
+[process.agent]
+tool        = true
+instances   = 0
+working_dir = "/opt/agent"
+exec        = "./analyze"
+args        = "--app ${pinout.app_id}"
+control     = { allow = ["status", "describe", "tap", "untap", "tap-output"] }
+
+[job.metrics]
+interval    = "60s"
+working_dir = "/opt/demo/bin"
+command     = "./push_metrics.sh ${pinout.app_id} ${output_q}"
+timeout     = "30s"
+
+#--- overlay
+format = 1
+
+[vars]
+base = "/tmp/demo"
+
+[objects]
+debug_q = { max_depth = 16 }
+
+[process.server]
+instances = 1
+
+[process.debug_shell]
+tool = true
+exec = "/bin/sh"
