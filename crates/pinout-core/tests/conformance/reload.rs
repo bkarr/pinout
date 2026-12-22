@@ -1036,7 +1036,9 @@ impl Replay {
         }
         // The model stops every slot at once; the core stops the tool
         // groups first and the stage once they have exited (spec §6.3).
-        // Until then a slot of the stage is still ready.
+        // Until then a slot of the stage is still ready, or still in
+        // backoff (whose timer no longer fires: the app is not running),
+        // where the model has it stopping or stopped.
         let tools_first = a.app == "stopping"
             && a.slots
                 .iter()
@@ -1047,8 +1049,12 @@ impl Replay {
             let what = format!("{g}#{i}");
             let waits = tools_first
                 && !self.is_tool(g)
-                && *st == "stopping"
-                && slot.is_some_and(|s| s.st == "ready");
+                && slot.is_some_and(|s| {
+                    matches!(
+                        (st.as_str().unwrap(), s.st),
+                        ("stopping", "ready") | ("stopped", "backoff")
+                    )
+                });
             if waits {
                 continue;
             }
