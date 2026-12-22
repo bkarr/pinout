@@ -68,9 +68,9 @@ name   = "agents"
 groups = ["worker"]
 
 # The planner does its work and exits. An exit while the application is
-# still starting aborts the startup, so it has the last stage to itself:
-# with `settle = "0s"` it is ready as soon as it is started, and with it
-# the application is running.
+# still starting aborts the startup, so it has the last stage to itself,
+# with `settle = "0s"`, and waits for the application to be running
+# before it exits.
 [[stage]]
 name   = "plan"
 groups = ["planner"]

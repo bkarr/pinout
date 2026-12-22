@@ -622,8 +622,10 @@ that fails) is retried with backoff, whatever `restart` says.
 **During startup, any failure aborts.** If an instance fails to start, or
 exits, before the application is running, pinout stops what it started,
 destroys the objects and exits 2. A process that is meant to finish early,
-such as the board example's planner, needs `settle = "0s"` and a stage of
-its own at the end.
+such as the board example's planner, needs `settle = "0s"`, a stage of
+its own at the end, and to wait until `pinout status` says the application
+is running before it exits. Without that wait, a process that finishes
+before pinout has seen it start aborts the startup.
 
 ### Failed instances and critical groups
 
