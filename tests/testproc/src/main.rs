@@ -15,6 +15,16 @@
 //!                                or listen on --ready-port <port>
 //!           --flood-lines <n>    write <n> lines to stdout
 //!           --line-length <len>  ... each this long (default 80)
+//!           --traced-add <queue> <item>   open <queue>, stop for the parent
+//!                                to trace (ptrace), then add <item>
+//!           --traced-remove <queue>   the same, then remove one item
+//!           --kill-when <state>  with one of the two: be that parent. Run
+//!                                the call one instruction at a time and
+//!                                kill it once the queue (empty before an
+//!                                add, of one item before a remove) is
+//!                                `linked` (the item is on the list),
+//!                                `counted` (and in the count) or
+//!                                `unlinked` (off the list)
 //!           --produce <queue> <n> <prefix>   add <prefix>0 … <prefix>n-1
 //!                                to a libshr queue, waiting while it is full
 //! managed:  --managed            speak the managed protocol on fd $PINOUT_FD:
@@ -88,6 +98,9 @@ struct Opts {
     ready_port: Option<u16>,
     flood_lines: Option<u64>,
     line_length: usize,
+    traced_add: Option<(String, String)>,
+    traced_remove: Option<String>,
+    kill_when: Option<String>,
     produce: Option<(String, u64, String)>,
     relay: Option<(String, String, String)>,
     sink: Option<(String, String)>,
@@ -103,6 +116,59 @@ struct Opts {
     read_check: Option<String>,
     result: Option<String>,
     from_any: bool,
+}
+
+/// `--kill-when`: what a process leaves in a queue that is killed at one
+/// point of a call on it.
+fn kill_when(state: &str, o: &Opts) {
+    let (queue, args) = match (&o.traced_add, &o.traced_remove) {
+        (Some((q, item)), _) => (q, vec!["--traced-add", q, item]),
+        (_, Some(q)) => (q, vec!["--traced-remove", q]),
+        _ => usage("--kill-when needs --traced-add or --traced-remove"),
+    };
+    let q = open(queue, shr::Mode::Read);
+    let reached = || match state {
+        "linked" => q.head().unwrap().is_some(),
+        "counted" => q.count() == 1,
+        "unlinked" => q.head().unwrap().is_none(),
+        _ => usage("--kill-when: linked, counted or unlinked"),
+    };
+    // Waited for below, with waitpid, which reports its stops too.
+    #[allow(clippy::zombie_processes)]
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(args)
+        .spawn()
+        .unwrap();
+    let pid = libc::pid_t::try_from(child.id()).unwrap();
+    let stopped = || {
+        let mut status = 0;
+        // SAFETY: waits for our own child; `status` is valid.
+        assert_eq!(unsafe { libc::waitpid(pid, &raw mut status, 0) }, pid);
+        libc::WIFSTOPPED(status)
+    };
+    assert!(stopped(), "the call did not stop to be traced");
+    while !reached() {
+        // SAFETY: the child is stopped and traced by this thread; a step
+        // touches no memory of ours.
+        let rc = unsafe { libc::ptrace(libc::PTRACE_SINGLESTEP, pid, 0, 0) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+        assert!(stopped(), "the call ended before the queue was {state}");
+    }
+    // SAFETY: signals our own child, which has not been reaped.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    while stopped() {}
+}
+
+/// Lets the parent trace this process, and stops until it goes on.
+fn stop_for_tracer() {
+    // SAFETY: PTRACE_TRACEME takes no arguments; raise has no memory
+    // effects.
+    unsafe {
+        if libc::ptrace(libc::PTRACE_TRACEME, 0, 0, 0) != 0 {
+            usage("cannot be traced");
+        }
+        libc::raise(libc::SIGSTOP);
+    }
 }
 
 fn usage(msg: &str) -> ! {
@@ -209,6 +275,12 @@ fn parse() -> Opts {
                     .parse()
                     .unwrap_or_else(|_| usage("bad line length"));
             }
+            "--traced-add" => {
+                let queue = value(f, &mut args);
+                o.traced_add = Some((queue, value(f, &mut args)));
+            }
+            "--kill-when" => o.kill_when = Some(value(f, &mut args)),
+            "--traced-remove" => o.traced_remove = Some(value(f, &mut args)),
             "--produce" => {
                 let queue = value(f, &mut args);
                 let count = value(f, &mut args)
@@ -415,6 +487,23 @@ fn main() {
         flood(lines, o.line_length);
     }
 
+    if let Some(state) = &o.kill_when {
+        kill_when(state, &o);
+        exit(0);
+    }
+    if let Some((queue, item)) = &o.traced_add {
+        let q = open(queue, shr::Mode::Write);
+        stop_for_tracer();
+        let _ = q.add(item.as_bytes());
+        exit(0);
+    }
+    if let Some(queue) = &o.traced_remove {
+        let q = open(queue, shr::Mode::Read);
+        let mut buf = shr::RecvBuf::new();
+        stop_for_tracer();
+        let _ = q.remove(&mut buf);
+        exit(0);
+    }
     if let Some((queue, count, prefix)) = &o.produce {
         let q = open(queue, shr::Mode::Write);
         for i in 0..*count {

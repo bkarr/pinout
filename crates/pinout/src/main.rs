@@ -162,7 +162,8 @@ fn dispatch(cli: &Cli) -> ExitCode {
             to,
             copy,
             drain,
-        } => tee::main(from, to, copy, drain.as_deref()),
+            fence,
+        } => tee::main(from, to, copy, drain.as_deref(), fence.as_deref()),
         Command::Mcp { target } => mcp::run(target, &mut std::io::stderr().lock()),
     }
 }

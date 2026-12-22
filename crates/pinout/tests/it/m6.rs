@@ -815,75 +815,102 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
     assert_eq!(orig.get("epoch_reorders"), 0, "{orig:#?}");
 }
 
+/// Has a process make one call on `queue` (add `item`, or remove one) and
+/// be killed at the very point of the call where the queue is `state`:
+/// `linked`, `counted` or `unlinked` (see testproc's `--kill-when`).
+fn killed_when(state: &str, queue: &str, item: Option<&str>) {
+    let mut c = Command::new(testproc());
+    c.args(["--kill-when", state]);
+    match item {
+        Some(item) => c.args(["--traced-add", queue, item]),
+        None => c.args(["--traced-remove", queue]),
+    };
+    let out = c.output().unwrap();
+    assert!(out.status.success(), "{state}: {}", text(&out.stderr));
+}
+
 /// verifies: MP-9; spec: §10.7
 ///
-/// A writer killed in the middle of an add can leave an item in the tap
-/// queue that libshr counts but lets no remove through to. The untap
-/// still ends: the item is recovered, the tap queue goes, and the
-/// application runs on. The state is made the way it arises, by killing
-/// a writer of the tap queue at random moments until it happens.
+/// A process killed in the middle of a call on the tap queue leaves
+/// libshr's list, count and semaphores disagreeing. Whatever they say,
+/// the untap ends, every item in the tap queue reaches the original, and
+/// nothing else does.
 #[test]
-fn an_item_stranded_in_the_tap_queue_does_not_hang_the_untap() {
-    // The managed writers write rarely, so that the tap queue's depth
-    // says what the killed writers left in it.
-    let mut run = Run::start("strand", &TAP_APP.replace("{wargs}", "--seq-interval 5s"));
+fn an_untap_drains_a_tap_queue_left_inconsistent_by_a_killed_process() {
+    // The managed writers write nothing: the test does.
+    let app = TAP_APP.replace(
+        "--managed --write-seq output --seq-interval 300us",
+        "--managed",
+    );
+    let mut run = Run::start("strand", &app.replace("{wargs}", ""));
     run.wait_running();
-    let reply = run.ctl_ok(&["tap", "q"]);
-    let tap_queue = json_of(&reply)["tap_queue"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{reply}"))
-        .to_owned();
-    let t = Queue::open(&tap_queue, Mode::Read).unwrap();
-    let mut seed = u64::from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .subsec_nanos(),
-    ) | 1;
-    let mut stranded = 0;
-    for round in 0..20_000u32 {
-        // Started, given time to open the queue, and killed at a random
-        // moment of its adds.
-        let mut child = Command::new(testproc())
-            .args([
-                "--produce",
-                &tap_queue,
-                "1000000000",
-                &format!("flood.{round}:"),
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        std::thread::sleep(Duration::from_micros(3_000 + seed % 2_000));
-        kill(child.id(), "KILL");
-        child.wait().unwrap();
-        // The tee takes what it can within moments; what it cannot, stays.
-        let since = Instant::now();
-        while t.count() > 0 && since.elapsed() < Duration::from_millis(500) {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        if t.count() > 0 {
-            stranded = t.count();
-            break;
-        }
+    let put = |q: &str, item: &str| Queue::open(q, Mode::Write).unwrap().add(item.as_bytes());
+    for case in 0..4 {
+        let reply = run.ctl_ok(&["tap", "q"]);
+        let v = json_of(&reply);
+        let name = v["tap_queue"].as_str().unwrap().to_owned();
+        let copy = v["copy"].as_str().unwrap().to_owned();
+        let t = Queue::open(&name, Mode::Read).unwrap();
+        let listed = || t.head().unwrap().is_some();
+        let stream = format!("case{case}.0");
+        let (first, second) = (format!("{stream}:0"), format!("{stream}:1"));
+        // How many items must arrive.
+        let want = match case {
+            // Linked and counted, but no remove is let through to it.
+            0 => {
+                killed_when("counted", &name, Some(&first));
+                assert!(listed());
+                1
+            }
+            // Linked, but not counted: the count is one short.
+            1 => {
+                killed_when("linked", &name, Some(&first));
+                assert_eq!(t.count(), 0);
+                1
+            }
+            // The same, and a whole item behind it.
+            2 => {
+                killed_when("linked", &name, Some(&first));
+                put(&name, &second).unwrap();
+                2
+            }
+            // A tee killed after it took the item off the list: counted,
+            // but not there. The item was in its hand, and is lost.
+            _ => {
+                let tee: u32 = run
+                    .records()
+                    .iter()
+                    .filter_map(|r| msg(r).split_once("tee started (pid ")?.1.split_once(')'))
+                    .filter_map(|(pid, _)| pid.parse().ok())
+                    .next_back()
+                    .unwrap();
+                kill(tee, "STOP");
+                // The stopped tee is asleep in a timed wait for an item;
+                // it does not run to take this one.
+                put(&name, "junk").unwrap();
+                killed_when("unlinked", &name, None);
+                assert_eq!(t.count(), 1);
+                kill(tee, "CONT");
+                0
+            }
+        };
+        let before = items(&run, "orig.result");
+        let reply = run.ctl_ok(&["untap", "q"]);
+        assert!(reply.contains("untap of `q`: done"), "case {case}: {reply}");
+        assert!(Queue::open(&name, Mode::Read).is_err());
+        assert!(Queue::open(&copy, Mode::Read).is_err());
+        // An item straight to the original shows that all before it came.
+        put(&format!("q_{}", run.pid), &format!("after{case}.0:0")).unwrap();
+        wait_until(&format!("case {case}: the items"), || {
+            items(&run, "orig.result") > before + want
+        });
+        assert_eq!(items(&run, "orig.result"), before + want + 1, "case {case}");
     }
-    assert!(stranded > 0, "no item was stranded in 20000 kills");
-    let mark = run.mark();
-    let reply = run.ctl_ok(&["untap", "q"]);
-    assert!(reply.contains("untap of `q`: done"), "{reply}");
-    let recovered = run.records().iter().skip(mark).any(|r| {
-        let m = msg(r);
-        m.contains("could not be taken out") && m.ends_with("recovered")
-    });
-    assert!(recovered, "no recovery logged");
-    assert!(Queue::open(&tap_queue, Mode::Read).is_err());
-    // The writers go on, to the queue itself.
-    flow(&run, "orig.result", 3);
     run.shutdown(0);
+    let orig = SeqResult::read(&run.path("orig.result"));
+    for key in ["malformed", "holes", "dups", "jumps"] {
+        assert_eq!(orig.get(key), 0, "{key} in {orig:#?}");
+    }
 }
 
 /// verifies: MP-9, MP-9a, MP-9c; spec: §10.7

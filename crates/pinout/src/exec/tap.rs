@@ -10,22 +10,22 @@
 //! StartTap ─► create T and C (manifest first) ─► spawn the tee ─► TapStarted
 //!   tee exits by itself ─► restart it after a backoff
 //!   "drops C=n" on its stdout ─► TeeDrops (the total over every tee of the tap)
-//! AwaitTapDrained ─► wait until T is empty ─► SIGTERM the tee ─► it exits
-//!                    ─► T still empty ─► TapDrained   (the tee is not started again)
-//!   T's depth still for 1 s ─► restart the tee (it forwards what it holds first)
-//!   a tee started after the request says `idle`, T counts n ─► n items no
-//!     remove can reach: add n placeholders, after which T is "empty" at n
-//!     (see `recover_stranded`)
+//! AwaitTapDrained ─► add fences to T until the tee reports one ─► SIGTERM the
+//!                    tee ─► it exits ─► TapDrained   (it is not started again)
 //! StopTap ─► SIGTERM (SIGKILL after 10 s) ─► destroy T and C ─► TapStopped
 //! ```
 //!
-//! **Drain detection.** An `idle` line proves nothing about the moment
-//! the core asks: the tee may have taken an item since it wrote it. What
-//! does prove that nothing is in hand is the tee's exit: on SIGTERM it
-//! forwards the item it holds, however long the original queue makes it
-//! wait, and only then exits. When the core asks, no writer writes to T
-//! any more, so T stays empty once it is; the tee is stopped then, and T
-//! is looked at once more after it has gone.
+//! **Drain detection.** T's count cannot say that T is empty: libshr
+//! changes a queue's list, its count and its semaphores one after the
+//! other, and a process killed in between (a writer, a tee) leaves them
+//! disagreeing for good, either way: a count with no item, an item with
+//! no count, or an item that no remove is let through to. So T is not
+//! asked. When the core asks, no writer writes to T any more; the runtime
+//! adds a *fence*, an item only this tap's tees know, behind everything
+//! else. T is first in, first out, and a tee handles one item at a time:
+//! once it takes a fence, all that was before it has been forwarded. A
+//! tee never forwards a fence. Each add lets one more remove through, so
+//! fences are added until one is reported, however many items are stuck.
 //!
 //! **What a tee restart costs.** The tee takes an item off T before it
 //! offers it, so a tee that is killed loses at most the one item it held,
@@ -58,7 +58,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-use super::fanout::{GROUP, KILL_AFTER, depth};
+use super::fanout::{GROUP, KILL_AFTER};
 use super::instance::start_output;
 use super::{Ctx, lock, objects, spawn};
 use crate::observe::log::Labels;
@@ -70,16 +70,8 @@ use crate::tee;
 /// The manifest index of a tap's tee under [`GROUP`]: above every
 /// fan-out's.
 pub const INDEX_BASE: u32 = 1 << 16;
-/// How often the tap queue's depth is looked at while it drains.
-pub const DRAIN_POLL: Duration = Duration::from_millis(20);
-/// While draining: how long T's depth may stay the same before a tee
-/// started before the drain request is replaced (see `run_tap`).
-const STILL_FOR: Duration = Duration::from_secs(1);
-/// What fills a token-less place in T (see [`recover_stranded`]): it is
-/// never taken out, and goes with T.
-const PLACEHOLDER: &[u8] = b"pinout: placeholder for a stranded item";
-/// Time an add of a placeholder may wait for room.
-const PLACEHOLDER_WAIT: Duration = Duration::from_secs(1);
+/// While draining: the time between two fences (see [`run_tap`]).
+const FENCE_EVERY: Duration = Duration::from_millis(100);
 /// Time a killed tee gets to be reaped.
 const KILL_WAIT: Duration = Duration::from_secs(5);
 const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
@@ -134,7 +126,7 @@ fn tee_index(tap: u64) -> u32 {
     INDEX_BASE.saturating_add(u32::try_from(tap).unwrap_or(u32::MAX))
 }
 
-fn launch(ctx: &Ctx, spec: &TapSpec) -> Result<Spawned, String> {
+fn launch(ctx: &Ctx, spec: &TapSpec, fence: &str) -> Result<Spawned, String> {
     let exe = std::env::current_exe().map_err(|e| format!("cannot find the pinout binary: {e}"))?;
     let argv: Vec<std::ffi::OsString> = vec![
         exe.clone().into(),
@@ -145,6 +137,8 @@ fn launch(ctx: &Ctx, spec: &TapSpec) -> Result<Spawned, String> {
         (&spec.to).into(),
         "--copy".into(),
         (&spec.copy_queue.physical).into(),
+        "--fence".into(),
+        fence.into(),
     ];
     let mut s = SpawnSpec::command(argv);
     s.exe = Some(exe);
@@ -162,11 +156,15 @@ fn launch(ctx: &Ctx, spec: &TapSpec) -> Result<Spawned, String> {
     spawn_process(s).map_err(|e| e.to_string())
 }
 
-/// Where a tee's reports go: a change in its count of dropped copies,
-/// and its `idle` lines, by its pid.
-struct ReportTo {
-    drops: mpsc::UnboundedSender<()>,
-    idle: mpsc::UnboundedSender<u32>,
+/// What a tee has reported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Said {
+    /// Its count of dropped copies changed.
+    Drops,
+    /// The tee with this pid found nothing to take, twice in a row.
+    Idle(u32),
+    /// It took a fence.
+    Fence,
 }
 
 /// A running tee.
@@ -180,6 +178,8 @@ struct Tee {
 struct Tap {
     ctx: Arc<Ctx>,
     spec: TapSpec,
+    /// The text of this tap's fences: no other item has it.
+    fence: String,
     tee: Option<Tee>,
     /// Drop counts of the tees that have ended, and of the one that runs.
     dropped_before: u64,
@@ -202,14 +202,14 @@ impl Tap {
     }
 
     /// Spawns the tee and starts reading what it reports.
-    fn start_tee(&mut self, to: &ReportTo) -> Result<(), String> {
+    fn start_tee(&mut self, said: &mpsc::UnboundedSender<Said>) -> Result<(), String> {
         let Spawned {
             pid,
             pidfd,
             stdout,
             stderr,
             ..
-        } = launch(&self.ctx, &self.spec)?;
+        } = launch(&self.ctx, &self.spec, &self.fence)?;
         let process = match Process::new(pidfd) {
             Ok(p) => Arc::new(p),
             Err(e) => {
@@ -237,18 +237,22 @@ impl Tap {
             .and_then(|out| output::pipe_reader(out).ok())
             .map(|pipe| {
                 let copy = self.spec.copy_queue.physical.clone();
-                let (now, drops, idle, ctx, name) = (
+                let (now, said, ctx, name) = (
                     Arc::clone(&self.dropped_now),
-                    to.drops.clone(),
-                    to.idle.clone(),
+                    said.clone(),
                     Arc::clone(&self.ctx),
                     self.name(),
                 );
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(pipe).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
-                        if line == "idle" {
-                            let _ = idle.send(pid);
+                        let event = match line.as_str() {
+                            "idle" => Some(Said::Idle(pid)),
+                            "fence" => Some(Said::Fence),
+                            _ => None,
+                        };
+                        if let Some(event) = event {
+                            let _ = said.send(event);
                             continue;
                         }
                         let Some(counts) = tee::parse_drops(&line) else {
@@ -257,7 +261,7 @@ impl Tap {
                         for (queue, n) in counts {
                             if queue == copy {
                                 now.store(n, Ordering::Release);
-                                let _ = drops.send(());
+                                let _ = said.send(Said::Drops);
                             } else if n > 0 {
                                 ctx.logger.error(&format!(
                                     "{name}: the tee could not forward {n} item(s) to {queue}"
@@ -334,6 +338,12 @@ impl Tap {
         self.tee_gone().await;
     }
 
+    /// Adds a fence to T. False if T has no room for it.
+    fn add_fence(&self) -> bool {
+        Queue::open(&self.spec.tap_queue.physical, Mode::Write)
+            .is_ok_and(|q| q.add(self.fence.as_bytes()).is_ok())
+    }
+
     async fn destroy_queues(&self) {
         let (ctx, t, c) = (
             Arc::clone(&self.ctx),
@@ -345,45 +355,6 @@ impl Tap {
             objects::destroy_runtime_queue(&ctx, &t);
         })
         .await;
-    }
-}
-
-/// `n` items of T that no remove can take: libshr counts an item in the
-/// queue and lets a remove through it in two steps, and a process killed
-/// between them (a writer that has linked its item, or a tee that has
-/// passed the gate) leaves an item counted that no remove is let through
-/// to. Later adds do not mend it: each lets one remove through, to the
-/// oldest item, so the queue stays that many behind. Adding `n`
-/// placeholders lets the tee take the `n` oldest, the real items, and
-/// leaves the placeholders behind, to be destroyed with T. An item for
-/// which no placeholder could be added is lost; that is logged.
-async fn recover_stranded(ctx: &Arc<Ctx>, tap: &str, queue: &str, n: i64) {
-    let name = queue.to_owned();
-    let added = tokio::task::spawn_blocking(move || {
-        let Ok(q) = Queue::open(&name, Mode::Write) else {
-            return 0;
-        };
-        let mut added = 0i64;
-        while added < n {
-            if !matches!(q.add_timeout(PLACEHOLDER, PLACEHOLDER_WAIT), Ok(true)) {
-                break;
-            }
-            added = added.saturating_add(1);
-        }
-        added
-    })
-    .await
-    .unwrap_or(0);
-    let why = "a process was killed in the middle of a call on the queue";
-    if added == n {
-        ctx.logger.warning(&format!(
-            "{tap}: {n} item(s) in the tap queue could not be taken out ({why}); recovered"
-        ));
-    } else {
-        ctx.logger.error(&format!(
-            "{tap}: {n} item(s) in the tap queue could not be taken out ({why}); {} of them are lost",
-            n.saturating_sub(added)
-        ));
     }
 }
 
@@ -402,22 +373,22 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
     })
     .await
     .unwrap_or_else(|e| Err(format!("internal error: {e}")));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let fence = format!("pinout:fence:{}:{nanos:x}", spec.tap_queue.physical);
     let mut tap = Tap {
         ctx: Arc::clone(&ctx),
         spec,
+        fence,
         tee: None,
         dropped_before: 0,
         dropped_now: Arc::new(AtomicU64::new(0)),
         reported: 0,
     };
-    let (drops_tx, mut drops_rx) = mpsc::unbounded_channel::<()>();
-    let (idle_tx, mut idle_rx) = mpsc::unbounded_channel::<u32>();
-    let report_to = ReportTo {
-        drops: drops_tx,
-        idle: idle_tx,
-    };
+    let (said_tx, mut said_rx) = mpsc::unbounded_channel::<Said>();
     let started = created.and_then(|()| {
-        tap.start_tee(&report_to)
+        tap.start_tee(&said_tx)
             .map_err(|e| format!("cannot start the tee: {e}"))
     });
     if let Err(why) = started {
@@ -436,59 +407,53 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
     })
     .await;
 
-    // Asked to say when the tap queue has drained; the tee has been told
-    // to end for that; the answer has been given.
-    let (mut draining, mut term_sent, mut drained) = (false, false, false);
+    // Asked to say when the tap queue has drained; a tee has taken a
+    // fence, so it has; the answer has been given.
+    let (mut draining, mut fenced, mut drained) = (false, false, false);
+    // The running tee has been told to end.
+    let mut term_sent = false;
+    // When the next fence is due.
+    let mut fence_at = tokio::time::Instant::now();
+    // While T refuses fences: how often the tee has said since that it
+    // finds nothing to take.
+    let mut stuck: Option<u32> = None;
     let mut backoff = BACKOFF_INITIAL;
     let mut tee_started = Instant::now();
     // When the tee is to be started again.
     let mut restart_at: Option<tokio::time::Instant> = None;
-    // Items of T that no remove can take (see `recover_stranded`): the
-    // depth at which T counts as drained.
-    let mut stranded: i64 = 0;
-    // The running tee was started after the drain request: its `idle`
-    // line rests on removes made after it.
-    let mut fresh = false;
-    // T's depth while draining, and since when it has not changed.
-    let mut still = (-1i64, Instant::now());
     loop {
-        if draining && !drained && tap.tee.is_none() {
-            // No tee: nothing is in hand.
-            let name = tap.spec.tap_queue.physical.clone();
-            if depth(&name).unwrap_or(0) <= stranded {
-                drained = true;
-                restart_at = None;
-                ctx.send(Event::TapDrained { tap: id }).await;
-            } else if restart_at.is_none() {
-                restart_at = Some(tokio::time::Instant::now());
-            }
+        if fenced && !drained && tap.tee.is_none() {
+            // Everything was forwarded, and nothing is in hand.
+            drained = true;
+            restart_at = None;
+            ctx.send(Event::TapDrained { tap: id }).await;
         }
-        if tap.tee.is_none() && !drained {
+        if tap.tee.is_none() && !fenced {
             if let Some(at) = restart_at {
                 if tokio::time::Instant::now() >= at {
                     restart_at = None;
                     term_sent = false;
+                    stuck = stuck.map(|_| 0);
                     tee_started = Instant::now();
-                    if let Err(e) = tap.start_tee(&report_to) {
+                    if let Err(e) = tap.start_tee(&said_tx) {
                         ctx.logger
                             .error(&format!("{}: cannot start the tee: {e}", tap.name()));
                         restart_at = tokio::time::Instant::now().checked_add(backoff);
                         backoff = backoff.saturating_mul(2).min(BACKOFF_MAX);
-                    } else {
-                        fresh = draining;
                     }
                 }
             }
         }
         let process = tap.tee.as_ref().map(|t| Arc::clone(&t.process));
-        let poll = draining && !term_sent && process.is_some();
         tokio::select! {
             ask = asks.recv() => match ask {
                 Some(Ask::Drain) => {
                     draining = true;
-                    drained = false;
-                    fresh = false;
-                    still = (-1, Instant::now());
+                    fence_at = tokio::time::Instant::now();
+                    if drained {
+                        (fenced, drained) = (false, false);
+                        restart_at = Some(fence_at);
+                    }
                 }
                 Some(Ask::Stop) | None => break,
             },
@@ -509,65 +474,62 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
                 if tee_started.elapsed() >= KILL_AFTER {
                     backoff = BACKOFF_INITIAL;
                 }
-                // After a drain request the queue is looked at first (the
-                // top of the loop); a tee is started again only if items
-                // are left.
-                if !draining {
+                if !fenced {
                     restart_at = tokio::time::Instant::now().checked_add(backoff);
                     backoff = backoff.saturating_mul(2).min(BACKOFF_MAX);
                 }
             }
-            Some(()) = drops_rx.recv() => tap.report_drops().await,
-            () = tokio::time::sleep(DRAIN_POLL), if poll => {
-                let name = tap.spec.tap_queue.physical.clone();
-                let d = depth(&name).unwrap_or(0);
-                if d != still.0 {
-                    still = (d, Instant::now());
-                }
-                if d <= stranded {
-                    // Empty, and it stays empty: the tee forwards what it
-                    // holds and goes.
-                    if let Some(p) = &process {
-                        let _ = p.signal(SIGTERM);
+            Some(said) = said_rx.recv() => {
+                let lost = match said {
+                    Said::Drops => {
+                        tap.report_drops().await;
+                        false
                     }
-                    term_sent = true;
-                } else if !fresh && still.1.elapsed() >= STILL_FOR {
-                    // Nothing moves, and this tee's `idle` line, if it
-                    // gave one, may be older than the request: it is
-                    // replaced by one whose line can be trusted. (A tee
-                    // that waits for room in the original queue forwards
-                    // what it holds first.)
-                    ctx.logger.debug(&format!(
-                        "{}: {d} item(s) left in the tap queue and none taken for {} ms; starting the tee again",
-                        tap.name(),
-                        STILL_FOR.as_millis()
+                    Said::Fence => {
+                        fenced = draining;
+                        false
+                    }
+                    Said::Idle(pid) => {
+                        // T has no room for a fence, and yet the tee finds
+                        // nothing to take. The second time it says so, its
+                        // removes were made after the refusal: that much
+                        // of T's room was lost with killed processes.
+                        if tap.tee.as_ref().is_some_and(|t| t.pid == pid) {
+                            stuck = stuck.map(|n| n.saturating_add(1));
+                        }
+                        draining && !fenced && stuck.is_some_and(|n| n >= 2)
+                    }
+                };
+                if lost {
+                    ctx.logger.error(&format!(
+                        "{}: the tap queue takes and gives no more items (processes were killed in the middle of calls on it); items left in it are lost",
+                        tap.name()
                     ));
+                    fenced = true;
+                }
+                if fenced && !term_sent {
                     if let Some(p) = &process {
                         let _ = p.signal(SIGTERM);
                     }
                     term_sent = true;
                 }
             }
-            Some(pid) = idle_rx.recv() => {
-                // A tee started after the request found nothing to take
-                // twice in a row, and no writer writes to T any more:
-                // whatever T still counts, no remove can reach.
-                let current = tap.tee.as_ref().is_some_and(|t| t.pid == pid);
-                if draining && !drained && !term_sent && fresh && current {
-                    let d = depth(&tap.spec.tap_queue.physical).unwrap_or(0);
-                    if d > stranded {
-                        let n = d.saturating_sub(stranded);
-                        recover_stranded(&ctx, &tap.name(), &tap.spec.tap_queue.physical, n).await;
-                        stranded = d;
-                    }
-                }
+            () = tokio::time::sleep_until(fence_at), if draining && !fenced => {
+                stuck = if tap.add_fence() {
+                    None
+                } else {
+                    stuck.or(Some(0))
+                };
+                fence_at = tokio::time::Instant::now()
+                    .checked_add(FENCE_EVERY)
+                    .unwrap_or(fence_at);
             }
             () = async {
                 match restart_at {
                     Some(at) => tokio::time::sleep_until(at).await,
                     None => std::future::pending().await,
                 }
-            }, if tap.tee.is_none() && !drained => {}
+            }, if tap.tee.is_none() && !fenced => {}
         }
     }
     tap.stop_tee().await;

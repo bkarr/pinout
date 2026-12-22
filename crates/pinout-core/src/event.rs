@@ -883,14 +883,14 @@ pub enum Effect {
         to: String,
     },
     /// Tell the core when the tap queue has drained (spec §10.7, untap):
-    /// send [`Event::TapDrained`] once the tap queue is empty **and** the
-    /// tee has nothing in hand, both as of some moment after this effect
-    /// arrived. When the core emits this, no writer writes to the tap
-    /// queue any more, so the queue stays empty once it is. An `idle`
-    /// line the tee wrote earlier proves nothing (it may have taken an
-    /// item since): wait for one written after the queue was seen empty,
-    /// or stop the tee with SIGTERM once the queue is empty (it forwards
-    /// the item in hand before it exits) and count its exit.
+    /// send [`Event::TapDrained`] once everything in the tap queue has
+    /// been forwarded **and** the tee has nothing in hand, both as of some
+    /// moment after this effect arrived. When the core emits this, no
+    /// writer writes to the tap queue any more. Neither an `idle` line the
+    /// tee wrote earlier (it may have taken an item since) nor the queue's
+    /// count (wrong for good once a process was killed in the middle of a
+    /// call) proves it; an item added behind the others and seen by the
+    /// tee does.
     AwaitTapDrained {
         /// The tap.
         tap: u64,

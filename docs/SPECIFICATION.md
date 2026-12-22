@@ -1834,7 +1834,7 @@ detail when they change.
    the original queue's depth. The tee writes to C without waiting, so a
    slow observer can never block the data path: a copy that finds C full
    is dropped and counted.
-3. Start the **tee**: `pinout tee --from T --to <original> --copy C`, as a
+3. Start the **tee**: `pinout tee --from T --to <original> --copy C --fence F`, as a
    child of pinout that the runtime supervises for the tap. It is **not an
    instance**: it has no slot, no group in the configuration and no place
    in the core's lifecycle. The runtime restarts it whenever it exits, logs
@@ -1876,30 +1876,28 @@ unsound: an `idle` line says the tee was idle when it wrote it, and the tee
 may have taken an item since. The core therefore asks the runtime an
 explicit question ("tell me when the tap queue has drained") and waits for
 an explicit answer, which must rest on observations made *after* the
-question: T empty and the tee with nothing in hand. When the core asks, no
-writer writes to T any more (they are held, or switched back), so T stays
-empty once it is. The runtime answers by waiting until T is empty and then
-stopping the tee with SIGTERM: the tee forwards the item it holds before it
-exits, so its exit proves that nothing is in hand. T is looked at once more
-after the tee has gone, and the tee is not started again.
+question: everything that was in T forwarded and the tee with nothing in
+hand. When the core asks, no writer writes to T any more (they are held,
+or switched back).
 
-**An item no remove can reach.** libshr counts an item in a queue and
-lets a remove through to it in two separate steps. A process killed
-between them (a writer that has linked its item, or a tee that has passed
-the gate of a remove) leaves an item counted that no remove is let through
-to, and later adds do not mend it: the queue stays that many items behind.
-T would then never be empty, and the untap would wait for ever. So the
-runtime also judges T drained when what is left in it cannot be taken:
-- while T's depth stays the same for 1 s, a tee started before the
-  question is stopped (it forwards what it holds) and started again;
-- when a tee started after the question says `idle` (it found nothing to
-  take twice in a row) and T still counts `n` items, those `n` cannot be
-  taken. The runtime adds `n` placeholder items to T, which let removes
-  through to the `n` oldest: the real items, which the tee forwards. The
-  placeholders are left behind and destroyed with T. T counts as drained
-  once only they are left. This is logged as a warning; an item for which
-  no placeholder could be added (T full) is lost, and that is logged as
-  an error.
+**T's count is not asked.** libshr changes a queue's list of items, its
+count and its semaphores one after the other. A process killed in between
+(a writer, or a tee) leaves them disagreeing for good, either way: an item
+that is counted but that no remove is let through to, an item that is not
+counted, or a count with no item. A runtime that waited for a count of 0
+could wait for ever, or finish with an item left in T.
+
+**A fence is.** The runtime adds a *fence* to T, an item whose text is
+unique to the tap and known to its tee (`--fence`). T is first in, first
+out and the tee handles one item at a time, so when it takes a fence, all
+that was in T before the question has been forwarded. The tee forwards no
+fence: it reports it (`fence`). Every add lets one more remove through, so
+the runtime adds another fence every 100 ms until one is reported, however
+many items are stuck. It then stops the tee with SIGTERM, does not start
+it again, and answers once it has exited. A tee that dies before that is
+started again. If T refuses fences while the tee says it finds nothing to
+take (killed processes have used up all of T's room), T is given up: what
+is left in it is lost, which is logged as an error, and the untap goes on.
 
 **Ordering.** A writer switches between two items. Items it already wrote
 to the original queue are ahead of anything forwarded later, so per-writer
@@ -1937,8 +1935,8 @@ application's objects at the latest.
 
 ### 10.8 The tee (MP-9b)
 
-`pinout tee --from A [--to B]... [--copy C]... [--drain <dur>]` is a mode
-of the pinout binary. It loops: timed remove from A; forward to each `--to`
+`pinout tee --from A [--to B]... [--copy C]... [--drain <dur>]
+[--fence <text>]` is a mode of the pinout binary. It loops: timed remove from A; forward to each `--to`
 queue **waiting for room** (preserving back-pressure); forward to each
 `--copy` queue without waiting, with a count of dropped copies per queue.
 An item is forwarded as it lies in the receive buffer, so its type and
@@ -2665,7 +2663,7 @@ pinout describe <target> [--json] [--history]                    (P2)
 pinout schema   [config | status | describe]                     (P2)
 pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
                                            [--stdin | --file <path>]   (P2, 11.3)
-pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>]   (P2, internal)
+pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>] [--fence <text>]   (P2, internal)
 pinout mcp      <target>                                         (P3)
 ```
 

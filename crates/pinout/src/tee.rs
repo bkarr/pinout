@@ -9,6 +9,8 @@
 //!            └─► --copy queues: no waiting; a full queue drops that copy, counted
 //! stdout:   "drops <queue>=<n> …" (at most once a second, when a count changed)
 //!           "idle"                (two empty waits in a row with nothing in hand)
+//!           "fence"               (a tap: the --fence item was taken; what was
+//!                                 before it has been forwarded)
 //! ```
 //!
 //! An item is forwarded as it lies in the receive buffer
@@ -47,6 +49,8 @@ pub struct Output {
 pub enum Step {
     /// An item was taken and offered to every output.
     Forwarded,
+    /// A fence was taken (see [`Tee::set_fence`]).
+    Fence,
     /// The source stayed empty for the whole wait.
     Empty,
 }
@@ -57,6 +61,8 @@ pub struct Tee {
     from: Queue,
     outputs: Vec<Output>,
     buf: RecvBuf,
+    /// See [`Tee::set_fence`].
+    fence: Option<Vec<u8>>,
 }
 
 /// Offers one item to one output. Returns false if the copy was dropped.
@@ -99,7 +105,14 @@ impl Tee {
             from: source,
             outputs,
             buf: RecvBuf::new(),
+            fence: None,
         })
+    }
+
+    /// An item equal to `fence` is not forwarded but reported: everything
+    /// that was in the source before it has been (spec §10.7).
+    pub fn set_fence(&mut self, fence: Option<&str>) {
+        self.fence = fence.map(|f| f.as_bytes().to_vec());
     }
 
     /// Waits up to `wait` for an item and forwards it: to every blocking
@@ -117,6 +130,11 @@ impl Tee {
         let Some(item) = self.from.remove_timeout(&mut self.buf, wait)? else {
             return Ok(Step::Empty);
         };
+        if let Some(fence) = &self.fence {
+            if item.fields.len() == 1 && item.bytes() == fence.as_slice() {
+                return Ok(Step::Fence);
+            }
+        }
         for out in &mut self.outputs {
             if !offer(out, &item, give_up) {
                 out.drops = out.drops.saturating_add(1);
@@ -200,6 +218,11 @@ pub fn run(
                 empties = 0;
                 idle_said = false;
             }
+            Step::Fence => {
+                empties = 0;
+                let _ = writeln!(report, "fence");
+                let _ = report.flush();
+            }
             Step::Empty if stopping => break,
             Step::Empty => empties = empties.saturating_add(1),
         }
@@ -213,7 +236,10 @@ pub fn run(
         if empties >= 2 && !idle_said {
             let _ = writeln!(report, "idle");
             let _ = report.flush();
-            idle_said = true;
+            // Of a tap, the runtime asks how things stand *now*: said again
+            // for as long as it holds.
+            idle_said = tee.fence.is_none();
+            empties = 0;
         }
     }
     if tee.total_drops() != reported.0 {
@@ -225,8 +251,15 @@ pub fn run(
     Ok(())
 }
 
-/// `pinout tee --from <q> [--to <q>]… [--copy <q>]… [--drain <dur>]`.
-pub fn main(from: &str, to: &[String], copy: &[String], drain: Option<&str>) -> ExitCode {
+/// `pinout tee --from <q> [--to <q>]… [--copy <q>]… [--drain <dur>]
+/// [--fence <text>]`.
+pub fn main(
+    from: &str,
+    to: &[String],
+    copy: &[String],
+    drain: Option<&str>,
+    fence: Option<&str>,
+) -> ExitCode {
     let drain = match drain.map(pinout_core::units::parse_duration) {
         None => None,
         Some(Ok(d)) => Some(d),
@@ -247,6 +280,7 @@ pub fn main(from: &str, to: &[String], copy: &[String], drain: Option<&str>) -> 
             return ExitCode::Runtime;
         }
     };
+    tee.set_fence(fence);
     match run(&mut tee, stop, drain, &mut std::io::stdout().lock()) {
         Ok(()) => ExitCode::Ok,
         Err(e) => {
@@ -331,6 +365,33 @@ mod tests {
         );
         assert_eq!(parse_drops("idle"), None);
         assert_eq!(source.count(), 0);
+    }
+
+    /// verifies: MP-9; spec: §10.7, §10.8
+    ///
+    /// A fence is reported after the items before it and goes to no
+    /// output; an item that only looks like one is forwarded.
+    #[test]
+    fn a_fence_is_reported_and_not_forwarded() {
+        let (s, a, b) = (ShmGuard::new(), ShmGuard::new(), ShmGuard::new());
+        let source = Queue::create(s.name(), 0, Mode::ReadWrite).unwrap();
+        let to = Queue::create(a.name(), 0, Mode::ReadWrite).unwrap();
+        let copy = Queue::create(b.name(), 0, Mode::ReadWrite).unwrap();
+        for item in ["one", "f:1", "f:12", "two"] {
+            source.add(item.as_bytes()).unwrap();
+        }
+        let mut tee = Tee::open(s.name(), &[a.name().to_owned()], &[b.name().to_owned()]).unwrap();
+        tee.set_fence(Some("f:1"));
+        let mut report = Vec::new();
+        let stop = AtomicBool::new(true);
+        run(&mut tee, &stop, Some(Duration::from_secs(5)), &mut report).unwrap();
+        let want: Vec<Vec<Vec<u8>>> = ["one", "f:12", "two"]
+            .iter()
+            .map(|i| vec![i.as_bytes().to_vec()])
+            .collect();
+        assert_eq!(drain_all(&to), want);
+        assert_eq!(drain_all(&copy), want);
+        assert_eq!(String::from_utf8(report).unwrap(), "fence\n");
     }
 
     /// verifies: BB-7, NF-4; spec: §11.5, §10.8

@@ -26,11 +26,11 @@ here from the first usable version on.
   (reverting a change, or removing an overlay) no longer restarts the
   instances still running that definition: a group's definition is now
   told apart by its fingerprint, not by how many times it was installed.
-- **Fixed: an untap that never ended.** A writer of a tapped queue (or
-  the tap's tee) killed in the middle of a queue call can leave an item
-  that libshr counts but no remove can take, and the untap waited for the
-  tap queue to empty for ever. The runtime now finds such items and
-  recovers them (SPECIFICATION §10.7), logging a warning.
+- **Fixed: an untap that never ended, or lost an item.** A writer of a
+  tapped queue (or the tap's tee) killed in the middle of a queue call
+  can leave libshr's count of the tap queue wrong for good. The untap,
+  which waited for a count of 0, then waited for ever, or finished with an
+  item left behind. It no longer uses the count (SPECIFICATION §10.7).
 - **Fixed: a running instance taken for a dead one.** When the system's
   wall clock was stepped, as a virtual machine's clock is every few
   seconds, `ctl`, `status`, `describe`, `map` and `list` could say that a

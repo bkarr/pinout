@@ -137,7 +137,7 @@ matches (update, delete; the current token is printed), or access is denied.")]
 Queues are given by their physical names; at least one --to or --copy is
 needed. Reports go to standard output, one per line: `drops <queue>=<n> ...`
 (at most once a second, when a count changed) and `idle` (nothing in hand
-and the source empty). SIGTERM ends it once the item in hand has been
+and the source empty) and `fence`. SIGTERM ends it once the item in hand has been
 forwarded.
 
 Exit status: 0 after SIGTERM; 2 if a queue cannot be opened or read; 64 for
@@ -157,6 +157,10 @@ a usage error."
         /// this long.
         #[arg(long)]
         drain: Option<String>,
+        /// An item with this text is not forwarded; `fence` is reported
+        /// instead, once everything before it has been forwarded.
+        #[arg(long)]
+        fence: Option<String>,
     },
     /// Serve the Model Context Protocol on stdin and stdout: tools for the
     /// maps of a running application.
