@@ -12,6 +12,10 @@
 //!   "drops C=n" on its stdout ─► TeeDrops (the total over every tee of the tap)
 //! AwaitTapDrained ─► wait until T is empty ─► SIGTERM the tee ─► it exits
 //!                    ─► T still empty ─► TapDrained   (the tee is not started again)
+//!   T's depth still for 1 s ─► restart the tee (it forwards what it holds first)
+//!   a tee started after the request says `idle`, T counts n ─► n items no
+//!     remove can reach: add n placeholders, after which T is "empty" at n
+//!     (see `recover_stranded`)
 //! StopTap ─► SIGTERM (SIGKILL after 10 s) ─► destroy T and C ─► TapStopped
 //! ```
 //!
@@ -68,6 +72,14 @@ use crate::tee;
 pub const INDEX_BASE: u32 = 1 << 16;
 /// How often the tap queue's depth is looked at while it drains.
 pub const DRAIN_POLL: Duration = Duration::from_millis(20);
+/// While draining: how long T's depth may stay the same before a tee
+/// started before the drain request is replaced (see `run_tap`).
+const STILL_FOR: Duration = Duration::from_secs(1);
+/// What fills a token-less place in T (see [`recover_stranded`]): it is
+/// never taken out, and goes with T.
+const PLACEHOLDER: &[u8] = b"pinout: placeholder for a stranded item";
+/// Time an add of a placeholder may wait for room.
+const PLACEHOLDER_WAIT: Duration = Duration::from_secs(1);
 /// Time a killed tee gets to be reaped.
 const KILL_WAIT: Duration = Duration::from_secs(5);
 const BACKOFF_INITIAL: Duration = Duration::from_millis(200);
@@ -150,6 +162,13 @@ fn launch(ctx: &Ctx, spec: &TapSpec) -> Result<Spawned, String> {
     spawn_process(s).map_err(|e| e.to_string())
 }
 
+/// Where a tee's reports go: a change in its count of dropped copies,
+/// and its `idle` lines, by its pid.
+struct ReportTo {
+    drops: mpsc::UnboundedSender<()>,
+    idle: mpsc::UnboundedSender<u32>,
+}
+
 /// A running tee.
 struct Tee {
     process: Arc<Process>,
@@ -183,7 +202,7 @@ impl Tap {
     }
 
     /// Spawns the tee and starts reading what it reports.
-    fn start_tee(&mut self, drops: &mpsc::UnboundedSender<()>) -> Result<(), String> {
+    fn start_tee(&mut self, to: &ReportTo) -> Result<(), String> {
         let Spawned {
             pid,
             pidfd,
@@ -218,15 +237,20 @@ impl Tap {
             .and_then(|out| output::pipe_reader(out).ok())
             .map(|pipe| {
                 let copy = self.spec.copy_queue.physical.clone();
-                let (now, drops, ctx, name) = (
+                let (now, drops, idle, ctx, name) = (
                     Arc::clone(&self.dropped_now),
-                    drops.clone(),
+                    to.drops.clone(),
+                    to.idle.clone(),
                     Arc::clone(&self.ctx),
                     self.name(),
                 );
                 tokio::spawn(async move {
                     let mut lines = BufReader::new(pipe).lines();
                     while let Ok(Some(line)) = lines.next_line().await {
+                        if line == "idle" {
+                            let _ = idle.send(pid);
+                            continue;
+                        }
                         let Some(counts) = tee::parse_drops(&line) else {
                             continue;
                         };
@@ -324,6 +348,45 @@ impl Tap {
     }
 }
 
+/// `n` items of T that no remove can take: libshr counts an item in the
+/// queue and lets a remove through it in two steps, and a process killed
+/// between them (a writer that has linked its item, or a tee that has
+/// passed the gate) leaves an item counted that no remove is let through
+/// to. Later adds do not mend it: each lets one remove through, to the
+/// oldest item, so the queue stays that many behind. Adding `n`
+/// placeholders lets the tee take the `n` oldest, the real items, and
+/// leaves the placeholders behind, to be destroyed with T. An item for
+/// which no placeholder could be added is lost; that is logged.
+async fn recover_stranded(ctx: &Arc<Ctx>, tap: &str, queue: &str, n: i64) {
+    let name = queue.to_owned();
+    let added = tokio::task::spawn_blocking(move || {
+        let Ok(q) = Queue::open(&name, Mode::Write) else {
+            return 0;
+        };
+        let mut added = 0i64;
+        while added < n {
+            if !matches!(q.add_timeout(PLACEHOLDER, PLACEHOLDER_WAIT), Ok(true)) {
+                break;
+            }
+            added = added.saturating_add(1);
+        }
+        added
+    })
+    .await
+    .unwrap_or(0);
+    let why = "a process was killed in the middle of a call on the queue";
+    if added == n {
+        ctx.logger.warning(&format!(
+            "{tap}: {n} item(s) in the tap queue could not be taken out ({why}); recovered"
+        ));
+    } else {
+        ctx.logger.error(&format!(
+            "{tap}: {n} item(s) in the tap queue could not be taken out ({why}); {} of them are lost",
+            n.saturating_sub(added)
+        ));
+    }
+}
+
 /// The task of one queue tap, from [`pinout_core::Effect::StartTap`] to
 /// the answer to [`pinout_core::Effect::StopTap`].
 async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver<Ask>) {
@@ -348,8 +411,13 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
         reported: 0,
     };
     let (drops_tx, mut drops_rx) = mpsc::unbounded_channel::<()>();
+    let (idle_tx, mut idle_rx) = mpsc::unbounded_channel::<u32>();
+    let report_to = ReportTo {
+        drops: drops_tx,
+        idle: idle_tx,
+    };
     let started = created.and_then(|()| {
-        tap.start_tee(&drops_tx)
+        tap.start_tee(&report_to)
             .map_err(|e| format!("cannot start the tee: {e}"))
     });
     if let Err(why) = started {
@@ -375,11 +443,19 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
     let mut tee_started = Instant::now();
     // When the tee is to be started again.
     let mut restart_at: Option<tokio::time::Instant> = None;
+    // Items of T that no remove can take (see `recover_stranded`): the
+    // depth at which T counts as drained.
+    let mut stranded: i64 = 0;
+    // The running tee was started after the drain request: its `idle`
+    // line rests on removes made after it.
+    let mut fresh = false;
+    // T's depth while draining, and since when it has not changed.
+    let mut still = (-1i64, Instant::now());
     loop {
         if draining && !drained && tap.tee.is_none() {
             // No tee: nothing is in hand.
             let name = tap.spec.tap_queue.physical.clone();
-            if depth(&name).unwrap_or(0) <= 0 {
+            if depth(&name).unwrap_or(0) <= stranded {
                 drained = true;
                 restart_at = None;
                 ctx.send(Event::TapDrained { tap: id }).await;
@@ -393,11 +469,13 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
                     restart_at = None;
                     term_sent = false;
                     tee_started = Instant::now();
-                    if let Err(e) = tap.start_tee(&drops_tx) {
+                    if let Err(e) = tap.start_tee(&report_to) {
                         ctx.logger
                             .error(&format!("{}: cannot start the tee: {e}", tap.name()));
                         restart_at = tokio::time::Instant::now().checked_add(backoff);
                         backoff = backoff.saturating_mul(2).min(BACKOFF_MAX);
+                    } else {
+                        fresh = draining;
                     }
                 }
             }
@@ -409,6 +487,8 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
                 Some(Ask::Drain) => {
                     draining = true;
                     drained = false;
+                    fresh = false;
+                    still = (-1, Instant::now());
                 }
                 Some(Ask::Stop) | None => break,
             },
@@ -440,13 +520,46 @@ async fn run_tap(ctx: Arc<Ctx>, spec: TapSpec, mut asks: mpsc::UnboundedReceiver
             Some(()) = drops_rx.recv() => tap.report_drops().await,
             () = tokio::time::sleep(DRAIN_POLL), if poll => {
                 let name = tap.spec.tap_queue.physical.clone();
-                if depth(&name).unwrap_or(0) <= 0 {
+                let d = depth(&name).unwrap_or(0);
+                if d != still.0 {
+                    still = (d, Instant::now());
+                }
+                if d <= stranded {
                     // Empty, and it stays empty: the tee forwards what it
                     // holds and goes.
                     if let Some(p) = &process {
                         let _ = p.signal(SIGTERM);
                     }
                     term_sent = true;
+                } else if !fresh && still.1.elapsed() >= STILL_FOR {
+                    // Nothing moves, and this tee's `idle` line, if it
+                    // gave one, may be older than the request: it is
+                    // replaced by one whose line can be trusted. (A tee
+                    // that waits for room in the original queue forwards
+                    // what it holds first.)
+                    ctx.logger.debug(&format!(
+                        "{}: {d} item(s) left in the tap queue and none taken for {} ms; starting the tee again",
+                        tap.name(),
+                        STILL_FOR.as_millis()
+                    ));
+                    if let Some(p) = &process {
+                        let _ = p.signal(SIGTERM);
+                    }
+                    term_sent = true;
+                }
+            }
+            Some(pid) = idle_rx.recv() => {
+                // A tee started after the request found nothing to take
+                // twice in a row, and no writer writes to T any more:
+                // whatever T still counts, no remove can reach.
+                let current = tap.tee.as_ref().is_some_and(|t| t.pid == pid);
+                if draining && !drained && !term_sent && fresh && current {
+                    let d = depth(&tap.spec.tap_queue.physical).unwrap_or(0);
+                    if d > stranded {
+                        let n = d.saturating_sub(stranded);
+                        recover_stranded(&ctx, &tap.name(), &tap.spec.tap_queue.physical, n).await;
+                        stranded = d;
+                    }
                 }
             }
             () = async {

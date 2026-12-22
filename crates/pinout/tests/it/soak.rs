@@ -257,6 +257,9 @@ impl Quotes {
             "ctl {args:?} failed: {text}{}",
             String::from_utf8_lossy(&out.stderr)
         );
+        if !matches!(out.status.code(), Some(5)) {
+            self.where_it_waits();
+        }
         assert!(
             matches!(out.status.code(), Some(5)),
             "ctl {args:?}: {out:?}"
@@ -372,6 +375,37 @@ impl Quotes {
             copied.assert_copy(dropped, true);
         }
         self.copies += copied.get("items");
+    }
+
+    /// A command got no answer: what pinout and its children were doing
+    /// (the taps' phases, every process's state and kernel wait).
+    fn where_it_waits(&self) {
+        let out = self.run.ctl(&["status"]);
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        eprintln!("--- status, after the command got no answer:\n{text}");
+        let mut pids: Vec<(String, u32)> = Vec::new();
+        if let Ok(doc) = serde_json::from_str::<Value>(&text) {
+            for group in ["ticker", "auditor", "server"] {
+                for s in group_slots(&doc, group) {
+                    if let Some(pid) = s["pid"].as_u64().and_then(|p| u32::try_from(p).ok()) {
+                        pids.push((format!("{group} #{}", s["index"]), pid));
+                    }
+                }
+            }
+        }
+        if let Some(pid) = self.tee_pid() {
+            pids.push(("tee".to_owned(), pid));
+        }
+        for (who, pid) in pids {
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
+            let state = stat
+                .rsplit_once(')')
+                .and_then(|(_, rest)| rest.split_whitespace().next())
+                .unwrap_or("?")
+                .to_owned();
+            let wchan = std::fs::read_to_string(format!("/proc/{pid}/wchan")).unwrap_or_default();
+            eprintln!("--- {who} (pid {pid}): state {state}, wchan {wchan}");
+        }
     }
 
     fn live_pids(&mut self, group: &str) -> Vec<u32> {

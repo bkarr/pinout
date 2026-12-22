@@ -815,6 +815,77 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
     assert_eq!(orig.get("epoch_reorders"), 0, "{orig:#?}");
 }
 
+/// verifies: MP-9; spec: §10.7
+///
+/// A writer killed in the middle of an add can leave an item in the tap
+/// queue that libshr counts but lets no remove through to. The untap
+/// still ends: the item is recovered, the tap queue goes, and the
+/// application runs on. The state is made the way it arises, by killing
+/// a writer of the tap queue at random moments until it happens.
+#[test]
+fn an_item_stranded_in_the_tap_queue_does_not_hang_the_untap() {
+    // The managed writers write rarely, so that the tap queue's depth
+    // says what the killed writers left in it.
+    let mut run = Run::start("strand", &TAP_APP.replace("{wargs}", "--seq-interval 5s"));
+    run.wait_running();
+    let reply = run.ctl_ok(&["tap", "q"]);
+    let tap_queue = json_of(&reply)["tap_queue"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"))
+        .to_owned();
+    let t = Queue::open(&tap_queue, Mode::Read).unwrap();
+    let mut seed = u64::from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .subsec_nanos(),
+    ) | 1;
+    let mut stranded = 0;
+    for round in 0..20_000u32 {
+        // Started, given time to open the queue, and killed at a random
+        // moment of its adds.
+        let mut child = Command::new(testproc())
+            .args([
+                "--produce",
+                &tap_queue,
+                "1000000000",
+                &format!("flood.{round}:"),
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        std::thread::sleep(Duration::from_micros(3_000 + seed % 2_000));
+        kill(child.id(), "KILL");
+        child.wait().unwrap();
+        // The tee takes what it can within moments; what it cannot, stays.
+        let since = Instant::now();
+        while t.count() > 0 && since.elapsed() < Duration::from_millis(500) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if t.count() > 0 {
+            stranded = t.count();
+            break;
+        }
+    }
+    assert!(stranded > 0, "no item was stranded in 20000 kills");
+    let mark = run.mark();
+    let reply = run.ctl_ok(&["untap", "q"]);
+    assert!(reply.contains("untap of `q`: done"), "{reply}");
+    let recovered = run.records().iter().skip(mark).any(|r| {
+        let m = msg(r);
+        m.contains("could not be taken out") && m.ends_with("recovered")
+    });
+    assert!(recovered, "no recovery logged");
+    assert!(Queue::open(&tap_queue, Mode::Read).is_err());
+    // The writers go on, to the queue itself.
+    flow(&run, "orig.result", 3);
+    run.shutdown(0);
+}
+
 /// verifies: MP-9, MP-9a, MP-9c; spec: §10.7
 ///
 /// Writers that do not support `hold` can be tapped only `unordered`:

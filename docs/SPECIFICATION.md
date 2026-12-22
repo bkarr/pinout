@@ -1883,6 +1883,24 @@ stopping the tee with SIGTERM: the tee forwards the item it holds before it
 exits, so its exit proves that nothing is in hand. T is looked at once more
 after the tee has gone, and the tee is not started again.
 
+**An item no remove can reach.** libshr counts an item in a queue and
+lets a remove through to it in two separate steps. A process killed
+between them (a writer that has linked its item, or a tee that has passed
+the gate of a remove) leaves an item counted that no remove is let through
+to, and later adds do not mend it: the queue stays that many items behind.
+T would then never be empty, and the untap would wait for ever. So the
+runtime also judges T drained when what is left in it cannot be taken:
+- while T's depth stays the same for 1 s, a tee started before the
+  question is stopped (it forwards what it holds) and started again;
+- when a tee started after the question says `idle` (it found nothing to
+  take twice in a row) and T still counts `n` items, those `n` cannot be
+  taken. The runtime adds `n` placeholder items to T, which let removes
+  through to the `n` oldest: the real items, which the tee forwards. The
+  placeholders are left behind and destroyed with T. T counts as drained
+  once only they are left. This is logged as a warning; an item for which
+  no placeholder could be added (T full) is lost, and that is logged as
+  an error.
+
 **Ordering.** A writer switches between two items. Items it already wrote
 to the original queue are ahead of anything forwarded later, so per-writer
 order is preserved when tapping. When untapping, the hold-drain-switch
