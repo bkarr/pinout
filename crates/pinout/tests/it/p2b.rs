@@ -1383,8 +1383,19 @@ writes = ["work_q"]
         .as_array()
         .expect("a history")
         .clone();
-    assert!(history.len() >= 3, "{history:?}");
-    assert!(history.iter().all(|s| s["count"] == 3), "{history:?}");
+    // The history starts with the application: on a slow machine its
+    // first samples come before `b` has filled the queue.
+    let filled = history
+        .iter()
+        .position(|s| s["count"] == 3)
+        .unwrap_or(history.len());
+    let (before, after) = history.split_at(filled);
+    assert!(
+        before.iter().all(|s| s["count"].as_u64() < Some(3)),
+        "{history:?}"
+    );
+    assert!(after.len() >= 3, "{history:?}");
+    assert!(after.iter().all(|s| s["count"] == 3), "{history:?}");
     assert!(
         history
             .windows(2)
