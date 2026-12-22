@@ -198,7 +198,7 @@ pub(crate) struct Slot {
     pub(crate) runtime_epoch: u64,
     /// Version of the group definition its launch plan was rendered from
     /// (the `ver` variable of `spec/reload.qnt`).
-    pub(crate) def_ver: u64,
+    pub(crate) def_ver: u128,
     /// The objects that definition uses.
     pub(crate) uses: Arc<BTreeSet<String>>,
     /// In the current batch of a reload's rolling restart (`inRoll`).

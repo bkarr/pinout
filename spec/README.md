@@ -229,7 +229,12 @@ TLC shows that the revert and the second apply both settle (so
 `converged` judges them), that a slot running the overlay's version is
 rolled back to the base one, that the revert can be queued during the
 apply, that the revert's destroy step waits while a process still uses
-`q2`, and that `q2` exists again after the revert destroyed it.
+`q2`, and that `q2` exists again after the revert destroyed it. Its
+traces are replayed against the core with a real overlay file
+(TESTING §5.2); they found that the core told a group's definitions apart
+by how many it had installed, so a revert restarted instances already
+running the reinstated definition. It now tells them apart by fingerprint,
+as the model does by `ver`.
 
 | mutant | caught by |
 |--------|-----------|

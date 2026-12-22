@@ -8,6 +8,7 @@
 //! ```
 
 use std::io::Write;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use pinout_core::control::{Command, Request, Source, parse};
@@ -99,7 +100,7 @@ fn line_of(args: &CtlArgs) -> String {
 /// The default time to wait for a command's outcome (spec §14.4).
 fn default_timeout(command: &Command) -> Duration {
     match command {
-        Command::Restart(_) | Command::Reload(_) => LONG_TIMEOUT,
+        Command::Restart(_) | Command::Reload(_) | Command::ReloadOverlay(_) => LONG_TIMEOUT,
         _ => SHORT_TIMEOUT,
     }
 }
@@ -180,7 +181,20 @@ fn ctl(
     let me = std::process::id();
     // Checked here, so a mistyped command is a usage error at once and
     // not a round trip.
-    let request: Request = parse::parse(line_of(args).as_bytes(), &Source::Cli(me));
+    let mut request: Request = parse::parse(line_of(args).as_bytes(), &Source::Cli(me));
+    // A relative overlay path is made absolute from here, where the
+    // operator is (spec §9 step 6).
+    if let Ok(Command::ReloadOverlay(Some(path))) = &mut request.command {
+        if Path::new(path.as_str()).is_relative() {
+            let cwd = std::env::current_dir().map_err(|e| {
+                Failure::new(
+                    ExitCode::Runtime,
+                    format!("cannot make {path} absolute: the working directory: {e}"),
+                )
+            })?;
+            *path = cwd.join(path.as_str()).to_string_lossy().into_owned();
+        }
+    }
     let command = match &request.command {
         Ok(c) => c.clone(),
         Err(why) => return Err(Failure::new(ExitCode::Usage, why.to_string())),

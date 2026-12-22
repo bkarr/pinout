@@ -198,6 +198,19 @@ fn app(strict: bool) -> Value {
                 "Notifications that could not be written (O-7a).",
                 count(),
             ),
+            opt(
+                "overlay",
+                "The overlay applied (spec §9 step 6, C-7f); absent without one.",
+                object(
+                    "The overlay applied.",
+                    vec![
+                        req("path", "Its path, as the command gave it.", string()),
+                        req("since_s", "Seconds since it was applied.", count()),
+                        req("groups", "The groups it names.", list(string())),
+                    ],
+                    strict,
+                ),
+            ),
         ],
         strict,
     )

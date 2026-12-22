@@ -19,6 +19,9 @@ scale server 4
 scale server 0
 reload
 reload server
+reload overlay=/srv/demo/debug.toml
+reload overlay=debug%20build.toml
+reload no-overlay
 status
 describe
 describe history

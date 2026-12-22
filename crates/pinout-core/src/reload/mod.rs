@@ -120,6 +120,8 @@ pub struct Loaded {
     pub(crate) plans: BTreeMap<GroupId, GroupPlan>,
     /// By group id.
     pub(crate) images: Vec<GroupImage>,
+    /// The groups the overlay names (empty without one).
+    pub(crate) overlay_groups: Vec<String>,
 }
 
 impl Loaded {
@@ -238,6 +240,7 @@ pub(crate) fn load(
         objects,
         plans,
         images,
+        overlay_groups: Vec::new(),
     })
 }
 
@@ -266,9 +269,17 @@ impl LoadFailure {
 pub struct LoadJob {
     pub(crate) draws: Draws,
     pub(crate) cache: Vec<CachedPin>,
+    pub(crate) overlay: Option<String>,
 }
 
 impl LoadJob {
+    /// The overlay file to read with the config, as the command gave it
+    /// (spec §9 step 6): the one being applied, or the one applied.
+    #[must_use]
+    pub fn overlay(&self) -> Option<&str> {
+        self.overlay.as_deref()
+    }
+
     /// Evaluates a validated application. Shell variables of the global,
     /// stage and group levels run through `host` and may block for their
     /// timeouts, which is why the core does not do this itself.
@@ -291,7 +302,11 @@ impl LoadJob {
     pub fn load(self, input: &Input<'_>, host: &dyn Host) -> Result<Box<Loaded>, LoadFailure> {
         let outcome = validate(input, host);
         match outcome.app {
-            Some(app) if !outcome.diags.has_errors() => self.run(app, host),
+            Some(app) if !outcome.diags.has_errors() => {
+                let mut loaded = self.run(app, host)?;
+                loaded.overlay_groups = outcome.overlay_groups;
+                Ok(loaded)
+            }
             _ => Err(LoadFailure {
                 messages: outcome
                     .diags

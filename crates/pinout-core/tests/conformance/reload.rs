@@ -48,7 +48,7 @@ use pinout_core::control::parse::parse;
 use pinout_core::event::{CheckOutcome, Effect, Epoch, Event, ExitStatus, SlotRef, Time, TimerKey};
 use pinout_core::host::FakeHost;
 use pinout_core::reload::machine::ReloadStep;
-use pinout_core::{Core, Input, Internal, Options, conform, testing};
+use pinout_core::{Core, Input, Internal, Options, OverlayInput, conform, testing};
 use serde_json::Value;
 
 use crate::itf::{self, Trace, int, pick, set, tup};
@@ -73,10 +73,14 @@ struct Cfg {
 struct ModelCfg {
     name: &'static str,
     groups: &'static [&'static str],
-    maxc: u32,
     cfgs: &'static [Cfg],
     batch: u32,
     min_ready: u32,
+    /// With an overlay, `CFGS[0]` is the config file and every odd
+    /// configuration is it with this overlay applied (`reload
+    /// overlay=…`); every even one is it with the overlay removed
+    /// (`reload no-overlay`).
+    overlay: Option<&'static str>,
 }
 
 const fn def(name: &'static str, ver: i64, uses: &'static [&'static str], count: u32) -> Def {
@@ -112,48 +116,84 @@ const ROLL: &[Cfg] = &[
     },
 ];
 
+/// `rl_overlay`: the overlay gives `a` a new version that also uses q2,
+/// and adds `d`, a tool group on q2. Its configurations, as the model
+/// has them: CFGS[0] alone, then with the overlay, without, with.
+const OVL_BASE: Cfg = Cfg {
+    objs: &["q1"],
+    groups: &[def("a", 0, &["q1"], 2)],
+};
+const OVL_APPLIED: Cfg = Cfg {
+    objs: &["q1", "q2"],
+    groups: &[def("a", 1, &["q1", "q2"], 2), def("d", 0, &["q2"], 1)],
+};
+const OVERLAY: &str = r#"[objects.q2]
+[process.a]
+args = "v1"
+reads = ["q1", "q2"]
+[process.d]
+tool = true
+instances = 1
+working_dir = "/"
+exec = "/bin/x"
+args = "v0"
+restart = "always"
+reads = ["q2"]
+[process.d.restart_seq]
+batch = 1
+"#;
+const OVERLAY_PATH: &str = "/model/overlay.toml";
+
 const CONFIGS: &[ModelCfg] = &[
     ModelCfg {
         name: "rl_change",
         groups: &["a", "b", "c"],
-        maxc: 2,
         cfgs: &[C0, C1],
         batch: 2,
         min_ready: 1,
+        overlay: None,
     },
     ModelCfg {
         name: "rl_two",
         groups: &["a", "b", "c"],
-        maxc: 2,
         cfgs: &[C0, C1, C2],
         batch: 2,
         min_ready: 1,
+        overlay: None,
     },
     ModelCfg {
         name: "rl_roll",
         groups: &["a"],
-        maxc: 3,
         cfgs: ROLL,
         batch: 1,
         min_ready: 2,
+        overlay: None,
     },
     // Not a module of `spec/reload.qnt`: `rl_roll` with MAX_CMDS = 2,
     // without which `startCmd` is never enabled (see xtask).
     ModelCfg {
         name: "rl_cmds",
         groups: &["a"],
-        maxc: 3,
         cfgs: ROLL,
         batch: 1,
         min_ready: 2,
+        overlay: None,
     },
     ModelCfg {
         name: "rl_full",
         groups: &["a", "b", "c"],
-        maxc: 2,
         cfgs: &[C0, C1, C2],
         batch: 2,
         min_ready: 1,
+        overlay: None,
+    },
+    ModelCfg {
+        name: "rl_overlay",
+        groups: &["a", "d"],
+        cfgs: &[OVL_BASE, OVL_APPLIED, OVL_BASE, OVL_APPLIED],
+        batch: 1,
+        min_ready: 1,
+        overlay: Some(OVERLAY),
     },
 ];
 
@@ -200,9 +240,10 @@ fn config_for(trace: &str) -> &'static ModelCfg {
         .unwrap_or_else(|| panic!("{trace}: no model configuration with this name"))
 }
 
-/// The config file of `CFGS[ix]`.
+/// The config file of `CFGS[ix]`; with an overlay, always that of
+/// `CFGS[0]`.
 fn toml(cfg: &ModelCfg, ix: usize) -> String {
-    let c = &cfg.cfgs[ix];
+    let c = &cfg.cfgs[if cfg.overlay.is_some() { 0 } else { ix }];
     let names: Vec<String> = c.groups.iter().map(|g| format!("\"{}\"", g.name)).collect();
     let mut out = format!(
         "[app]\nid = \"{}\"\n[app.supervise]\ngive_up_after = 0\n[[stage]]\nname = \"s0\"\ngroups = [{}]\n",
@@ -278,7 +319,7 @@ struct Model<'a> {
     st: BTreeMap<SlotKey, &'a Value>,
     after: BTreeMap<SlotKey, &'a Value>,
     ver: BTreeMap<SlotKey, &'a Value>,
-    generation: BTreeMap<SlotKey, &'a Value>,
+    generation: BTreeMap<SlotKey, i64>,
     in_roll: BTreeSet<SlotKey>,
     /// `(group, index, gen)` → uses.
     alive: BTreeMap<ProcKey, BTreeSet<String>>,
@@ -297,7 +338,10 @@ impl<'a> Model<'a> {
             st: slot_map(&v["st"]),
             after: slot_map(&v["after"]),
             ver: slot_map(&v["ver"]),
-            generation: slot_map(&v["gen"]),
+            generation: slot_map(&v["gen"])
+                .into_iter()
+                .map(|(k, g)| (k, int(g)))
+                .collect(),
             in_roll: set(&v["inRoll"]).iter().map(slot_of).collect(),
             alive: set(&v["alive"])
                 .iter()
@@ -384,6 +428,88 @@ impl<'a> Model<'a> {
     }
 }
 
+/// The model has a fixed set of slots per group, `0 .. MAXC`; the core
+/// never hands a slot index out twice within a group (spec §4.8,
+/// `pinout.instance`). Where a group is removed and added again (an
+/// overlay removed and applied again), the model's slot `g#i` is the
+/// core's `g#(i + base)` in the group's second life, and its generations
+/// count again from the model's generation at that point.
+/// One life of a group: its index base, and the model's generation of
+/// each slot when it began.
+type Life = (u32, BTreeMap<u32, i64>);
+
+#[derive(Default)]
+struct Renumber {
+    /// Per group, its lives in order: the index base, and the model's
+    /// generation of each slot when the life began.
+    lives: BTreeMap<String, Vec<Life>>,
+}
+
+impl Renumber {
+    fn life(&self, g: &str) -> Option<&Life> {
+        self.lives.get(g).and_then(|l| l.last())
+    }
+
+    fn index(&self, g: &str, i: u32) -> u32 {
+        i + self.life(g).map_or(0, |l| l.0)
+    }
+
+    /// A process of the model, `(g, i, gen)`, by the life it was
+    /// launched in.
+    fn proc(&self, (g, i, generation): &ProcKey) -> ProcKey {
+        let life = self.lives.get(g).and_then(|lives| {
+            lives
+                .iter()
+                .rev()
+                .find(|(_, gens)| *generation as i64 > gens.get(i).copied().unwrap_or(0))
+        });
+        match life {
+            Some((base, gens)) => (
+                g.clone(),
+                i + base,
+                generation - u64::try_from(gens.get(i).copied().unwrap_or(0)).unwrap(),
+            ),
+            None => (g.clone(), *i, *generation),
+        }
+    }
+
+    fn slot(&self, (g, i): &SlotKey) -> SlotKey {
+        (g.clone(), self.index(g, *i))
+    }
+
+    fn generation(&self, (g, i): &SlotKey, generation: i64) -> i64 {
+        let base = self
+            .life(g)
+            .and_then(|(_, gens)| gens.get(i).copied())
+            .unwrap_or(0);
+        (generation - base).max(0)
+    }
+
+    fn model<'a>(&self, m: Model<'a>) -> Model<'a> {
+        let rekey = |map: BTreeMap<SlotKey, &'a Value>| {
+            map.into_iter().map(|(k, v)| (self.slot(&k), v)).collect()
+        };
+        Model {
+            st: rekey(m.st),
+            after: rekey(m.after),
+            ver: rekey(m.ver),
+            generation: m
+                .generation
+                .iter()
+                .map(|(k, g)| (self.slot(k), self.generation(k, *g)))
+                .collect(),
+            in_roll: m.in_roll.iter().map(|k| self.slot(k)).collect(),
+            alive: m
+                .alive
+                .into_iter()
+                .map(|(k, u)| (self.proc(&k), u))
+                .collect(),
+            exits: m.exits.iter().map(|k| self.proc(k)).collect(),
+            ..m
+        }
+    }
+}
+
 struct Replay {
     cfg: &'static ModelCfg,
     core: Core,
@@ -392,6 +518,16 @@ struct Replay {
     refs: BTreeMap<ProcKey, SlotRef>,
     timers: BTreeMap<TimerKey, Epoch>,
     next_pid: u32,
+    /// `reloadCmd`s so far: the n-th asks for `CFGS[n]`.
+    reloads: usize,
+    renumber: Renumber,
+    /// Groups ever installed.
+    seen: BTreeSet<String>,
+    /// The model's `instGroups` and `gen` after the last step.
+    installed: BTreeSet<String>,
+    generations: BTreeMap<SlotKey, i64>,
+    /// Exits of slots of the stage while the tool groups stopped.
+    early_exits: u64,
 }
 
 impl Replay {
@@ -405,10 +541,25 @@ impl Replay {
             refs: BTreeMap::new(),
             timers: BTreeMap::new(),
             next_pid: 100,
+            reloads: 0,
+            renumber: Renumber::default(),
+            seen: cfg.cfgs[0]
+                .groups
+                .iter()
+                .map(|g| g.name.to_owned())
+                .collect(),
+            installed: cfg.cfgs[0]
+                .groups
+                .iter()
+                .map(|g| g.name.to_owned())
+                .collect(),
+            generations: BTreeMap::new(),
+            early_exits: 0,
         }
     }
 
     fn slot(&self, g: &str, i: u32) -> SlotRef {
+        let i = self.renumber.index(g, i);
         self.core
             .slot_view(g, i)
             .unwrap_or_else(|| panic!("slot {g} #{i} does not exist"))
@@ -436,13 +587,22 @@ impl Replay {
                     // evaluate.
                     let next = usize::try_from(self.core.reload_state().cfg_ix).unwrap() + 1;
                     let text = toml(self.cfg, next);
+                    // With an overlay, what the command asked for: the
+                    // file it names, or none.
+                    let overlay = job.overlay().map(|path| {
+                        assert_eq!(path, OVERLAY_PATH);
+                        OverlayInput {
+                            name: OVERLAY_PATH,
+                            text: self.cfg.overlay.expect("an overlay configuration"),
+                        }
+                    });
                     let result = job.load(
                         &Input {
                             config_name: "model.toml",
                             config_text: &text,
                             cli_vars: &[],
                             options: Options::default(),
-                            overlay: None,
+                            overlay,
                         },
                         &self.host,
                     );
@@ -468,17 +628,49 @@ impl Replay {
                 _ => {}
             }
         }
-        for g in self.cfg.groups {
-            for i in 0..self.cfg.maxc {
-                if let Some(v) = self.core.slot_view(g, i) {
-                    if v.launches > 0 {
-                        self.refs
-                            .entry(((*g).to_owned(), i, v.launches))
-                            .or_insert(v.slot);
-                    }
+        for s in self.core.reload_state().slots {
+            if let Some(v) = self.core.slot_view(&s.group, s.index) {
+                if v.launches > 0 {
+                    self.refs
+                        .entry((s.group.clone(), s.index, v.launches))
+                        .or_insert(v.slot);
                 }
             }
         }
+    }
+
+    /// A group the model installs again begins a new life (see
+    /// [`Renumber`]): its slots start at the core's first new index.
+    fn new_lives(&mut self, m: &Model<'_>) {
+        for g in &m.inst_groups {
+            if self.installed.contains(g) || self.seen.insert(g.clone()) {
+                continue;
+            }
+            let base = self
+                .core
+                .reload_state()
+                .slots
+                .iter()
+                .filter(|s| s.group == *g)
+                .map(|s| s.index)
+                .min()
+                .expect("the core has the slots of a group added again");
+            // The model installs a group in the step that launches its
+            // slots: the life begins with the generations before it.
+            let gens = self
+                .generations
+                .iter()
+                .filter(|((h, _), _)| h == g)
+                .map(|((_, i), n)| (*i, *n))
+                .collect();
+            self.renumber
+                .lives
+                .entry(g.clone())
+                .or_default()
+                .push((base, gens));
+        }
+        self.installed.clone_from(&m.inst_groups);
+        self.generations.clone_from(&m.generation);
     }
 
     fn event(&mut self, ev: Event) {
@@ -511,12 +703,41 @@ impl Replay {
     }
 
     /// The scheduler's own actions, until none is enabled.
+    /// A group the overlay adds: a tool group, outside the stage.
+    fn is_tool(&self, g: &str) -> bool {
+        self.cfg.overlay.is_some() && !self.cfg.cfgs[0].groups.iter().any(|d| d.name == g)
+    }
+
+    /// During shutdown, once the tool groups have exited, the core stops
+    /// the stage: the step the model took with the others. The last
+    /// `stageStopped` is the model's `finishShutdown`.
+    fn stop_the_stage(&mut self) {
+        let a = self.core.reload_state();
+        let stage_live = a
+            .slots
+            .iter()
+            .any(|s| !self.is_tool(&s.group) && !matches!(s.st, "stopped" | "absent"));
+        if a.app == "stopping" && stage_live && self.core.internal_enabled(Internal::StageStopped) {
+            self.internal(Internal::StageStopped, "the tool groups stopped");
+            if self.core.internal_enabled(Internal::StopStage) {
+                self.internal(Internal::StopStage, "stop the stage");
+            }
+        }
+    }
+
     fn drain(&mut self) {
         loop {
             let mut acted = false;
-            for g in self.cfg.groups {
-                for i in 0..self.cfg.maxc {
-                    let Some(v) = self.core.slot_view(g, i) else {
+            let slots: Vec<(String, u32)> = self
+                .core
+                .reload_state()
+                .slots
+                .into_iter()
+                .map(|s| (s.group, s.index))
+                .collect();
+            for (g, i) in slots {
+                {
+                    let Some(v) = self.core.slot_view(&g, i) else {
                         continue;
                     };
                     for action in [
@@ -552,15 +773,24 @@ impl Replay {
             }
             "onExit" => {
                 let m = tup(pick(&st.picks, "m").expect("pick m"));
-                let key = (
+                let key = self.renumber.proc(&(
                     m[0].as_str().unwrap().to_owned(),
                     u32::try_from(int(&m[1])).unwrap(),
                     u64::try_from(int(&m[2])).unwrap(),
-                );
+                ));
                 let r = *self
                     .refs
                     .get(&key)
                     .unwrap_or_else(|| panic!("the core never launched {key:?}"));
+                let a = self.core.reload_state();
+                if a.app == "stopping"
+                    && !self.is_tool(&key.0)
+                    && a.slots
+                        .iter()
+                        .any(|s| s.group == key.0 && s.index == key.1 && s.st == "ready")
+                {
+                    self.early_exits += 1;
+                }
                 self.event(Event::Exited(r, ExitStatus::Code(1)));
             }
             "backoffFire" => {
@@ -574,13 +804,24 @@ impl Replay {
             }
             "stopCmd" => {
                 let (g, i) = sl();
+                let i = self.renumber.index(&g, i);
                 self.command(&format!("stop {g} #{i}"));
             }
             "startCmd" => {
                 let (g, i) = sl();
+                let i = self.renumber.index(&g, i);
                 self.command(&format!("start {g} #{i}"));
             }
-            "reloadCmd" => self.command("reload"),
+            "reloadCmd" => {
+                self.reloads += 1;
+                match self.cfg.overlay {
+                    None => self.command("reload"),
+                    Some(_) if self.reloads % 2 == 1 => {
+                        self.command(&format!("reload overlay={OVERLAY_PATH}"));
+                    }
+                    Some(_) => self.command("reload no-overlay"),
+                }
+            }
             "shutdown" => {
                 self.command("shutdown");
                 // The model stops every slot in the same step; the core
@@ -589,7 +830,20 @@ impl Replay {
                     self.internal(Internal::StopStage, "shutdown");
                 }
             }
-            "finishShutdown" => self.internal(Internal::StageStopped, "finishShutdown"),
+            "finishShutdown" => {
+                // With tool groups, the core may still have the stage to
+                // stop: every slot of it exited while the tools stopped.
+                self.internal(Internal::StageStopped, "finishShutdown");
+                for _ in 0..4 {
+                    if self.core.internal_enabled(Internal::StopStage) {
+                        self.internal(Internal::StopStage, "finishShutdown");
+                    } else if self.core.internal_enabled(Internal::StageStopped) {
+                        self.internal(Internal::StageStopped, "finishShutdown");
+                    } else {
+                        break;
+                    }
+                }
+            }
             "reloadRemove" => self.reload_step(&ReloadStep::Remove),
             "removeDone" => self.reload_step(&ReloadStep::RemoveDone),
             "rollStep" => {
@@ -600,7 +854,7 @@ impl Replay {
                     .to_owned();
                 let batch = set(pick(&st.picks, "batch").expect("pick batch"))
                     .iter()
-                    .map(|s| slot_of(s).1)
+                    .map(|s| self.renumber.index(&group, slot_of(s).1))
                     .collect();
                 self.reload_step(&ReloadStep::Roll {
                     group,
@@ -618,6 +872,10 @@ impl Replay {
             other => panic!("unknown model action `{other}`"),
         }
         self.drain();
+        if self.cfg.overlay.is_some() {
+            self.stop_the_stage();
+            self.drain();
+        }
     }
 
     /// The model's guards of the reload steps, evaluated on the model's
@@ -740,7 +998,10 @@ impl Replay {
             cmp(name.into(), v[name].to_string(), core.to_string());
         }
         let faults = u64::try_from(int(&v["faults"])).unwrap();
-        if a.faults > faults {
+        // A slot of the stage that exits while the tool groups stop is a
+        // fault to the core, which has not asked it to stop yet, and not
+        // to the model, which has (see `stop_the_stage`).
+        if a.faults.saturating_sub(self.early_exits) > faults {
             cmp(
                 "faults (at most)".into(),
                 faults.to_string(),
@@ -773,10 +1034,24 @@ impl Replay {
                 g.count.to_string(),
             );
         }
+        // The model stops every slot at once; the core stops the tool
+        // groups first and the stage once they have exited (spec §6.3).
+        // Until then a slot of the stage is still ready.
+        let tools_first = a.app == "stopping"
+            && a.slots
+                .iter()
+                .any(|s| self.is_tool(&s.group) && !matches!(s.st, "stopped" | "absent"));
         for (key, st) in &m.st {
             let (g, i) = key;
             let slot = a.slots.iter().find(|s| s.group == *g && s.index == *i);
             let what = format!("{g}#{i}");
+            let waits = tools_first
+                && !self.is_tool(g)
+                && *st == "stopping"
+                && slot.is_some_and(|s| s.st == "ready");
+            if waits {
+                continue;
+            }
             cmp(
                 format!("st[{what}]"),
                 st.as_str().unwrap().into(),
@@ -790,7 +1065,7 @@ impl Replay {
             let Some(slot) = slot else { continue };
             cmp(
                 format!("gen[{what}]"),
-                int(m.generation[key]).to_string(),
+                m.generation[key].to_string(),
                 slot.generation.to_string(),
             );
             if *st == "stopping" {
@@ -855,7 +1130,9 @@ fn replay(trace: &Trace) -> Result<(), String> {
     let mut r = Replay::new(cfg);
     for (i, st) in trace.states.iter().enumerate() {
         r.step(st);
-        let m = Model::read(&st.v);
+        let raw = Model::read(&st.v);
+        r.new_lives(&raw);
+        let m = r.renumber.model(raw);
         let mut diff = r.diff(&st.v, &m);
         if diff.is_empty() {
             diff = r.guards(&m);

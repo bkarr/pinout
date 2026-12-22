@@ -144,6 +144,20 @@ pub struct AppDoc {
     pub uptime_s: u64,
     /// Notifications that could not be written (O-7a).
     pub notifications_dropped: u64,
+    /// The overlay applied (spec §9 step 6); left out without one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlayDoc>,
+}
+
+/// The overlay applied (spec §9 step 6, C-7f).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OverlayDoc {
+    /// Its path, as the command gave it.
+    pub path: String,
+    /// Seconds since it was applied.
+    pub since_s: u64,
+    /// The groups it names.
+    pub groups: Vec<String>,
 }
 
 /// What `describe` adds to a slot.
@@ -335,6 +349,13 @@ impl StatusDoc {
             if a.degraded { ", degraded" } else { "" },
             span(a.uptime_s)
         );
+        if let Some(o) = &a.overlay {
+            let _ = write!(out, "overlay {} since {}", o.path, span(o.since_s));
+            if !o.groups.is_empty() {
+                let _ = write!(out, ": {}", o.groups.join(", "));
+            }
+            out.push('\n');
+        }
         if a.notifications_dropped > 0 {
             let _ = writeln!(out, "notifications dropped: {}", a.notifications_dropped);
         }
@@ -836,6 +857,11 @@ impl Core {
                 degraded: self.degraded,
                 uptime_s: self.started_at.map_or(0, |t| now.since(t).as_secs()),
                 notifications_dropped: input.notifications_dropped,
+                overlay: self.reload.overlay.as_ref().map(|o| OverlayDoc {
+                    path: o.path.clone(),
+                    since_s: now.since(o.since).as_secs(),
+                    groups: o.groups.clone(),
+                }),
             },
             stages,
             tools: shown_groups(self.nstages),

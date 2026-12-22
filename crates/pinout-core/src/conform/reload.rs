@@ -32,10 +32,11 @@ pub struct AbstractGroup {
     pub name: String,
     /// Member of `instGroups`.
     pub installed: bool,
-    /// Counts the definitions installed for the group. The model's `ver`
-    /// is a number the configuration gives; this one only tells
-    /// definitions apart.
-    pub def_ver: u64,
+    /// The definition installed for the group: its fingerprint. The
+    /// model's `ver` is a number the configuration gives; this one tells
+    /// definitions apart the same way, so a definition installed again
+    /// (an overlay removed) is the one installed before.
+    pub def_ver: u128,
     /// `uses`.
     pub uses: BTreeSet<String>,
     /// `count`.
@@ -57,7 +58,7 @@ pub struct AbstractSlot {
     /// does not have (a failed start being stopped).
     pub after: &'static str,
     /// The [`AbstractGroup::def_ver`] the slot was last launched with.
-    pub def_ver: u64,
+    pub def_ver: u128,
     /// The command line it was last launched with; the test
     /// configurations put the model's `ver` there.
     pub argv: Vec<String>,

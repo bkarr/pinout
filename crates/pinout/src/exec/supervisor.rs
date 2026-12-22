@@ -6,19 +6,19 @@
 //! that cannot block.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use pinout_core::board::access::GroupAccess;
 use pinout_core::control::{Reply, ReplyTo};
 use pinout_core::event::{AppDisplay, Event, Gen, LogRecord, Notification, SlotId, SlotLabel};
-use pinout_core::host::Host as _;
+use pinout_core::host::Host;
 use pinout_core::model::LogLevel;
 use pinout_core::plan::{LaunchPlan, WatchPlan};
-use pinout_core::reload::LoadFailure;
+use pinout_core::reload::{LoadFailure, LoadJob, Loaded};
 use pinout_core::vars::secret::SecretSet;
-use pinout_core::{Core, Effect, Input, Options, SlotRef};
+use pinout_core::{Core, Effect, Input, Options, OverlayInput, SlotRef};
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
@@ -66,6 +66,46 @@ pub struct ConfigSource {
     pub config: String,
     /// Variable files and `name=value` pairs, as given.
     pub vars: Vec<String>,
+}
+
+/// The runtime's part of a reload (spec §9 step 1): read the config and
+/// the overlay again, validate and evaluate.
+fn load_config(
+    host: &RealHost,
+    source: &ConfigSource,
+    overlay: Option<&Path>,
+    job: LoadJob,
+) -> Result<Box<Loaded>, LoadFailure> {
+    let text = host
+        .read_file(&source.config)
+        .map_err(|e| LoadFailure::new(format!("{}: cannot read config: {e}", source.config)))?;
+    let overlay = match overlay {
+        Some(path) => {
+            let name = path.to_string_lossy().into_owned();
+            let text = host
+                .read_file(&name)
+                .map_err(|e| LoadFailure::new(format!("{name}: cannot read overlay: {e}")))?;
+            Some((name, text))
+        }
+        None => None,
+    };
+    job.load(
+        &Input {
+            config_name: &source.config,
+            config_text: &text,
+            cli_vars: &source.vars,
+            // The objects of the running application exist, and are its
+            // own.
+            options: Options {
+                run_shell: false,
+                check_owned: false,
+            },
+            overlay: overlay
+                .as_ref()
+                .map(|(name, text)| OverlayInput { name, text }),
+        },
+        host,
+    )
 }
 
 fn labels(slot: &SlotLabel) -> Labels {
@@ -381,28 +421,11 @@ impl Executor {
             Effect::LoadConfig { reload, job } => {
                 let host = self.host.clone();
                 let source = self.source.clone();
+                // A relative overlay path is resolved against the
+                // directory pinout was started in (spec §9 step 6).
+                let overlay_path = job.overlay().map(|p| ctx.abs(p));
                 spawn_blocking("load config", ctx, move || {
-                    let result = match host.read_file(&source.config) {
-                        Ok(text) => job.load(
-                            &Input {
-                                config_name: &source.config,
-                                config_text: &text,
-                                cli_vars: &source.vars,
-                                // The objects of the running application
-                                // exist, and are its own.
-                                options: Options {
-                                    run_shell: false,
-                                    check_owned: false,
-                                },
-                                overlay: None,
-                            },
-                            &host,
-                        ),
-                        Err(e) => Err(LoadFailure::new(format!(
-                            "{}: cannot read config: {e}",
-                            source.config
-                        ))),
-                    };
+                    let result = load_config(&host, &source, overlay_path.as_deref(), *job);
                     Some(Event::ConfigLoaded { reload, result })
                 });
             }

@@ -17,6 +17,7 @@ use crate::app::{AppState, Core, Cx, GroupRt};
 use crate::event::{Effect, LogRecord, SlotId};
 use crate::model::{GroupId, LogLevel};
 use crate::plan::CriticalPlan;
+use crate::reload::machine::OverlayChange;
 use crate::slot::eval::{EvalKind, EvalResult};
 use crate::slot::{After, Intent, SlotState};
 use crate::status::DocKind;
@@ -242,7 +243,12 @@ impl Core {
             }
             Command::Reload(group) => {
                 let origin = source.to_string();
-                self.request_reload(group, to, &origin, cx);
+                self.request_reload(group, OverlayChange::Keep, to, &origin, cx);
+            }
+            Command::ReloadOverlay(path) => {
+                let origin = source.to_string();
+                let change = path.map_or(OverlayChange::Remove, OverlayChange::Apply);
+                self.request_reload(None, change, to, &origin, cx);
             }
             Command::Snapshot { object, path } => {
                 if let Err(why) = self.request_snapshot(&object, path, to, cx) {

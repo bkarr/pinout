@@ -15,6 +15,7 @@ use std::time::Duration;
 use pinout_core::control::Reply;
 use pinout_core::event::{AppDisplay, Effect, Event, ExitStatus, ObjectFailure, Sig};
 use pinout_core::reload::diff::{GroupChange, ObjectChange, diff};
+use pinout_core::status::RuntimeInput;
 use pinout_core::testing::Harness;
 use pinout_core::{expect, expect_none};
 
@@ -923,4 +924,198 @@ mod props {
             prop_assert!(base.iter().zip(&shared).all(|(a, b)| a != b));
         }
     }
+}
+
+// ---------------------------------------------------------------- overlays
+
+const OVERLAY: &str = "/srv/debug.toml";
+
+fn overlaid() -> (String, Harness) {
+    let cfg = config(
+        &["main: a b"],
+        &queue("q1"),
+        &(group("a", 1, "args = \"v0\"") + &group("b", 1, "")),
+    );
+    let mut h = running(&cfg);
+    h.overlays.insert(
+        OVERLAY.to_owned(),
+        "[process.a]\nargs = \"debug\"\n[process.t]\ntool = true\nexec = \"/bin/t\"\n\
+         working_dir = \"/srv\"\n"
+            .to_owned(),
+    );
+    (cfg, h)
+}
+
+fn overlay_doc(h: &Harness) -> Option<serde_json::Value> {
+    let doc = h
+        .core
+        .status(h.now(), 1, &RuntimeInput::default())
+        .to_json();
+    doc["app"].get("overlay").cloned()
+}
+
+/// verifies: C-7f; spec: §9 step 6, §12.5
+#[test]
+fn an_overlay_is_applied_shown_and_removed_like_any_reload() {
+    let (_, mut h) = overlaid();
+    h.command("@reply=r reload overlay=/srv/debug.toml");
+    h.advance(S);
+    assert_eq!(
+        h.last_done().map(|d| d.0),
+        Some(true),
+        "{:?}",
+        h.last_done()
+    );
+    // Only the group the overlay changes is restarted; the new tool group
+    // is there, with no instance.
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "debug"]);
+    assert_eq!(launches(&h, "b"), 1);
+    assert!(h.logged("overlay /srv/debug.toml applied: a, t"));
+    assert!(
+        h.logs()
+            .iter()
+            .any(|r| r.audit && r.message.starts_with("overlay /srv/debug.toml applied"))
+    );
+    let doc = overlay_doc(&h).expect("the status document shows the overlay");
+    assert_eq!(doc["path"], OVERLAY);
+    assert_eq!(doc["groups"], serde_json::json!(["a", "t"]));
+    h.advance(119 * S);
+    let text = h
+        .core
+        .status(h.now(), 1, &RuntimeInput::default())
+        .to_text();
+    assert!(
+        text.contains("\noverlay /srv/debug.toml since 2m0s: a, t\n"),
+        "{text}"
+    );
+
+    h.command("@reply=r reload no-overlay");
+    h.advance(S);
+    assert_eq!(
+        h.last_done().map(|d| d.0),
+        Some(true),
+        "{:?}",
+        h.last_done()
+    );
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "v0"]);
+    assert!(h.logged("overlay /srv/debug.toml removed: a, t"));
+    assert_eq!(overlay_doc(&h), None);
+}
+
+/// verifies: C-7f; spec: §9 step 6
+#[test]
+fn a_plain_reload_keeps_the_overlay_reads_it_again_and_says_so() {
+    let (_, mut h) = overlaid();
+    h.command("@reply=r reload overlay=/srv/debug.toml");
+    h.advance(S);
+    h.overlays.insert(
+        OVERLAY.to_owned(),
+        "[process.a]\nargs = \"debug2\"\n".to_owned(),
+    );
+    h.mark();
+    h.command("@reply=r reload");
+    h.advance(S);
+    assert!(h.logged("overlay /srv/debug.toml is still applied"));
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "debug2"]);
+    let doc = overlay_doc(&h).unwrap();
+    assert_eq!(doc["groups"], serde_json::json!(["a"]));
+    // `reload <group>` keeps it too, and reloads the group with it.
+    h.overlays.insert(
+        OVERLAY.to_owned(),
+        "[process.a]\nargs = \"debug3\"\n".to_owned(),
+    );
+    h.command("@reply=r reload a");
+    h.advance(S);
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "debug3"]);
+    assert!(overlay_doc(&h).is_some());
+}
+
+/// verifies: C-7, C-7f; spec: §9 step 6
+#[test]
+fn a_failed_overlay_reload_changes_nothing() {
+    let (_, mut h) = overlaid();
+    // A file that is not there, and an overlay with an error.
+    h.command("@reply=r reload overlay=/srv/missing.toml");
+    h.advance(S);
+    let (ok, message) = h.last_done().unwrap();
+    assert!(!ok);
+    assert!(
+        message.contains("/srv/missing.toml: cannot read overlay"),
+        "{message}"
+    );
+    assert_eq!(overlay_doc(&h), None);
+    h.overlays.insert(
+        "/srv/bad.toml".to_owned(),
+        "[app]\nid = \"other\"\n".to_owned(),
+    );
+    h.command("@reply=r reload overlay=/srv/bad.toml");
+    h.advance(S);
+    let (ok, message) = h.last_done().unwrap();
+    assert!(!ok);
+    assert!(
+        message.contains("an overlay cannot change `[app]`"),
+        "{message}"
+    );
+    assert_eq!(overlay_doc(&h), None);
+    // An applied overlay stays applied when the next one fails.
+    h.command("@reply=r reload overlay=/srv/debug.toml");
+    h.advance(S);
+    h.command("@reply=r reload overlay=/srv/bad.toml");
+    h.advance(S);
+    assert_eq!(h.last_done().map(|d| d.0), Some(false));
+    assert_eq!(overlay_doc(&h).unwrap()["path"], OVERLAY);
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "debug"]);
+}
+
+/// verifies: C-7f, C-7g; spec: §9 step 6
+#[test]
+fn queued_reloads_merge_their_overlay_choices() {
+    let (_, mut h) = overlaid();
+    h.respond.stop = Some((
+        5 * S,
+        pinout_core::testing::StopAnswer::Exit(ExitStatus::Code(0)),
+    ));
+    h.overlays.insert(
+        "/srv/other.toml".to_owned(),
+        "[process.b]\nargs = \"other\"\n".to_owned(),
+    );
+    // The first applies; while it runs, an apply, a plain reload and a
+    // remove are queued: the remove, the last explicit one, wins.
+    h.command("@id=1 @reply=r1 reload overlay=/srv/debug.toml");
+    h.advance(S);
+    h.command("@id=2 @reply=r2 reload overlay=/srv/other.toml");
+    h.command("@id=3 @reply=r3 reload no-overlay");
+    h.command("@id=4 @reply=r4 reload");
+    h.advance(30 * S);
+    assert_eq!(
+        h.count(|e| matches!(e, Effect::LoadConfig { .. })),
+        2,
+        "one reload for the first request, one for the three queued"
+    );
+    assert_eq!(overlay_doc(&h), None);
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "v0"]);
+    // A plain reload queued after an apply does not undo it.
+    h.command("@id=5 @reply=r5 reload overlay=/srv/debug.toml");
+    h.advance(S);
+    h.command("@id=6 @reply=r6 reload overlay=/srv/other.toml");
+    h.command("@id=7 @reply=r7 reload");
+    h.advance(30 * S);
+    assert_eq!(overlay_doc(&h).unwrap()["path"], "/srv/other.toml");
+    assert_eq!(argv(&h, "a", 0), ["/bin/a", "v0"]);
+    assert_eq!(argv(&h, "b", 0), ["/bin/b", "other"]);
+    assert!(h.logged("overlay /srv/other.toml applied, in place of /srv/debug.toml: b"));
+}
+
+/// verifies: C-7f; spec: §9 step 6, §8.5
+#[test]
+fn an_overlay_cannot_be_combined_with_a_group() {
+    let (_, mut h) = overlaid();
+    h.command("@reply=r reload a overlay=/srv/debug.toml");
+    let (ok, message) = h.last_done().unwrap();
+    assert!(!ok);
+    assert!(
+        message.contains("cannot be combined with a group"),
+        "{message}"
+    );
+    expect_none!(h, Effect::LoadConfig { .. });
 }

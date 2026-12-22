@@ -480,7 +480,7 @@ impl Calls<'_> {
 /// The default wait for a command's outcome, as `pinout ctl` has it.
 fn ctl_timeout(command: &Command) -> Duration {
     match command {
-        Command::Restart(_) | Command::Reload(_) => ctl::LONG_TIMEOUT,
+        Command::Restart(_) | Command::Reload(_) | Command::ReloadOverlay(_) => ctl::LONG_TIMEOUT,
         _ => ctl::SHORT_TIMEOUT,
     }
 }

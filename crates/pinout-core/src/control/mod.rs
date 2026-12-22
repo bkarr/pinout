@@ -80,6 +80,9 @@ pub enum Command {
     },
     /// `reload [<group>]`
     Reload(Option<String>),
+    /// `reload overlay=<path>` (the path) and `reload no-overlay`
+    /// (`None`): spec §9 step 6, C-7f.
+    ReloadOverlay(Option<String>),
     /// `status`
     Status,
     /// `describe [history]`
@@ -145,7 +148,7 @@ impl Command {
             Self::Start(_) | Self::StartNew { .. } => "start",
             Self::Restart(_) => "restart",
             Self::Scale { .. } => "scale",
-            Self::Reload(_) => "reload",
+            Self::Reload(_) | Self::ReloadOverlay(_) => "reload",
             Self::Status => "status",
             Self::Describe { .. } => "describe",
             Self::LogLevel { .. } => "loglevel",

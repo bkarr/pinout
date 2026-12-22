@@ -1914,7 +1914,7 @@ it after:
 | M4 | `control`, `sched` | readers, `ctl`, `list`, `clean`, signals, health, jobs, hooks, daemon |
 | M5 | `reload`, `board`, `status`, `notify`, `schema`; reload conformance | replies, maps, snapshots, `pinout map`, notifications, systemd, fan-out, HTTP documents |
 | M6 | `managed`, `managed::tap`; tap conformance | channel tasks, tap supervision, output taps (§10.6) |
-| M7 | partly built | built: lock, calendar schedules, read-only maps, held commands, MCP tools, built-in ready checks, reading overlays (`check --overlay`); not built: overlay reloads, affinity |
+| M7 | partly built | built: lock, calendar schedules, read-only maps, held commands, MCP tools, built-in ready checks, reload overlays; not built: affinity |
 
 ---
 
@@ -1978,7 +1978,7 @@ as built; [PLAN.md](PLAN.md) tracks the open items.
 - `clippy::undocumented_unsafe_blocks` and the `disallowed-methods` list
   for the clock (§14.3).
 - A `criterion` benchmark for the status documents (§12.3).
-- The P3 items not built yet: overlay reloads, affinity, skiplists.
+- The P3 items not built yet: affinity, skiplists.
 - SO-1b in full: a new kind is one trait impl in `shr`, but the core and
   the binary each need a small addition too (§4.4).
 

@@ -354,13 +354,13 @@ them. The soak and chaos suites exist and have been run for 300 s each
 
 Not scheduled; the singleton lock (H-1, H-1a), calendar schedules
 (H-5c), read-only maps (BB-11), held commands (I-7), the MCP tools
-(BB-9, I-8) and the built-in ready checks (P-6d) are built. What the code already does about the others:
+(BB-9, I-8), the built-in ready checks (P-6d) and reload overlays
+(C-7f) are built. What the code already does about the others:
 `kind = "skiplist"` is recognised and refused as not available. See
 §16.4.
 
 Each item is independent, and is taken up when someone
-needs it: reload overlays (C-7f), affinity and NUMA policy (P-12a),
-skiplists (SO-6c).
+needs it: affinity and NUMA policy (P-12a), skiplists (SO-6c).
 
 ---
 
@@ -537,10 +537,11 @@ specification or the design are recorded in those documents, not here.
     application tools of I-8 (status, describe, object metrics, output
     tails and allow-listed control) are built (SPECIFICATION §11.7).
 17. **Not started at all:** affinity and NUMA policy (P-12a). The
-    built-in ready checks (P-6d) are built (SPECIFICATION §7.3). Reload
-    overlays (C-7f) are under way: reading an overlay and `pinout check
-    --overlay` are built; the reload commands, their queueing and the
-    status field are next (SPECIFICATION §9 step 6).
+    built-in ready checks (P-6d) are built (SPECIFICATION §7.3), and so
+    are reload overlays (C-7f): `reload overlay=<path>`, `reload
+    no-overlay`, their queueing, the status field and `pinout check
+    --overlay` (SPECIFICATION §9 step 6), checked against
+    `spec/reload.qnt`'s `rl_overlay` by the trace replay.
 
 ### 16.5 Documentation and interfaces
 

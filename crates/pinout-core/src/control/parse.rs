@@ -214,8 +214,26 @@ fn command(verb: &str, args: &[&str]) -> Result<Command, Rejection> {
         },
         "reload" => match args {
             [] => Command::Reload(None),
+            ["no-overlay"] => Command::ReloadOverlay(None),
+            [o] if o.starts_with("overlay=") => {
+                let (_, path) = pair(o)?;
+                if path.is_empty() {
+                    return reject("usage: reload overlay=<path>");
+                }
+                Command::ReloadOverlay(Some(path))
+            }
             [g] => Command::Reload(Some(name(g, "group")?)),
-            _ => return reject("usage: reload [<group>]"),
+            [_, _, ..]
+                if args
+                    .iter()
+                    .any(|a| *a == "no-overlay" || a.starts_with("overlay=")) =>
+            {
+                return reject(
+                    "an overlay applies to the whole application: it cannot be combined \
+                     with a group",
+                );
+            }
+            _ => return reject("usage: reload [<group> | overlay=<path> | no-overlay]"),
         },
         "status" => {
             no_more(args, verb)?;
@@ -471,6 +489,10 @@ pub fn render(c: &Command) -> String {
                 push_name(&mut out, g);
             }
         }
+        Command::ReloadOverlay(path) => match path {
+            Some(p) => push_pair(&mut out, "overlay", p),
+            None => out.push_str(" no-overlay"),
+        },
         Command::Describe { history } => {
             if *history {
                 out.push_str(" history");

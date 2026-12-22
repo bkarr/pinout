@@ -11,11 +11,21 @@ here from the first usable version on.
   matches) in place of `command`. A check has one of the four. `line`
   needs the output read by pinout (`output = "log"` or a file), and sees
   the lines written before the check starts.
-- **`pinout check --overlay <file>`** validates the config with an
-  overlay merged in: a second TOML file that redefines some groups, adds
-  tool groups, variables and objects (SPECIFICATION §9 step 6). What an
-  overlay may not change is reported as `overlay::table`, and every error
-  at its place in the overlay. Applying one with `reload` comes next.
+- **Reload overlays**: `pinout ctl <app> reload overlay=<file>` applies
+  an overlay to the running application, a second TOML file that
+  redefines some groups and adds tool groups, variables and objects
+  (SPECIFICATION §9 step 6), and `reload no-overlay` removes it. The
+  overlay stays applied across later reloads, SIGHUP and watches, which
+  read it again and log a warning that it is still applied. Status shows
+  it (`app.overlay` in the document, an `overlay … since …` line in the
+  text). `ctl` makes a relative path absolute from where it runs.
+  `pinout check --overlay <file>` validates the config with the overlay
+  merged in; what an overlay may not change is reported as
+  `overlay::table`, and every error at its place in the overlay.
+- **Fixed: a reload that brings a group's earlier definition back**
+  (reverting a change, or removing an overlay) no longer restarts the
+  instances still running that definition: a group's definition is now
+  told apart by its fingerprint, not by how many times it was installed.
 - **Fixed: a running instance taken for a dead one.** When the system's
   wall clock was stepped, as a virtual machine's clock is every few
   seconds, `ctl`, `status`, `describe`, `map` and `list` could say that a

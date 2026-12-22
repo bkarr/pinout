@@ -134,8 +134,9 @@ pub(crate) struct GroupRt {
     /// False once a reload has removed the group, and for a group a
     /// reload is about to add (`instGroups` of `spec/reload.qnt`).
     pub(crate) installed: bool,
-    /// Counts the definitions installed for the group (`inst.ver`).
-    pub(crate) def_ver: u64,
+    /// The definition installed for the group (`inst.ver`): its
+    /// fingerprint, so a definition installed again is the same one.
+    pub(crate) def_ver: u128,
     pub(crate) image: GroupImage,
     pub(crate) uses: Arc<BTreeSet<String>>,
 }
@@ -197,7 +198,7 @@ impl GroupRt {
             scopes,
             draws: l.draws.clone(),
             installed: true,
-            def_ver: 0,
+            def_ver: image.fingerprint.0,
             uses: Arc::new(image.uses.clone()),
             image,
         })
@@ -1011,7 +1012,13 @@ impl Core {
             // C-6b.
             (Sig::Hup, AppState::Running) => {
                 cx.log(LogLevel::Info, "SIGHUP: reloading".to_owned(), None);
-                self.request_reload(None, None, "signal", cx);
+                self.request_reload(
+                    None,
+                    crate::reload::machine::OverlayChange::Keep,
+                    None,
+                    "signal",
+                    cx,
+                );
             }
             (Sig::Hup, _) => cx.log(
                 LogLevel::Info,

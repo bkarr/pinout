@@ -1473,7 +1473,7 @@ ignored, and gets a reply of `ok: false` (C-1b).
 | `restart <selector>` | P1 | Restart with the restart sequence. A whole group goes in batches. Bypasses backoff and clears failed state (C-2e, S-4b). |
 | `scale <group> <n>` | P2 | Set the instance count (C-2f, S-9). |
 | `reload [<group>]` | P2 | §9 (C-2g). |
-| `reload overlay=<path>` / `reload no-overlay` | P3 | Apply or remove an overlay (§9 step 6, C-7f); not built. |
+| `reload overlay=<path>` / `reload no-overlay` | P3 | Apply or remove an overlay (§9 step 6, C-7f). |
 | `status` | P2 | Status document (O-5). |
 | `describe [history]` | P2 | Describe document (I-1); with `history`, the metric samples too. |
 | `loglevel <level> [<group>]` | P2 | Change log level (O-1f). |
@@ -1651,8 +1651,7 @@ commands held for an operator:
      and deletes the surplus slots in its scale step. In between, the
      backoff timer of such a slot may fire. The slot is then deleted, not
      launched (`spec/reload.qnt`, `backoffFire`).
-6. **Overlays** (C-7f, P3; reading and `pinout check --overlay` are
-   built, the reload commands are not yet). An overlay is a second TOML file
+6. **Overlays** (C-7f, P3). An overlay is a second TOML file
    that redefines some groups for a while (a debug build, more logging,
    an extra tracing tool) without editing the config. The running
    configuration is then **the config as if the overlay were edited into
@@ -2380,7 +2379,8 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
 {
   "v": 1,
   "app": {"id": "demo_eu1", "pid": 48121, "state": "running", "degraded": false,
-          "uptime_s": 8312, "notifications_dropped": 0},
+          "uptime_s": 8312, "notifications_dropped": 0,
+          "overlay": {"path": "/srv/demo/debug.toml", "since_s": 720, "groups": ["valve"]}},
   "stages": [
     {"name": "workers", "state": "started", "groups": [
       {"name": "server", "critical": {"min_ready": 16}, "instances": 32, "ready": 32,
@@ -2415,7 +2415,10 @@ a separate flag. A slot's `state` is one of the displayed states of §7.1.
 A real-time signal, which has no fixed name, is given by number only
 (`signal 40`). An object that could not
 be sampled has `null` metrics; `size_bytes` is present for maps only
-(§12.3). `taps`, `fanout_drops` and `held` are left out when empty;
+(§12.3). `app.overlay` is the overlay applied (§9 step 6): its path as
+the command gave it, the seconds since it was applied, and the groups it
+names; it is left out when none is applied. `taps`, `fanout_drops` and
+`held` are left out when empty;
 `held` lists the commands held for approval, oldest first (§8.8);
 `fanout_drops` has one entry per fan-out output that has dropped a copy.
 Each entry of `taps` has the tap's `id`, its `kind` (`queue` or
@@ -2425,7 +2428,8 @@ tap, the `tap_queue`. `dropped` counts what the tap lost because its
 observer was not reading fast enough: copies the tee of a queue tap
 could not write, or lines an output tap could not add (§12.6). The text
 form of the document shows the taps and the three kinds of drop count
-(notifications, fan-out copies, tap copies and lines) at its head.
+(notifications, fan-out copies, tap copies and lines) at its head, after
+the overlay, if one is applied.
 
 `describe` adds to each slot its resolved `argv`, `working_dir`, `env` and
 current managed `settings`, all with secrets as `"***"`. `env` lists the

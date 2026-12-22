@@ -55,6 +55,38 @@ impl Scope {
     }
 }
 
+/// What a reload does with the overlay (spec §9 step 6, C-7f).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OverlayChange {
+    /// Keep the one applied, if any, reading its file again.
+    Keep,
+    /// Apply this overlay, replacing the one applied.
+    Apply(String),
+    /// Remove the one applied.
+    Remove,
+}
+
+impl OverlayChange {
+    /// Queued requests merge: an explicit apply or remove wins over keep,
+    /// and a later explicit one over an earlier one (C-7g).
+    fn merge(&mut self, later: Self) {
+        if later != Self::Keep {
+            *self = later;
+        }
+    }
+}
+
+/// The overlay applied (spec §9 step 6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AppliedOverlay {
+    /// Its path, as the command gave it.
+    pub(crate) path: String,
+    /// When it was applied.
+    pub(crate) since: crate::event::Time,
+    /// The groups it names.
+    pub(crate) groups: Vec<String>,
+}
+
 /// Where a reload is. From `Remove` on, these are the phases of
 /// `spec/reload.qnt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -96,6 +128,7 @@ impl Phase {
 #[derive(Debug, Clone)]
 pub(crate) struct Request {
     scope: Scope,
+    overlay: OverlayChange,
     replies: Vec<ReplyTo>,
     origin: String,
 }
@@ -105,6 +138,7 @@ pub(crate) struct Request {
 pub(crate) struct Run {
     pub(crate) id: u64,
     scope: Scope,
+    overlay: OverlayChange,
     replies: Vec<ReplyTo>,
     pub(crate) phase: Phase,
     loaded: Option<Box<Loaded>>,
@@ -139,6 +173,8 @@ pub(crate) struct ReloadRt {
     pub(crate) applied: u64,
     /// `None` until the first reload: the configuration started with.
     pub(crate) target: Option<Target>,
+    /// The overlay applied, if any.
+    pub(crate) overlay: Option<AppliedOverlay>,
 }
 
 /// One step of a reload, by its name in `spec/reload.qnt`. For the
@@ -227,6 +263,7 @@ impl Core {
     pub(crate) fn request_reload(
         &mut self,
         group: Option<String>,
+        overlay: OverlayChange,
         to: Option<&ReplyTo>,
         origin: &str,
         cx: &mut Cx<'_>,
@@ -239,6 +276,7 @@ impl Core {
         }
         let req = Request {
             scope: Scope::of(group),
+            overlay,
             replies: to.cloned().into_iter().collect(),
             origin: origin.to_owned(),
         };
@@ -250,6 +288,7 @@ impl Core {
         match &mut self.reload.queued {
             Some(q) => {
                 q.scope.merge(req.scope);
+                q.overlay.merge(req.overlay);
                 q.replies.extend(req.replies);
             }
             None => self.reload.queued = Some(req),
@@ -272,6 +311,7 @@ impl Core {
         Some(LoadJob {
             draws: self.draws.clone(),
             cache: cache_of(&self.app, &self.base),
+            overlay: self.overlay_to_load(&OverlayChange::Keep),
         })
     }
 
@@ -283,9 +323,24 @@ impl Core {
             format!("reload {id} requested by {}: loading", req.origin),
             None,
         );
+        match (&req.overlay, &self.reload.overlay) {
+            (OverlayChange::Keep, Some(o)) => cx.log(
+                LogLevel::Warning,
+                format!("overlay {} is still applied", o.path),
+                None,
+            ),
+            (OverlayChange::Remove, None) => cx.log(
+                LogLevel::Info,
+                format!("reload {id}: no overlay is applied; there is none to remove"),
+                None,
+            ),
+            _ => {}
+        }
+        let overlay = self.overlay_to_load(&req.overlay);
         self.reload.run = Some(Run {
             id,
             scope: req.scope,
+            overlay: req.overlay,
             replies: req.replies,
             phase: Phase::Loading,
             loaded: None,
@@ -301,8 +356,62 @@ impl Core {
             job: Box::new(LoadJob {
                 draws: self.draws.clone(),
                 cache: cache_of(&self.app, &self.base),
+                overlay,
             }),
         });
+    }
+
+    /// The overlay file a reload reads (spec §9 step 1).
+    fn overlay_to_load(&self, change: &OverlayChange) -> Option<String> {
+        match change {
+            OverlayChange::Keep => self.reload.overlay.as_ref().map(|o| o.path.clone()),
+            OverlayChange::Apply(path) => Some(path.clone()),
+            OverlayChange::Remove => None,
+        }
+    }
+
+    /// The reload has been accepted and its configuration is installed:
+    /// the overlay it read is now the one applied. Applying and removing
+    /// are logged with the groups, audited (spec §9 step 6).
+    fn settle_overlay(&mut self, change: &OverlayChange, groups: &[String], cx: &mut Cx<'_>) {
+        let names = |g: &[String]| {
+            if g.is_empty() {
+                "no group".to_owned()
+            } else {
+                g.join(", ")
+            }
+        };
+        match change {
+            OverlayChange::Keep => {
+                if let Some(o) = self.reload.overlay.as_mut() {
+                    o.groups = groups.to_vec();
+                }
+            }
+            OverlayChange::Apply(path) => {
+                let message = match self.reload.overlay.take() {
+                    Some(old) if old.path != *path => format!(
+                        "overlay {path} applied, in place of {}: {}",
+                        old.path,
+                        names(groups)
+                    ),
+                    _ => format!("overlay {path} applied: {}", names(groups)),
+                };
+                cx.audit(LogLevel::Info, message);
+                self.reload.overlay = Some(AppliedOverlay {
+                    path: path.clone(),
+                    since: cx.now,
+                    groups: groups.to_vec(),
+                });
+            }
+            OverlayChange::Remove => {
+                if let Some(old) = self.reload.overlay.take() {
+                    cx.audit(
+                        LogLevel::Info,
+                        format!("overlay {} removed: {}", old.path, names(&old.groups)),
+                    );
+                }
+            }
+        }
     }
 
     /// Ends the reload in progress and starts the queued one, if any.
@@ -407,6 +516,9 @@ impl Core {
         if d.is_empty() {
             if scope == Scope::All {
                 self.install_app_level(&loaded, cx);
+            }
+            if let Some(change) = self.reload.run.as_ref().map(|r| r.overlay.clone()) {
+                self.settle_overlay(&change, &loaded.overlay_groups, cx);
             }
             return self.finish_reload(true, "done: nothing changed", cx);
         }
@@ -576,6 +688,7 @@ impl Core {
         };
         self.reload.applied = self.reload.applied.saturating_add(1);
         if let Some(loaded) = run.loaded.as_deref() {
+            self.settle_overlay(&run.overlay, &loaded.overlay_groups, cx);
             if run.scope == Scope::All {
                 self.install_app_level(loaded, cx);
             }
@@ -662,7 +775,6 @@ impl Core {
         fresh.next_index = old.next_index;
         fresh.ready = old.ready;
         fresh.failed = old.failed;
-        fresh.def_ver = old.def_ver.saturating_add(1);
         let mut moved = Vec::new();
         {
             let mut was = Deps::new(&old.app);
@@ -1153,7 +1265,6 @@ impl Core {
                     Some(i) => {
                         if let Some(g) = self.groups.get_mut(i) {
                             fresh.next_index = g.next_index;
-                            fresh.def_ver = g.def_ver.saturating_add(1);
                             *g = fresh;
                         }
                         i

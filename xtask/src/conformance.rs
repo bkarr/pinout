@@ -83,6 +83,13 @@ const RL_C2: &str = r#"{ objs: Set("q1", "q3"), groups: Set("a", "c"), defs: Map
         "b" -> { ver: 0, uses: Set(), count: 0 },
         "c" -> { ver: 0, uses: Set("q3"), count: 2 }) }"#;
 
+const RL_O0: &str = r#"{ objs: Set("q1"), groups: Set("a"), defs: Map(
+        "a" -> { ver: 0, uses: Set("q1"), count: 2 },
+        "d" -> { ver: 0, uses: Set(), count: 0 }) }"#;
+const RL_O1: &str = r#"{ objs: Set("q1", "q2"), groups: Set("a", "d"), defs: Map(
+        "a" -> { ver: 1, uses: Set("q1", "q2"), count: 2 },
+        "d" -> { ver: 0, uses: Set("q2"), count: 1 }) }"#;
+
 fn reload_configs() -> Vec<(&'static str, String)> {
     vec![
         (
@@ -125,6 +132,15 @@ fn reload_configs() -> Vec<(&'static str, String)> {
             format!(
                 "{RL_ABC}, CFGS = [{RL_C0}, {RL_C1}, {RL_C2}], \
                  BATCH = 2, MIN_READY = 1, MAX_FAULTS = 2, MAX_CMDS = 1"
+            ),
+        ),
+        // The replay applies and removes a real overlay for it.
+        (
+            "rl_overlay",
+            format!(
+                "GROUPS = Set(\"a\", \"d\"), MAXC = 2, \
+                 CFGS = [{RL_O0}, {RL_O1}, {RL_O0}, {RL_O1}], \
+                 BATCH = 1, MIN_READY = 1, MAX_FAULTS = 1, MAX_CMDS = 1"
             ),
         ),
     ]

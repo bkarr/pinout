@@ -121,6 +121,90 @@ fn reload_by_command_and_by_sighup() {
     run.shutdown(0);
 }
 
+/// verifies: C-7f; spec: §9 step 6, §12.5, §14.4
+///
+/// `reload overlay=<file>` from another directory: `ctl` makes the path
+/// absolute, the overlay changes only the group it names, status shows
+/// it, a plain reload keeps it and says so, and `reload no-overlay`
+/// brings the config back.
+#[cfg(feature = "p2")]
+#[test]
+fn an_overlay_is_applied_kept_and_removed() {
+    let mut run = Run::start_with("overlay", &two("--print-env", "one"), &[]);
+    run.wait_running();
+    let a = run.pid_of(0, "a", 0);
+    let printed = |mark: usize, value: &str| {
+        let want = format!("MARK={value}");
+        run.wait_after(mark, &want, |r| is_inst(r, "b", 0) && msg(r) == want);
+    };
+    printed(0, "one");
+    let ops = run.path("ops");
+    std::fs::create_dir(&ops).unwrap();
+    std::fs::write(
+        ops.join("debug.toml"),
+        "[process.b.env]\nMARK = \"debug\"\n",
+    )
+    .unwrap();
+    let ctl_in_ops = |args: &[&str]| {
+        Command::new(pinout_bin())
+            .current_dir(&ops)
+            .arg("ctl")
+            .arg(run.target())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+
+    // Applied: the relative path is ops/debug.toml, not pinout's own
+    // directory's debug.toml.
+    let mark = run.mark();
+    let out = ctl_in_ops(&["reload", "overlay=debug.toml"]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    printed(mark, "debug");
+    assert!(
+        alive(a),
+        "`a` is not in the overlay and must not be touched"
+    );
+    let path = ops.join("debug.toml").to_string_lossy().into_owned();
+    run.wait_msg(&format!("overlay {path} applied: b"));
+    let status = Command::new(pinout_bin())
+        .args(["status", &run.target()])
+        .output()
+        .unwrap();
+    let status = text(&status.stdout);
+    assert!(
+        status.contains(&format!("overlay {path} since ")),
+        "{status}"
+    );
+    assert!(status.contains(": b\n"), "{status}");
+    let doc = json_of(&run.ctl_ok(&["status"]));
+    assert_eq!(doc["app"]["overlay"]["path"], path.as_str());
+    assert_eq!(doc["app"]["overlay"]["groups"], serde_json::json!(["b"]));
+
+    // A plain reload keeps it, and says so.
+    let out = run.ctl_ok(&["reload"]);
+    assert!(out.contains("nothing changed"), "{out}");
+    run.wait_msg(&format!("overlay {path} is still applied"));
+
+    // Removed: the config's value again.
+    let mark = run.mark();
+    run.ctl_ok(&["reload", "no-overlay"]);
+    printed(mark, "one");
+    run.wait_msg(&format!("overlay {path} removed: b"));
+    let doc = json_of(&run.ctl_ok(&["status"]));
+    assert!(doc["app"].get("overlay").is_none(), "{doc}");
+
+    // Not with a group.
+    let out = run.ctl(&["reload", "b", "overlay=/tmp/x.toml"]);
+    assert_eq!(out.status.code(), Some(64), "{}", text(&out.stderr));
+    run.shutdown(0);
+}
+
 pub fn json_of(out: &str) -> Value {
     serde_json::from_str(out).unwrap_or_else(|e| panic!("not JSON ({e}): {out}"))
 }

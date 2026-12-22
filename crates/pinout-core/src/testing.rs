@@ -217,6 +217,8 @@ pub struct Harness {
     pub respond: Responders,
     /// The text of the config file: what the next reload loads.
     pub config: String,
+    /// Overlay files by path: what a reload that reads one loads.
+    pub overlays: BTreeMap<String, String>,
     custom: Option<Custom>,
     now: Time,
     seq: u64,
@@ -285,13 +287,24 @@ impl Harness {
 
     /// What a runtime does on [`Effect::LoadConfig`].
     pub fn load(&self, job: &LoadJob) -> Result<Box<Loaded>, LoadFailure> {
+        let overlay = match job.overlay() {
+            Some(path) => match self.overlays.get(path) {
+                Some(text) => Some(crate::OverlayInput { name: path, text }),
+                None => {
+                    return Err(LoadFailure::new(format!(
+                        "{path}: cannot read overlay: no such file"
+                    )));
+                }
+            },
+            None => None,
+        };
         job.clone().load(
             &Input {
                 config_name: "test.toml",
                 config_text: &self.config,
                 cli_vars: &[],
                 options: Options::default(),
-                overlay: None,
+                overlay,
             },
             &self.host,
         )
@@ -311,6 +324,7 @@ impl Harness {
             host,
             respond: Responders::default(),
             config: String::new(),
+            overlays: BTreeMap::new(),
             custom: None,
             now: Time::ZERO,
             seq: 0,

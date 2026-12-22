@@ -267,6 +267,7 @@ Commands:
   restart <selector>                    restart, a whole group in batches
   scale <group> <n>                     set the number of instances
   reload [<group>]                      read the config again and apply it
+  reload overlay=<file> | no-overlay    apply or remove an overlay
   status | describe [history]           print the status or describe document
   loglevel <level> [<group>]            change the log level
   set <selector> name=value...          change settings of managed instances

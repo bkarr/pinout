@@ -696,6 +696,7 @@ A slot's state is one of `idle`, `starting`, `ready`, `backoff`,
 | `restart <selector>` | Restart, a group in batches. Clears backoff and failure. |
 | `scale <group> <n>` | Set the number of slots. |
 | `reload [<group>]` | Apply the config file again (§9). |
+| `reload overlay=<file>` / `reload no-overlay` | Apply or remove an overlay (§9). |
 | `loglevel <level> [<group>]` | Change the log level of pinout, or of one group's output. |
 | `set <selector> name=value…` | Change settings of managed processes (§10). |
 | `tap <queue>`, `untap <queue>` | Tap a queue (§10). |
@@ -828,6 +829,44 @@ path   = "/opt/quotes/active"     # a symlink to the current release
 action = "reload server"
 settle = "5s"
 ```
+
+### Overlays
+
+An **overlay** changes some groups for a while without editing the
+config: a debug build, more logging, an extra tracing tool. It is a
+second TOML file:
+
+```toml
+# debug.toml
+[process.server]
+exec = "/opt/quotes/debug/server"     # replaces the config's
+env  = { RUST_LOG = "debug" }         # merged into the config's env
+
+[process.tracer]                      # a new group must be a tool group
+tool = true
+exec = "/opt/quotes/bin/tracer"
+```
+
+Check it, then apply it:
+
+```
+pinout check quotes.toml --overlay debug.toml
+pinout ctl quotes reload overlay=debug.toml
+```
+
+The application is then the config with the overlay edited into it, and
+the reload goes as any other: here `server` gets a rolling restart, and
+`tracer` is there to `start`. An overlay may have `[process.<name>]`
+tables, `[vars]`, new `[objects]` and `format`; tables merge key by key,
+and anything else replaces the config's value. It cannot change
+`[app]`, the stages, fan-outs, jobs or watches.
+
+The overlay stays applied: a later `reload`, SIGHUP or watch reads both
+files again, and logs a warning that the overlay is still applied.
+`pinout status` shows it (`overlay /home/me/debug.toml since 12m:
+server, tracer`). `reload no-overlay` puts the config back; `reload
+overlay=<other>` replaces it. A reload whose overlay has an error, or is
+not there, changes nothing. A new `pinout run` starts without it.
 
 ## 10. Managed processes and taps
 

@@ -99,7 +99,7 @@ pub struct EvalJob {
     pub(crate) scope: ScopeId,
     pub(crate) kind: EvalKind,
     /// Version of the group definition the job renders.
-    pub(crate) def_ver: u64,
+    pub(crate) def_ver: u128,
 }
 
 impl EvalJob {
@@ -137,7 +137,7 @@ impl EvalJob {
 pub struct EvalDone {
     pub(crate) scopes: Scopes,
     pub(crate) scope: ScopeId,
-    pub(crate) def_ver: u64,
+    pub(crate) def_ver: u128,
     /// The result.
     pub result: EvalResult,
 }
