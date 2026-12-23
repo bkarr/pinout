@@ -1,0 +1,7 @@
+# The latest published release, which `cargo xtask cross` runs the current
+# pinout against (TESTING §14): its tag, then the SHA-256 sum of its
+# archive for each architecture, as in the release's `.sha256` files.
+# Update it after every release (docs/RELEASING.md).
+v0.4.0
+x86_64 92badab86c5568ad8ceb66863adaabb694b3dffad4308c586fdd4dd9c4398d6e
+aarch64 516d03d3e7d0159e2be80e5369e874235085c8daab181057ce2753a8e3925382

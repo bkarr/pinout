@@ -1,4 +1,4 @@
-//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|schema|gen-reference|dist|release-check|release-notes|props|models|stress|fuzz>`.
+//! Project tasks: `cargo xtask <ci|trace|libshr|replay|mutants|soak|cross|schema|gen-reference|dist|release-check|release-notes|props|models|stress|fuzz>`.
 //!
 //! - `ci` runs the pull-request gate (TESTING 13.1) locally: format,
 //!   clippy, the compile check of the fuzz targets, documentation, the
@@ -24,6 +24,9 @@
 //!   `gen-reference` prints the config reference (docs/CONFIG.md, which a
 //!   test keeps equal to it) rendered from the same
 //!   table, as Markdown (NF-9).
+//! - `cross [directory]` runs the current pinout against the previous
+//!   release (`tests/compat/previous-release`), which it downloads, or
+//!   against the release archive unpacked in `directory` (TESTING 14).
 //! - `dist` builds the release archive; `release-check <tag>` and
 //!   `release-notes <version>` serve the release workflow
 //!   (docs/RELEASING.md).
@@ -31,6 +34,7 @@
 //!   checks (`nightly.rs`, TESTING 13.1).
 
 mod conformance;
+mod cross;
 mod dist;
 mod nightly;
 
@@ -49,6 +53,7 @@ fn main() -> ExitCode {
         Some("soak") => soak(&root, &args[1..]),
         Some("replay") => conformance::replay(&root, &args[1..]),
         Some("mutants") => conformance::mutants(&root, &args[1..]),
+        Some("cross") => cross::cross(&root, args.get(1).map(String::as_str)),
         Some("schema") => schema(),
         Some("dist") => dist::dist(&root),
         Some("props") => nightly::props(&root),
@@ -70,7 +75,7 @@ fn main() -> ExitCode {
         _ => Err(
             "usage: cargo xtask <ci | trace [--require P1|P2] [--missing] | libshr \
              | replay [--regen | --fresh <n>] [--seed <s>] | mutants [<name>…] \
-             | soak [<seconds>] | schema | gen-reference | dist \
+             | soak [<seconds>] | cross [<directory>] | schema | gen-reference | dist \
              | release-check <tag> | release-notes <version> | props | models \
              | stress [<runs>] | fuzz [--list | <seconds> [<target>…]]>"
                 .into(),

@@ -92,7 +92,7 @@ pub fn dropped_copies(run: &Run, mark: usize) -> u64 {
 
 /// Three sequence writers of the queue `q` and a checking reader.
 /// `{wargs}` are further arguments of the writers.
-const TAP_APP: &str = r#"
+pub const TAP_APP: &str = r#"
 [objects]
 q = { max_depth = 64 }
 
@@ -174,7 +174,7 @@ impl Drop for CopyReader {
 }
 
 /// The reply of a `tap` command: the tap's number and the copy queue.
-fn tap_reply(text: &str) -> (u64, String) {
+pub fn tap_reply(text: &str) -> (u64, String) {
     let v = json_of(text);
     (
         v["tap"].as_u64().unwrap_or_else(|| panic!("{text}")),
@@ -191,7 +191,7 @@ fn items(run: &Run, file: &str) -> u64 {
 }
 
 /// Waits until the reader behind `file` has seen `more` further items.
-fn flow(run: &Run, file: &str, more: u64) {
+pub fn flow(run: &Run, file: &str, more: u64) {
     let from = items(run, file);
     wait_until(&format!("{more} more items in {file}"), || {
         items(run, file) >= from + more
@@ -265,7 +265,7 @@ fn it_25_tap_and_untap_under_load() {
 
 /// One managed instance `m` that records what it is told. `{margs}` are
 /// further arguments, `{extra}` further keys of the group.
-const MANAGED: &str = r#"
+pub const MANAGED: &str = r#"
 [objects]
 q = {}
 

@@ -525,8 +525,8 @@ specification or the design are recorded in those documents, not here.
 14. **The compatibility corpus cannot be called the 1.0 corpus yet.**
     `tests/compat/1.0/` exists and is replayed by
     `crates/pinout-core/tests/compat.rs`, but the interfaces are not
-    frozen, and the cross-run against the previous release (TESTING §14)
-    is not built.
+    frozen. Until then the runs against the previous release (TESTING
+    §14) are what guards them.
 
 ### 16.4 P3: not built
 

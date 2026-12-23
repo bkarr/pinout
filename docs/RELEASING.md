@@ -87,7 +87,8 @@ The workflow then (by hand, with a tag, it creates the tag after step 2):
 1. runs the gate on the tagged commit (all of `ci.yml`);
 2. checks the tag (`cargo xtask release-check <tag>`): it must be
    `v` and the workspace version, and CHANGELOG.md must have a non-empty
-   section for that version;
+   section for that version, and
+   `tests/compat/previous-release` must name the release before it;
 3. creates a draft GitHub release, with the changelog section as its text
    (`cargo xtask release-notes <version>`);
 4. builds the archive natively on an x86_64 and an aarch64 runner, in the
@@ -97,6 +98,11 @@ The workflow then (by hand, with a tag, it creates the tag after step 2):
 If a step fails, nothing is published: fix the cause, delete the draft
 release and the tag (`git push --delete origin v0.1.0`, `git tag -d
 v0.1.0`), and tag again.
+
+After the release, name it in `tests/compat/previous-release`, with the
+sums from its two `.sha256` files, and run `cargo xtask cross`: the next
+version is tested against it (TESTING §14). `release-check` refuses the
+next release until that is done.
 
 ## Using a release
 

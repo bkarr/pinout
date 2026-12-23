@@ -7,8 +7,9 @@
 //!   every crate compiled into the binary), the JSON Schemas the binary
 //!   prints, the guide, the example systemd units, the README and the
 //!   changelog.
-//! - `release-check <tag>`: the tag is `v<version>` of the workspace, and
-//!   CHANGELOG.md has a section for that version.
+//! - `release-check <tag>`: the tag is `v<version>` of the workspace,
+//!   CHANGELOG.md has a section for that version, and
+//!   `tests/compat/previous-release` names the release before it.
 //! - `release-notes <version>` prints that section.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -358,6 +359,19 @@ fn changelog_section(root: &Path, version: &str) -> Result<String, String> {
     Ok(body.join("\n").trim().to_owned())
 }
 
+/// The version whose section follows that of `version` in CHANGELOG.md:
+/// the release before it.
+fn previous_version(root: &Path, version: &str) -> Result<String, String> {
+    let text =
+        fs::read_to_string(root.join("CHANGELOG.md")).map_err(|e| format!("CHANGELOG.md: {e}"))?;
+    text.lines()
+        .filter_map(|l| l.strip_prefix("## ")?.split_whitespace().next())
+        .skip_while(|v| *v != version)
+        .nth(1)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("CHANGELOG.md: no release before {version}"))
+}
+
 pub fn release_check(root: &Path, tag: &str) -> Result<(), String> {
     let version = version(root)?;
     if tag != format!("v{version}") {
@@ -367,6 +381,14 @@ pub fn release_check(root: &Path, tag: &str) -> Result<(), String> {
     }
     if changelog_section(root, &version)?.is_empty() {
         return Err(format!("CHANGELOG.md: the `## {version}` section is empty"));
+    }
+    let (previous, _) = crate::cross::pinned(root)?;
+    let before = previous_version(root, &version)?;
+    if previous != format!("v{before}") {
+        return Err(format!(
+            "tests/compat/previous-release names {previous}, but CHANGELOG.md has {before} \
+             before {version}: update it, and run `cargo xtask cross`"
+        ));
     }
     eprintln!("==> {tag}: the workspace version, with a changelog section");
     Ok(())

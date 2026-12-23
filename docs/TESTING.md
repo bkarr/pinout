@@ -849,12 +849,13 @@ minutes with a warm build cache, three of them the stress runs.
 
 The `#[ignore]`d tests are run by name, each where it belongs: the
 performance measurements and the compile check by the gate, the soak and
-chaos runs by `cargo xtask soak [seconds]` (§10.2, §10.3), and the six
+chaos runs by `cargo xtask soak [seconds]` (§10.2, §10.3), the runs
+against the previous release by `cargo xtask cross` (§14), and the six
 trace helpers of the conformance target by `cargo xtask replay --regen`
 and `--fresh <n>`, which give them their trace directories. A plain
 `cargo test --workspace -- --ignored` does not fail for want of those
-directories: without them the helpers say that they were skipped, and
-pass. It does run the soak and chaos tests at their default of 60 s
+directories or that release: without them the tests say that they were
+skipped, and pass. It does run the soak and chaos tests at their default of 60 s
 each, in whatever build it was given.
 
 `.github/workflows/ci.yml` runs that command on push to `master` and on
@@ -886,6 +887,7 @@ xtask` command:
 | mutants | `mutants` | x86_64 |
 | stress | `stress 25`: the integration suite on one CPU | 4 × aarch64, 1 × x86_64 |
 | soak | `soak 3600`: soak and chaos, an hour each | x86_64, aarch64 |
+| cross | `cross`: against the previous release, both ways (§14) | x86_64, aarch64 |
 | fuzz | `fuzz 3600 <target>`, one job per target | x86_64 |
 
 Of the nightly column below, sanitizers other than ASan, Miri, the
@@ -941,9 +943,9 @@ messages and status/describe documents, and
 `crates/pinout-core/tests/compat.rs` replays them against the core. It
 becomes the 1.0 corpus when the interfaces are frozen. The format guard
 is built and tested (also `a_newer_config_format_is_refused` in
-`crates/pinout/tests/cli.rs`). The managed-protocol cross-version runs
-with real processes are planned; the run of the current testproc against
-the previous release is not built.
+`crates/pinout/tests/cli.rs`). The cross-version runs are built
+(`crates/pinout/tests/it/cross.rs`, run by `cargo xtask cross` and every
+night).
 
 - **Golden corpus.** Configs, control lines, notification messages,
   managed transcripts and status/describe documents from each release are
@@ -955,6 +957,16 @@ the previous release is not built.
 - **Managed protocol.** A testproc speaking version 1 with unknown extra
   capabilities and messages runs against the current pinout, and the
   current testproc runs against the previous release.
+- **Previous release.** `cargo xtask cross` downloads the release named in
+  `tests/compat/previous-release`, checks its pinned SHA-256 sum, and runs
+  it against the current pinout in both directions: an application run by
+  one is listed, controlled, read (`status`, `describe`, `map`), reloaded
+  and shut down with the command line of the other, and cleaned up by the
+  other after its pinout was killed. Documents of the current pinout are
+  valid against the previous release's schemas, and no schema has lost a
+  key, a type or an accepted value. What a version breaks on purpose is
+  listed in `cross.rs` (`DELIBERATE`), for the previous release it breaks
+  with only.
 
 ---
 
@@ -989,7 +1001,7 @@ the previous release is not built.
 | `jsonschema` | validating configs against the generated schema | in use |
 | `cargo-fuzz` (nightly toolchain) | fuzzing | in use, nightly (`cargo xtask fuzz`) |
 | Quint | model checking, ITF trace generation | in use, nightly (`cargo xtask models`, `replay --fresh`) and by `cargo xtask replay --regen` |
-| `cargo xtask` (`ci`, `trace`, `libshr`, `replay`, `mutants`, `soak`, `schema`, `gen-reference`, `dist`, `props`, `models`, `stress`, `fuzz`) | project-specific checks | in use |
+| `cargo xtask` (`ci`, `trace`, `libshr`, `replay`, `mutants`, `soak`, `cross`, `schema`, `gen-reference`, `dist`, `props`, `models`, `stress`, `fuzz`) | project-specific checks | in use |
 | `tempfile`, `pinout-testproc`, the `Run` harness | integration tests | in use |
 | TLC (Java) | exhaustive model checking of every configuration | nightly (`cargo xtask models`), see spec/README.md |
 | `cargo xtask doc-examples`, `cargo xtask unsafe-inventory` | document and `unsafe` checks | planned |

@@ -24,6 +24,8 @@
 )]
 
 #[cfg(feature = "p2")]
+mod cross;
+#[cfg(feature = "p2")]
 mod examples;
 mod harness;
 #[cfg(feature = "p2")]

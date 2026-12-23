@@ -173,6 +173,8 @@ pub struct Run {
     child: Option<Child>,
     /// pinout's pid.
     pub pid: u32,
+    /// The binary `ctl` runs.
+    cli: PathBuf,
     log: Arc<Log>,
     exit: Option<i32>,
     /// Set when pinout was killed on purpose: its leftovers are the
@@ -236,8 +238,28 @@ impl Run {
         args: &[&str],
         envs: &[(&str, &str)],
     ) -> Self {
+        Self::launch(pinout_bin(), pinout_bin(), id, dir, config, args, envs)
+    }
+
+    /// Starts `run` of the pinout `runner` on `header("") + body`; `ctl`
+    /// commands go through the pinout `client`.
+    pub fn start_bins(runner: &Path, client: &Path, name: &str, body: &str) -> Self {
+        let config = format!("{}{body}", header(""));
+        let dir = tempfile::tempdir().unwrap();
+        Self::launch(runner, client, unique_id(name), dir, &config, &[], &[])
+    }
+
+    fn launch(
+        runner: &Path,
+        client: &Path,
+        id: String,
+        dir: tempfile::TempDir,
+        config: &str,
+        args: &[&str],
+        envs: &[(&str, &str)],
+    ) -> Self {
         std::fs::write(dir.path().join("app.toml"), fill(config, &id, dir.path())).unwrap();
-        let mut child = Command::new(pinout_bin())
+        let mut child = Command::new(runner)
             .args(["run", "app.toml"])
             .args(args)
             .current_dir(dir.path())
@@ -264,6 +286,7 @@ impl Run {
         Self {
             id,
             pid: child.id(),
+            cli: client.to_owned(),
             dir,
             child: Some(child),
             log,
@@ -379,7 +402,7 @@ impl Run {
 
     /// Runs `pinout ctl <id>:<pid> args…`.
     pub fn ctl(&self, args: &[&str]) -> Output {
-        Command::new(pinout_bin())
+        Command::new(&self.cli)
             .arg("ctl")
             .arg(self.target())
             .args(args)
