@@ -14,11 +14,11 @@ Draft 3 recorded where the build stands; Draft 4 adds the first CI runs. Every w
 *partly* (with what is missing), *in progress*, or *not done*. Everything
 that is a gap rather than a decision is collected in §16.
 
-In one line: M0 to M6 are built, with the gaps of §16; nothing of M7 is
-built. Every P1 and P2 requirement has a tagged test, and `cargo xtask
+In one line: M0 to M6 are built, with the gaps of §16, and all of M7
+but affinity (P-12a) and skiplists (SO-6c). Every P1 and P2 requirement has a tagged test, and `cargo xtask
 ci` passes in CI on native x86_64 and aarch64 runners, with Rust stable
 and 1.85; a static musl binary is built and the tests pass against musl.
-No release has been made; a tag `v<version>` makes one
+The latest release is 0.3.0; a tag `v<version>` makes one
 (docs/RELEASING.md).
 
 The milestones M1 to M7 are those of SPECIFICATION §17. Each is broken
@@ -258,7 +258,7 @@ performance tests for NF-3 to NF-5, trace matrix with no P1 gaps.
 
 **State:** the functions and the scenarios are built and pass in CI on
 x86_64 and aarch64. The trace check with `--require P1` has no gaps.
-Not released.
+Released in 0.1.0.
 
 ---
 
@@ -346,7 +346,7 @@ output-tap effects, the tee supervision) is built; IT-24 (thirteen
 scenarios), IT-25 and IT-26 run it against the real binary, with
 scenarios for output taps, tool groups and group control queues beside
 them. The soak and chaos suites exist and have been run for 300 s each
-(TESTING §10.2, §10.3). No release has been made.
+(TESTING §10.2, §10.3). Released in 0.1.0.
 
 ---
 
@@ -479,8 +479,7 @@ specification or the design are recorded in those documents, not here.
    release binary, checked) and runs the whole test suite against musl (a
    debug build, as the gate does). The release workflow builds the
    aarch64 archive too, natively, but only on a tag or by hand, and runs
-   no tests on aarch64 musl. No release has been made
-   (docs/RELEASING.md).
+   no tests on aarch64 musl (docs/RELEASING.md).
 4. **Rust 1.85 is tested** (NF-2): the gate passes with it in CI, on both
    architectures. Clippy on the newest stable can still flag new lints at
    any time and fail the gate.
@@ -525,7 +524,7 @@ specification or the design are recorded in those documents, not here.
     `tests/compat/1.0/` exists and is replayed by
     `crates/pinout-core/tests/compat.rs`, but the interfaces are not
     frozen, and the cross-run against the previous release (TESTING §14)
-    is not possible before there is a first release.
+    is not built.
 
 ### 16.4 P3: not built
 

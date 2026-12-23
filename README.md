@@ -8,12 +8,14 @@ file describes the whole application: the shared objects it needs, the
 processes that use them, how many instances of each to run, and how to
 start, check, stop and restart them.
 
-> **Status: in development, not released.** Everything needed for a first
-> usable version is built (all P1 requirements), and so is what 1.0 needs
+> **Status: released, before 1.0.** The latest release is 0.3.0; until 1.0,
+> interfaces may still change ([CHANGELOG.md](CHANGELOG.md) says which).
+> Everything needed for a first usable version is built (all P1
+> requirements), and so is what 1.0 needs
 > (P2): maps, reload, status, notifications, the blackboard features,
 > managed processes and taps, all tested end to end. CI runs the gate on
 > x86_64 and aarch64 with Rust stable and 1.85, and builds and tests a
-> static musl binary. No version has been released. See [Roadmap](#roadmap),
+> static musl binary. See [Roadmap](#roadmap),
 > and the list of known deviations and open items in
 > [docs/PLAN.md](docs/PLAN.md).
 
@@ -121,8 +123,7 @@ A larger example is in [SPECIFICATION.md §3.8](docs/SPECIFICATION.md), and
 
 ## Install
 
-No version has been released yet; until then, build from source (below).
-A release has a static binary for x86_64 and for aarch64 Linux: download
+Each release has a static binary for x86_64 and for aarch64 Linux: download
 the archive for your machine from the
 [releases](https://github.com/bkarr/pinout/releases), check it and unpack
 it.
@@ -243,10 +244,10 @@ tests, and traces drawn from the models are replayed against it.
 | M4 | Control, CLI, jobs, hooks: **first usable version** (all P1) | Built |
 | M5 | Maps, reload, status, notifications, systemd, blackboard features | Built |
 | M6 | Managed processes, taps, tool groups: **1.0** (all P2) | Built and tested end to end, with soak and chaos runs |
-| M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, the MCP server, and built-in ready checks |
+| M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, the MCP server, built-in ready checks, and reload overlays |
 
 Every P1 and P2 requirement has a tagged test, and the gate passes in CI
-on x86_64 and aarch64. The latest release is 0.2.0. [docs/PLAN.md](docs/PLAN.md) has the status
+on x86_64 and aarch64. The latest release is 0.3.0. [docs/PLAN.md](docs/PLAN.md) has the status
 of every work package and, in its §16, what is still open.
 
 ## License

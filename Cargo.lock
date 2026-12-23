@@ -471,7 +471,7 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
 name = "libshr-sys"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
 ]
@@ -603,7 +603,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinout"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "insta",
@@ -621,7 +621,7 @@ dependencies = [
 
 [[package]]
 name = "pinout-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "indexmap",
  "insta",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "pinout-testproc"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "shr",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "shr"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "libshr-sys",

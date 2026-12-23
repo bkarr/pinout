@@ -5,6 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.3.0 (2026-12-22)
+
+A running application can take an overlay: a second config file, for a
+debug build of one group say, applied and removed without editing the
+main one. Readiness can be checked without a command of your own. Three
+faults are fixed; the one in `untap` could lose an item of a tapped queue.
+
 - **Built-in ready checks**: `[process.<name>.ready]` takes `tcp` (a port
   or `host:port` accepting connections), `file` (a path existing) or
   `line` (a regular expression that a line of the instance's output
