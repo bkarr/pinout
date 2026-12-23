@@ -5,6 +5,17 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **libshr 0.21.0 is built in, and its queues have a new memory layout.**
+  Every program that uses a queue of an application must be rebuilt with
+  libshr 0.21.0: one built with an earlier version is refused the queue.
+  Maps are not affected. In the same way `pinout ctl` of this version
+  cannot reach an application that pinout 0.3.0 or earlier runs: stop it
+  with a signal, or with the `pinout` it was started with.
+- **Fixed** (in libshr): a process killed in the middle of a queue call
+  could leave an item that nothing could take, a wrong count, or room
+  that was lost for good. The queue now stays intact; only an item the
+  process had already taken is lost with it.
+
 ## 0.3.0 (2026-12-22)
 
 A running application can take an overlay: a second config file, for a

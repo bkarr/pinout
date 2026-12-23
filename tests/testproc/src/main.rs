@@ -22,8 +22,7 @@
 //!                                the call one instruction at a time and
 //!                                kill it once the queue (empty before an
 //!                                add, of one item before a remove) is
-//!                                `linked` (the item is on the list),
-//!                                `counted` (and in the count) or
+//!                                `linked` (the item is on the list) or
 //!                                `unlinked` (off the list)
 //!           --produce <queue> <n> <prefix>   add <prefix>0 … <prefix>n-1
 //!                                to a libshr queue, waiting while it is full
@@ -129,9 +128,8 @@ fn kill_when(state: &str, o: &Opts) {
     let q = open(queue, shr::Mode::Read);
     let reached = || match state {
         "linked" => q.head().unwrap().is_some(),
-        "counted" => q.count() == 1,
         "unlinked" => q.head().unwrap().is_none(),
-        _ => usage("--kill-when: linked, counted or unlinked"),
+        _ => usage("--kill-when: linked or unlinked"),
     };
     // Waited for below, with waitpid, which reports its stops too.
     #[allow(clippy::zombie_processes)]

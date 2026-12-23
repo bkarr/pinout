@@ -817,7 +817,7 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
 
 /// Has a process make one call on `queue` (add `item`, or remove one) and
 /// be killed at the very point of the call where the queue is `state`:
-/// `linked`, `counted` or `unlinked` (see testproc's `--kill-when`).
+/// `linked` or `unlinked` (see testproc's `--kill-when`).
 fn killed_when(state: &str, queue: &str, item: Option<&str>) {
     let mut c = Command::new(testproc());
     c.args(["--kill-when", state]);
@@ -832,11 +832,11 @@ fn killed_when(state: &str, queue: &str, item: Option<&str>) {
 /// verifies: MP-9; spec: §10.7
 ///
 /// A process killed in the middle of a call on the tap queue leaves
-/// libshr's list, count and semaphores disagreeing. Whatever they say,
-/// the untap ends, every item in the tap queue reaches the original, and
-/// nothing else does.
+/// steps of the call undone. The queue's count is right all the same
+/// (libshr 0.21.0), the untap ends, every item in the tap queue reaches
+/// the original, and nothing else does.
 #[test]
-fn an_untap_drains_a_tap_queue_left_inconsistent_by_a_killed_process() {
+fn an_untap_drains_a_tap_queue_a_process_was_killed_in() {
     // The managed writers write nothing: the test does.
     let app = TAP_APP.replace(
         "--managed --write-seq output --seq-interval 300us",
@@ -845,37 +845,29 @@ fn an_untap_drains_a_tap_queue_left_inconsistent_by_a_killed_process() {
     let mut run = Run::start("strand", &app.replace("{wargs}", ""));
     run.wait_running();
     let put = |q: &str, item: &str| Queue::open(q, Mode::Write).unwrap().add(item.as_bytes());
-    for case in 0..4 {
+    for case in 0..3 {
         let reply = run.ctl_ok(&["tap", "q"]);
         let v = json_of(&reply);
         let name = v["tap_queue"].as_str().unwrap().to_owned();
         let copy = v["copy"].as_str().unwrap().to_owned();
         let t = Queue::open(&name, Mode::Read).unwrap();
-        let listed = || t.head().unwrap().is_some();
         let stream = format!("case{case}.0");
         let (first, second) = (format!("{stream}:0"), format!("{stream}:1"));
         // How many items must arrive.
         let want = match case {
-            // Linked and counted, but no remove is let through to it.
+            // On the list, but no waiting remove was woken for it.
             0 => {
-                killed_when("counted", &name, Some(&first));
-                assert!(listed());
-                1
-            }
-            // Linked, but not counted: the count is one short.
-            1 => {
                 killed_when("linked", &name, Some(&first));
-                assert_eq!(t.count(), 0);
                 1
             }
             // The same, and a whole item behind it.
-            2 => {
+            1 => {
                 killed_when("linked", &name, Some(&first));
                 put(&name, &second).unwrap();
                 2
             }
-            // A tee killed after it took the item off the list: counted,
-            // but not there. The item was in its hand, and is lost.
+            // A tee killed after it took the item off the list. The item
+            // was in its hand, and is lost.
             _ => {
                 let tee: u32 = run
                     .records()
@@ -889,7 +881,7 @@ fn an_untap_drains_a_tap_queue_left_inconsistent_by_a_killed_process() {
                 // it does not run to take this one.
                 put(&name, "junk").unwrap();
                 killed_when("unlinked", &name, None);
-                assert_eq!(t.count(), 1);
+                assert_eq!(t.count(), 0);
                 kill(tee, "CONT");
                 0
             }

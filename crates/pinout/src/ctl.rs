@@ -162,6 +162,12 @@ fn send_to(instance: &Instance, name: &str, line: &str) -> Result<(), Failure> {
         .map_err(|e| {
             let why = if e.is_full() {
                 "its control queue is full".to_owned()
+            } else if e.kind() == shr::ErrorKind::WrongKind {
+                // libshr refuses a queue of another memory layout.
+                format!(
+                    "its control queue is not one of libshr {}: use the pinout it was started with, or stop it with SIGTERM",
+                    shr::LIBSHR_VERSION
+                )
             } else {
                 e.to_string()
             };

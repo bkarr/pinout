@@ -175,7 +175,7 @@ searched), links `libshr.a` statically by default (`LIBSHR_DYNAMIC=1` links
 the shared library instead), and links `atomic`, `rt` and `pthread`. It
 reads the libshr version from the tree's `VERSION` file and passes it on;
 `shr::LIBSHR_VERSION` holds it. pinout is built and tested against libshr
-0.20.1, the release named in `libshr.rev`.
+0.21.0, the release named in `libshr.rev`.
 
 `shr` wraps it safely. Every kind implements one trait, which is the whole
 of what a new kind must provide (SO-1b):
@@ -1880,24 +1880,21 @@ question: everything that was in T forwarded and the tee with nothing in
 hand. When the core asks, no writer writes to T any more (they are held,
 or switched back).
 
-**T's count is not asked.** libshr changes a queue's list of items, its
-count and its semaphores one after the other. A process killed in between
-(a writer, or a tee) leaves them disagreeing for good, either way: an item
-that is counted but that no remove is let through to, an item that is not
-counted, or a count with no item. A runtime that waited for a count of 0
-could wait for ever, or finish with an item left in T.
+**T's count is not asked.** At a count of 0 the tee may still have the last
+item in hand. Before libshr 0.21.0 the count could also be wrong for good
+after a process (a writer, or a tee) was killed in the middle of a call.
 
 **A fence is.** The runtime adds a *fence* to T, an item whose text is
 unique to the tap and known to its tee (`--fence`). T is first in, first
 out and the tee handles one item at a time, so when it takes a fence, all
 that was in T before the question has been forwarded. The tee forwards no
-fence: it reports it (`fence`). Every add lets one more remove through, so
-the runtime adds another fence every 100 ms until one is reported, however
-many items are stuck. It then stops the tee with SIGTERM, does not start
-it again, and answers once it has exited. A tee that dies before that is
-started again. If T refuses fences while the tee says it finds nothing to
-take (killed processes have used up all of T's room), T is given up: what
-is left in it is lost, which is logged as an error, and the untap goes on.
+fence: it reports it (`fence`). A tee that is killed may take a fence with
+it, so the runtime adds another every 100 ms until one is reported. It
+then stops the tee with SIGTERM, does not start it again, and answers once
+it has exited. A tee that dies before that is started again. If T refuses
+fences while the tee says it finds nothing to take (T's room is lost,
+which libshr 0.21.0 should not let happen), T is given up: what is left in
+it is lost, which is logged as an error, and the untap goes on.
 
 **Ordering.** A writer switches between two items. Items it already wrote
 to the original queue are ahead of anything forwarded later, so per-writer
@@ -2670,7 +2667,7 @@ pinout mcp      <target>                                         (P3)
 `[vars...]` are variable files and `name=value` pairs, in any order; later
 wins (§4.2). `pinout --version` prints pinout's version and the version
 of libshr the binary was built against and links (NF-2a): `pinout 0.3.0
-(libshr 0.20.1)`. `tee` is hidden
+(libshr 0.21.0)`. `tee` is hidden
 from the command list of `--help`. A pinout built without the `p2` cargo
 feature keeps the P2 subcommands in its `--help` and refuses them with a
 message.
@@ -2860,7 +2857,7 @@ names no requirement fails it.
 
 | # | Content | Exit criterion | Status |
 |---|---|---|---|
-| M1 | `libshr-sys`, `shr` (queue, map), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI | Built against libshr 0.20.1; tested in CI on x86_64 and aarch64. No `bindgen` feature; skiplist not bound. |
+| M1 | `libshr-sys`, `shr` (queue, map), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI | Built against libshr 0.21.0; tested in CI on x86_64 and aarch64. No `bindgen` feature; skiplist not bound. |
 | M2 | Config model, variables, templates, expressions, `check` | Example config (§3.8) validates, with complete error reports | Built. |
 | M3 | Objects, stages, instance lifecycle, checks, stop, restart policy, backoff, criticality, logging, child output | Integration scenarios for stages, restart and stop pass | Built. |
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |

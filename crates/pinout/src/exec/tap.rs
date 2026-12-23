@@ -15,17 +15,15 @@
 //! StopTap ─► SIGTERM (SIGKILL after 10 s) ─► destroy T and C ─► TapStopped
 //! ```
 //!
-//! **Drain detection.** T's count cannot say that T is empty: libshr
-//! changes a queue's list, its count and its semaphores one after the
-//! other, and a process killed in between (a writer, a tee) leaves them
-//! disagreeing for good, either way: a count with no item, an item with
-//! no count, or an item that no remove is let through to. So T is not
-//! asked. When the core asks, no writer writes to T any more; the runtime
+//! **Drain detection.** T's count does not say that T is drained: at zero,
+//! the tee may still hold the last item. (Before libshr 0.21.0 a process
+//! killed in the middle of a call could also leave the count wrong for
+//! good.) So T is not asked. When the core asks, no writer writes to T any more; the runtime
 //! adds a *fence*, an item only this tap's tees know, behind everything
 //! else. T is first in, first out, and a tee handles one item at a time:
 //! once it takes a fence, all that was before it has been forwarded. A
-//! tee never forwards a fence. Each add lets one more remove through, so
-//! fences are added until one is reported, however many items are stuck.
+//! tee never forwards a fence. Fences are added until one is reported,
+//! since a tee that is killed may take one with it.
 //!
 //! **What a tee restart costs.** The tee takes an item off T before it
 //! offers it, so a tee that is killed loses at most the one item it held,
