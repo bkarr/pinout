@@ -221,9 +221,13 @@ fn a_malformed_target_is_a_usage_error() {
 /// touch its application.
 #[test]
 fn a_pinout_with_another_name_is_alive() {
-    let dir = tempfile::tempdir().unwrap();
+    // A hard link, not a copy: a copy is open for writing for a moment, and
+    // a child that another test forks just then keeps it open, so that
+    // starting it can fail with "text file busy". A hard link needs the
+    // file system the binary is on.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let exe = dir.path().join("pinout-9.9.9");
-    std::fs::copy(env!("CARGO_BIN_EXE_pinout"), &exe).unwrap();
+    std::fs::hard_link(env!("CARGO_BIN_EXE_pinout"), &exe).unwrap();
     let link = dir.path().join("pinout");
     std::os::unix::fs::symlink(&exe, &link).unwrap();
     let app = format!("t{}_renamed", std::process::id());
