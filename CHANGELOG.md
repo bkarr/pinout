@@ -15,6 +15,12 @@ here from the first usable version on.
   could leave an item that nothing could take, a wrong count, or room
   that was lost for good. The queue now stays intact; only an item the
   process had already taken is lost with it.
+- **Fixed**: an application whose pinout runs from an executable with
+  another name than `pinout` (`pinout-0.3.0`, say, also through a symbolic
+  link) was taken for an ended one by another pinout executable: `list`
+  showed it as dead, `ctl` refused it, and `clean` stopped its processes
+  and removed its objects. The start recorded in the manifest now decides,
+  whatever the name.
 
 ## 0.3.0 (2026-12-22)
 

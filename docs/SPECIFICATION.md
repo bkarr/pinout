@@ -2679,11 +2679,14 @@ live instances, the command lists them and exits 4 (CLI-1g).
 
 `list` scans `/dev/shm` for `pinout_ctl_*` names (a control queue, or a
 manifest whose queue is gone). It splits each into an app id and a pid and
-decides whether the owner is alive: the pid exists, `/proc/<pid>/exe` is a
-pinout binary, and, when the instance's manifest can be read, the process
-started when the manifest says it did (its `start` line, or else its
-header, §5.5), so a reused pid is not mistaken for the owner. It reads uptime from `/proc/<pid>/stat`, and prints
-id, pid, alive or dead, and uptime.
+decides whether the owner is alive. If the instance's manifest has a
+`start` line (§5.5), the owner is alive exactly when the pid exists and
+started at that tick, whatever its executable is called. Without that line,
+`/proc/<pid>/exe` must be a pinout binary (the one that asks, or one named
+`pinout`) and, when the manifest can be read, the process must have started
+at the time in its header. Either way a reused pid is not mistaken for the
+owner. It reads uptime from `/proc/<pid>/stat`, and prints id, pid, alive
+or dead, and uptime.
 
 Commands that talk to an instance (`ctl`, `status`, `describe`, `map`)
 resolve a bare `<app_id>` among the live instances; `clean` resolves it

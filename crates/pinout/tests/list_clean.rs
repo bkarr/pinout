@@ -213,3 +213,68 @@ fn a_malformed_target_is_a_usage_error() {
     assert!(text(&out.stderr).contains("expected <app_id> or <app_id>:<pid>"));
     assert_eq!(pinout(&["clean"]).status.code(), Some(64));
 }
+
+/// verifies: CLI-1c, CLI-1d; spec: §14.2
+///
+/// A pinout that runs from an executable with another name, reached
+/// through a symbolic link, is known for a live one: `clean` does not
+/// touch its application.
+#[test]
+fn a_pinout_with_another_name_is_alive() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("pinout-9.9.9");
+    std::fs::copy(env!("CARGO_BIN_EXE_pinout"), &exe).unwrap();
+    let link = dir.path().join("pinout");
+    std::os::unix::fs::symlink(&exe, &link).unwrap();
+    let app = format!("t{}_renamed", std::process::id());
+    let config = dir.path().join("app.toml");
+    std::fs::write(
+        &config,
+        format!(
+            "format = 1\n[app]\nid = \"{app}\"\n[objects]\nq = {{}}\n\
+             [[stage]]\nname = \"main\"\ngroups = [\"g\"]\n[process.g]\n\
+             instances = 1\nworking_dir = \"/tmp\"\nexec = \"/bin/sleep\"\n\
+             args = \"600\"\nsettle = \"20ms\"\n"
+        ),
+    )
+    .unwrap();
+    let log = dir.path().join("log");
+    let mut owner = Command::new(&link)
+        .arg("run")
+        .arg(&config)
+        .env_remove("PINOUT_INSTANCE")
+        .stdout(std::fs::File::create(&log).unwrap())
+        .stderr(std::fs::File::options().append(true).open(&log).unwrap())
+        .spawn()
+        .unwrap();
+    let target = format!("{app}:{}", owner.id());
+    let object = format!("q_{}", owner.id());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let running = || {
+        std::fs::read_to_string(&log)
+            .unwrap()
+            .contains("application is running")
+    };
+    while !running() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let list = text(&pinout(&["list"]).stdout);
+    let clean = pinout(&["clean", &target]);
+    let kept = shr::name_exists(&object);
+    // Shut it down before anything is asserted.
+    let stop = Command::new("kill")
+        .args(["-TERM", &owner.id().to_string()])
+        .status()
+        .unwrap();
+    let ended = owner.wait().unwrap();
+    let line = list.lines().find(|l| l.starts_with(&app));
+    assert!(line.is_some_and(|l| l.contains("alive")), "{list}");
+    assert_eq!(clean.status.code(), Some(2), "{clean:?}");
+    assert!(text(&clean.stderr).contains("is running"), "{clean:?}");
+    assert!(kept);
+    assert!(
+        stop.success() && ended.success(),
+        "{ended:?}: {}",
+        std::fs::read_to_string(&log).unwrap()
+    );
+}

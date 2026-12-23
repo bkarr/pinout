@@ -136,23 +136,35 @@ fn is_pinout(proc: &Path, pid: u32) -> bool {
     name.is_some_and(|n| n.strip_suffix(" (deleted)").unwrap_or(&n) == "pinout")
 }
 
-/// True if the pinout that owns the instance is running: the pid exists,
-/// runs pinout, and, when the instance's manifest can be read, started
-/// when the manifest says it did (so a reused pid is not mistaken for it).
+/// True if the pinout that owns the instance is running.
+///
+/// When the manifest has the owner's start in ticks since boot, that
+/// decides: a process with that pid and that start is the one that wrote
+/// it, whatever its executable is called (`pinout-0.3.0`, say). Otherwise
+/// the pid must run pinout, and have started when the manifest, if it can
+/// be read, says it did (so a reused pid is not mistaken for it).
 #[must_use]
 pub fn owner_alive(roots: &Roots, app_id: &str, pid: u32) -> bool {
-    if !sys::pid_exists(pid) || !is_pinout(&roots.proc, pid) {
+    if !sys::pid_exists(pid) {
         return false;
     }
-    let Some(m) = Manifest::read_for(&roots.shm, app_id, pid) else {
+    let manifest = Manifest::read_for(&roots.shm, app_id, pid);
+    // The ticks are exact, and not moved by a step of the wall clock,
+    // which moves the boot time that the start in seconds since the epoch
+    // is computed from (a virtual machine's clock is stepped every few
+    // seconds).
+    let recorded = manifest.as_ref().and_then(|m| m.start_ticks);
+    if let (Some(then), Some(now)) = (recorded, start_ticks(&roots.proc, pid)) {
+        return then == now;
+    }
+    if !is_pinout(&roots.proc, pid) {
+        return false;
+    }
+    let Some(m) = manifest else {
         return true;
     };
-    // The start in ticks since boot, when the manifest has it: exact, and
-    // not moved by a step of the wall clock, which moves the boot time
-    // that the start in seconds since the epoch is computed from (a
-    // virtual machine's clock is stepped every few seconds).
-    if let Some(ticks) = m.start_ticks {
-        return start_ticks(&roots.proc, pid).is_none_or(|t| t == ticks);
+    if recorded.is_some() {
+        return true;
     }
     process_start(&roots.proc, pid).is_none_or(|start| m.start_time.abs_diff(start) <= 1)
 }
@@ -507,7 +519,18 @@ mod tests {
             .arg("600")
             .spawn()
             .unwrap();
-        assert!(!owner_alive(&r, "other", sleeper.id()));
+        let pid = sleeper.id();
+        assert!(!owner_alive(&r, "other", pid));
+        // Unless the manifest names it by its start in ticks: the name of
+        // the executable then does not matter.
+        let ticks = start_ticks(&r.proc, pid).unwrap();
+        let mut m = Manifest::new("other", pid, start);
+        m.start_ticks = Some(ticks);
+        m.write(dir.path()).unwrap();
+        assert!(owner_alive(&r, "other", pid));
+        m.start_ticks = Some(ticks + 1);
+        m.write(dir.path()).unwrap();
+        assert!(!owner_alive(&r, "other", pid));
         sleeper.kill().unwrap();
         sleeper.wait().unwrap();
     }
