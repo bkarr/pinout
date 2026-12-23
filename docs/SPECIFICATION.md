@@ -2666,7 +2666,7 @@ pinout mcp      <target>                                         (P3)
 
 `[vars...]` are variable files and `name=value` pairs, in any order; later
 wins (§4.2). `pinout --version` prints pinout's version and the version
-of libshr the binary was built against and links (NF-2a): `pinout 0.3.0
+of libshr the binary was built against and links (NF-2a): `pinout 0.4.0
 (libshr 0.21.0)`. `tee` is hidden
 from the command list of `--help`. A pinout built without the `p2` cargo
 feature keeps the P2 subcommands in its `--help` and refuses them with a

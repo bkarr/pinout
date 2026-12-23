@@ -5,6 +5,15 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.4.0 (2026-12-23)
+
+**Programs that use an application's queues must be rebuilt** with libshr
+0.21.0, which this version is built on, and applications stopped with the
+pinout that runs them before they are started with this one. In return, a
+process killed in the middle of a queue call no longer damages the queue.
+`clean` no longer takes a running application for an ended one when its
+pinout executable has another name.
+
 - **libshr 0.21.0 is built in, and its queues have a new memory layout.**
   Every program that uses a queue of an application must be rebuilt with
   libshr 0.21.0: one built with an earlier version is refused the queue.

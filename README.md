@@ -8,7 +8,7 @@ file describes the whole application: the shared objects it needs, the
 processes that use them, how many instances of each to run, and how to
 start, check, stop and restart them.
 
-> **Status: released, before 1.0.** The latest release is 0.3.0; until 1.0,
+> **Status: released, before 1.0.** The latest release is 0.4.0; until 1.0,
 > interfaces may still change ([CHANGELOG.md](CHANGELOG.md) says which).
 > Everything needed for a first usable version is built (all P1
 > requirements), and so is what 1.0 needs
@@ -247,7 +247,7 @@ tests, and traces drawn from the models are replayed against it.
 | M7 | MCP server, overlays, and other P3 items | Partly built: the singleton lock, calendar schedules, read-only maps, held commands, the MCP server, built-in ready checks, and reload overlays |
 
 Every P1 and P2 requirement has a tagged test, and the gate passes in CI
-on x86_64 and aarch64. The latest release is 0.3.0. [docs/PLAN.md](docs/PLAN.md) has the status
+on x86_64 and aarch64. The latest release is 0.4.0. [docs/PLAN.md](docs/PLAN.md) has the status
 of every work package and, in its §16, what is still open.
 
 ## License
