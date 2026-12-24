@@ -324,6 +324,94 @@ settle = "20ms"
     run.shutdown(0);
 }
 
+/// The record of an action of the watch in these tests.
+fn fired(r: &Value) -> bool {
+    msg(r).starts_with("command from watch") && msg(r).ends_with("restart b")
+}
+
+/// Changes the watched path. Returns the time before and after, as
+/// `ts_millis` has it.
+fn change(run: &Run, n: usize) -> (i64, i64) {
+    let now = || {
+        let out = Command::new("date")
+            .args(["-u", "+%Y-%m-%dT%H:%M:%S.%3NZ"])
+            .output()
+            .unwrap();
+        ts_millis(&serde_json::json!({ "ts": text(&out.stdout) }))
+    };
+    let before = now();
+    std::fs::write(run.path("current"), "x".repeat(n + 1)).unwrap();
+    (before, now())
+}
+
+/// Checks that no action since `mark` came less than the settle time after
+/// a change, and returns how many there were. An action before a change is
+/// in order: this test can be held up for longer than the settle time.
+fn settled_actions(run: &Run, mark: usize, writes: &[(i64, i64)], settle: i64) -> usize {
+    let records = run.records();
+    let actions: Vec<i64> = records
+        .iter()
+        .skip(mark)
+        .filter(|r| fired(r))
+        .map(ts_millis)
+        .collect();
+    for at in &actions {
+        for (before, after) in writes {
+            assert!(
+                at <= after || at - before >= settle - 20,
+                "acted {} ms after a change; actions {actions:?}, changes {writes:?}",
+                at - before
+            );
+        }
+    }
+    actions.len()
+}
+
+/// verifies: H-6a; spec: §13.4
+///
+/// With a poll slower than the settle time, a change can come after the
+/// last poll and before the settle time is over. It is found all the
+/// same, and must settle too.
+#[test]
+fn a_watch_does_not_act_on_a_change_no_poll_has_seen() {
+    let body = r#"
+[[stage]]
+name = "main"
+groups = ["b"]
+
+[process.b]
+instances = 1
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--hang"
+settle = "20ms"
+
+[watch.deploy]
+path = "{dir}/current"
+action = "restart b"
+settle = "1600ms"
+poll = "2400ms"
+"#;
+    let id = harness::unique_id("watchpoll");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("current"), "0").unwrap();
+    let config = format!("{}{body}", header(""));
+    let mut run = Run::start_in(id, dir, &config, &[]);
+    run.wait_running();
+    let mark = run.mark();
+    // Seen by the poll at 2.4 s, and settled at 4 s; the next poll is at
+    // 4.8 s. The second change is at 3.2 s.
+    let mut writes = vec![change(&run, 1)];
+    std::thread::sleep(Duration::from_millis(3200));
+    writes.push(change(&run, 2));
+    let last = writes[1].1;
+    run.wait_after(mark, "an action after the last change", |r| {
+        fired(r) && ts_millis(r) > last
+    });
+    settled_actions(&run, mark, &writes, 1600);
+    run.shutdown(0);
+}
+
 /// verifies: H-6, H-6a; spec: §13.4
 ///
 /// A watched path that changes several times in a row triggers its
@@ -363,30 +451,22 @@ poll = "20ms"
     run.wait_running();
     let a = run.pid_of(0, "a", 0);
     let mark = run.mark();
-    // A deploy that takes a while: five changes, 60 ms apart. The clock
-    // is read just before each write: pinout cannot see a change before
-    // it is made, so the time from then to the action is at least the
-    // settle time, however long the test is descheduled.
-    let mut last = std::time::Instant::now();
+    // A deploy that takes a while: five changes, 60 ms apart.
+    let mut writes = Vec::new();
     for n in 1..=5 {
-        last = std::time::Instant::now();
-        std::fs::write(run.path("current"), "x".repeat(n + 1)).unwrap();
+        writes.push(change(&run, n));
         std::thread::sleep(Duration::from_millis(60));
     }
-    let fired =
-        |r: &Value| msg(r).starts_with("command from watch") && msg(r).ends_with("restart b");
-    let (at, record) = run.wait_after(mark, "the watch's action", fired);
-    let since_last = last.elapsed();
-    assert!(
-        since_last >= Duration::from_millis(380),
-        "acted {since_last:?} after the last change"
-    );
-    let _ = record;
+    let (at, _) = run.wait_after(mark, "the watch's action", fired);
     run.wait_inst(at, "b", 0, "ready");
-    // Once, and nothing while the path is still.
+    // Nothing more while the path is still.
     std::thread::sleep(Duration::from_millis(700));
-    let count = run.records().iter().skip(mark).filter(|r| fired(r)).count();
-    assert_eq!(count, 1);
+    let acted = settled_actions(&run, mark, &writes, 400);
+    // Once, unless this test was held up in the middle of the deploy for
+    // so long that pinout had to take it for two.
+    if writes.windows(2).all(|w| w[1].1 - w[0].0 < 380) {
+        assert_eq!(acted, 1, "{writes:?}");
+    }
     assert!(alive(a));
     run.shutdown(0);
 }

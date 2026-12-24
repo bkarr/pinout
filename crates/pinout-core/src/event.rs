@@ -351,18 +351,22 @@ pub enum Event {
         /// How it ended.
         outcome: JobOutcome,
     },
-    /// A watch saw a change that the runtime has already found stable
-    /// (H-6); the index is into the watch list. The action runs at once.
-    /// A runtime that leaves settling to the core sends
-    /// [`Event::WatchChanged`] instead.
-    WatchFired(u32),
+    /// Answer to [`Effect::CheckWatch`]: the path is as the last poll saw
+    /// it. The watch's action runs, unless it was armed again since.
+    WatchQuiet {
+        /// Index in the watch list.
+        watch: u32,
+        /// The effect's epoch.
+        epoch: Epoch,
+    },
     /// A runtime task panicked (DESIGN §14.3). Leads to an orderly abort.
     TaskPanicked(String),
     /// A watch observed a change of its path: inode, mtime, size or
     /// symlink target differ from the previous poll (spec §13.4). The
     /// index is into the list of [`Effect::StartWatches`]. Send one for
     /// every poll that sees a difference. The core waits for the watch's
-    /// settle time without a further change, then runs its action (H-6a).
+    /// settle time without a further change, has the path looked at once
+    /// more ([`Effect::CheckWatch`]), then runs its action (H-6a).
     WatchChanged(u32),
     /// Answer to [`Effect::LoadConfig`]: the new configuration, validated
     /// and evaluated, or the errors. `reload` echoes the effect's number;
@@ -757,6 +761,15 @@ pub enum Effect {
     /// business (H-6a). After a reload the list may be sent again; it
     /// replaces the earlier one.
     StartWatches(Arc<[WatchPlan]>),
+    /// The settle time of a watch is over: look at its path now, whenever
+    /// its next poll is due. Send [`Event::WatchChanged`] if it differs
+    /// from what the last poll saw, else [`Event::WatchQuiet`].
+    CheckWatch {
+        /// Index in the watch list.
+        watch: u32,
+        /// To be echoed.
+        epoch: Epoch,
+    },
     /// Stop watching.
     StopWatches,
     /// Leave the supervisor loop and exit with this code (spec §15.1).

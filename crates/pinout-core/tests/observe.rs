@@ -769,12 +769,40 @@ fn a_watch_is_ignored_outside_running_and_for_unknown_indices() {
     assert_eq!(h.exit_code(), Some(0));
 }
 
-/// verifies: H-6; spec: §13.4
+/// verifies: H-6a; spec: §13.4
+///
+/// When the settle time is over the path is looked at once more. A change
+/// found then starts the wait again, and an answer that comes after a
+/// newer change does nothing.
 #[test]
-fn a_change_the_runtime_has_already_settled_acts_at_once() {
+fn a_change_since_the_last_poll_puts_the_watch_off() {
     let mut h = running(&watched("restart a"));
-    h.event(Event::WatchFired(0));
+    let mut looks = 0;
+    h.respond_with(move |e| {
+        let Effect::CheckWatch { watch, epoch } = e else {
+            return None;
+        };
+        looks += 1;
+        let (watch, epoch) = (*watch, *epoch);
+        Some(match looks {
+            1 => vec![(S / 10, Event::WatchChanged(watch))],
+            // Changed again while the answer was on its way.
+            2 => vec![
+                (S / 10, Event::WatchChanged(watch)),
+                (S / 5, Event::WatchQuiet { watch, epoch }),
+            ],
+            _ => vec![(S / 10, Event::WatchQuiet { watch, epoch })],
+        })
+    });
+    h.event(Event::WatchChanged(0));
+    // Looks at 5 s, 10.1 s and 15.2 s; the action after the third.
+    h.advance(15 * S);
+    assert!(!h.logged("command from watch:deploy"));
+    h.advance(S);
     assert!(h.logged("command from watch:deploy: restart a"));
+    assert_eq!(h.count(|e| matches!(e, Effect::CheckWatch { .. })), 3);
+    h.advance(30 * S);
+    assert_eq!(h.count(|e| matches!(e, Effect::Stop { .. })), 2);
 }
 
 // ------------------------------------------------------- loglevel, snapshot

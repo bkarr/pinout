@@ -607,6 +607,10 @@ impl Harness {
         }
         let r = self.respond.clone();
         match e {
+            Effect::CheckWatch { watch, epoch } => {
+                let (watch, epoch) = (*watch, *epoch);
+                self.schedule(Duration::ZERO, Event::WatchQuiet { watch, epoch });
+            }
             Effect::RunHooks { point, .. } => {
                 if let Some((d, required_failed)) = r.hooks {
                     self.schedule(

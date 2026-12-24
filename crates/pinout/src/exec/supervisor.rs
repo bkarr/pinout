@@ -12,7 +12,9 @@ use std::time::Duration;
 
 use pinout_core::board::access::GroupAccess;
 use pinout_core::control::{Reply, ReplyTo};
-use pinout_core::event::{AppDisplay, Event, Gen, LogRecord, Notification, SlotId, SlotLabel};
+use pinout_core::event::{
+    AppDisplay, Epoch, Event, Gen, LogRecord, Notification, SlotId, SlotLabel,
+};
 use pinout_core::host::Host;
 use pinout_core::model::LogLevel;
 use pinout_core::plan::{LaunchPlan, WatchPlan};
@@ -49,8 +51,9 @@ pub struct Executor {
     secrets: SecretSet,
     /// What `pinout run` was given: a reload reads it again (C-7).
     source: ConfigSource,
-    /// The task that polls the watched paths.
-    watcher: Option<AbortHandle>,
+    /// The task that polls the watched paths, and what asks it to look
+    /// at one now.
+    watcher: Option<(AbortHandle, mpsc::UnboundedSender<(u32, Epoch)>)>,
     /// The service manager, if there is one to tell (H-8).
     systemd: Option<Systemd>,
     /// A state the service manager has not been told yet.
@@ -480,16 +483,23 @@ impl Executor {
                 });
             }
             Effect::StartWatches(watches) => {
-                if let Some(old) = self.watcher.take() {
+                if let Some((old, _)) = self.watcher.take() {
                     old.abort();
                 }
                 if !watches.is_empty() {
-                    let task = spawn("watches", ctx, watch_paths(Arc::clone(ctx), watches));
-                    self.watcher = Some(task.abort_handle());
+                    let (check, checks) = mpsc::unbounded_channel();
+                    let polls = watch_paths(Arc::clone(ctx), watches, checks);
+                    let task = spawn("watches", ctx, polls);
+                    self.watcher = Some((task.abort_handle(), check));
+                }
+            }
+            Effect::CheckWatch { watch, epoch } => {
+                if let Some((_, check)) = &self.watcher {
+                    let _ = check.send((watch, epoch));
                 }
             }
             Effect::StopWatches => {
-                if let Some(old) = self.watcher.take() {
+                if let Some((old, _)) = self.watcher.take() {
                     old.abort();
                 }
             }
@@ -540,8 +550,14 @@ fn look(path: &std::path::Path) -> Seen {
 
 /// [`Effect::StartWatches`]: polls every path at its interval and sends
 /// [`Event::WatchChanged`] for each poll that differs from the one
-/// before (H-6). Settling is the core's business.
-async fn watch_paths(ctx: Arc<Ctx>, watches: Arc<[WatchPlan]>) {
+/// before (H-6). Settling is the core's business; when it asks
+/// ([`Effect::CheckWatch`]), a path is looked at without waiting for its
+/// next poll.
+async fn watch_paths(
+    ctx: Arc<Ctx>,
+    watches: Arc<[WatchPlan]>,
+    mut checks: mpsc::UnboundedReceiver<(u32, Epoch)>,
+) {
     let mut state: Vec<(u32, PathBuf, Duration, tokio::time::Instant, Seen)> = Vec::new();
     let now = tokio::time::Instant::now();
     for (i, w) in watches.iter().enumerate() {
@@ -561,7 +577,23 @@ async fn watch_paths(ctx: Arc<Ctx>, watches: Arc<[WatchPlan]>) {
         let Some(next) = state.iter().map(|s| s.3).min() else {
             return;
         };
-        tokio::time::sleep_until(next).await;
+        let check = tokio::select! {
+            () = tokio::time::sleep_until(next) => None,
+            Some(check) = checks.recv() => Some(check),
+        };
+        if let Some((watch, epoch)) = check {
+            if let Some((_, path, _, _, seen)) = state.iter_mut().find(|s| s.0 == watch) {
+                let current = look(path);
+                let event = if current == *seen {
+                    Event::WatchQuiet { watch, epoch }
+                } else {
+                    *seen = current;
+                    Event::WatchChanged(watch)
+                };
+                ctx.send(event).await;
+            }
+            continue;
+        }
         let now = tokio::time::Instant::now();
         for (index, path, poll, due, seen) in &mut state {
             if *due > now {

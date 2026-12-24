@@ -2587,7 +2587,8 @@ poll   = "2s"
 
 Every `poll`, pinout records `(inode, mtime, size, symlink target)` for the
 path. A change arms the watch. If no further change arrives within `settle`,
-the action is injected as a control command with source `watch:<name>`
+and one more look at the path at that moment finds none either (the last
+poll may have been a while ago), the action is injected as a control command with source `watch:<name>`
 (H-6a). The runtime only polls and reports each difference; the settle time
 is kept by the core, so it is tested on the virtual clock. Polling rather than inotify is deliberate: it works for symlink
 swaps and network filesystems alike.

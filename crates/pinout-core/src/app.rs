@@ -877,7 +877,7 @@ impl Core {
             Event::OnStopDone(r) => self.on_stop_done(r, cx),
             Event::Timer(key, epoch) => self.on_timer(key, epoch, cx),
             Event::JobFinished { job, outcome } => self.on_job_finished(job, &outcome, cx),
-            Event::WatchFired(i) => self.on_watch(i, cx),
+            Event::WatchQuiet { watch, epoch } => self.on_watch_quiet(watch, epoch, cx),
             Event::TaskPanicked(name) => {
                 self.request_shutdown(2, format!("internal error: task `{name}` panicked"), cx);
             }
@@ -2467,15 +2467,10 @@ impl Core {
             | TimerKey::ManagedPong(_) => self.on_managed_timer(key, epoch, cx),
             TimerKey::TapStop(id) => self.on_tap_stop_timer(id, epoch, cx),
             TimerKey::WatchSettle(i) => {
-                let armed = usize::try_from(i)
-                    .ok()
-                    .and_then(|u| self.watch_rt.get_mut(u))
-                    .filter(|w| w.epoch == epoch.0);
-                if let Some(w) = armed {
-                    w.epoch = 0;
-                    if self.state == AppState::Running {
-                        self.on_watch(i, cx);
-                    }
+                // The last poll may have been a while ago: a change made
+                // since must not be acted on before it has settled too.
+                if self.armed_watch(i, epoch).is_some() {
+                    cx.fx.push(Effect::CheckWatch { watch: i, epoch });
                 }
             }
         }
@@ -2568,8 +2563,8 @@ impl Core {
     }
 
     /// A raw change: (re)arm the watch. Its action runs when no further
-    /// change has come for the settle time (H-6a), so a deploy that
-    /// writes several files triggers one action.
+    /// change has come for the settle time (H-6a), nor is found then, so
+    /// a deploy that writes several files triggers one action.
     fn on_watch_changed(&mut self, i: u32, cx: &mut Cx<'_>) {
         if self.state != AppState::Running {
             return;
@@ -2592,6 +2587,25 @@ impl Core {
                 epoch: Epoch(epoch),
                 at: cx.now.plus(settle),
             });
+        }
+    }
+
+    /// The watch, if `epoch` is that of its latest change. An epoch is
+    /// never 0, which stands for a watch that is not armed.
+    fn armed_watch(&mut self, i: u32, epoch: Epoch) -> Option<&mut WatchRt> {
+        usize::try_from(i)
+            .ok()
+            .and_then(|u| self.watch_rt.get_mut(u))
+            .filter(|w| w.epoch == epoch.0)
+    }
+
+    fn on_watch_quiet(&mut self, i: u32, epoch: Epoch, cx: &mut Cx<'_>) {
+        let Some(w) = self.armed_watch(i, epoch) else {
+            return;
+        };
+        w.epoch = 0;
+        if self.state == AppState::Running {
+            self.on_watch(i, cx);
         }
     }
 

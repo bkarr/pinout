@@ -692,7 +692,7 @@ follows from the event.
 | `Timer(TimerKey, Epoch)` | A timer set by `SetTimer` is due. |
 | `JobFinished { job, outcome }` | Answer to `RunJob`. |
 | `WatchChanged(index)` | A poll of a watched path saw a difference. The core does the settling (H-6a). |
-| `WatchFired(index)` | For a runtime that settles by itself: run the watch's action now. |
+| `WatchQuiet { watch, epoch }` | Answer to `CheckWatch`: the path is as the last poll saw it, so the action runs. |
 | `TaskPanicked(name)` | A runtime task panicked (§14.3). Leads to an orderly abort. |
 | `ConfigLoaded { reload, result }` | Answer to `LoadConfig`. |
 | `ObjectsAdded { reload, result }` | Answer to `AddObjects`. |
@@ -730,6 +730,7 @@ follows from the event.
 | `RunJob { job, plan }` | Runs one job now, with its timeout. | `JobFinished` |
 | `StopJobs` | SIGTERM to every running job, SIGKILL after 5 s. | none |
 | `StartWatches(plans)` / `StopWatches` | Polls each path; replaces an earlier list. | `WatchChanged` per differing poll |
+| `CheckWatch { watch, epoch }` | Looks at the path now: the settle time is over. | `WatchChanged` or `WatchQuiet` |
 | `LoadConfig { reload, job }` | Re-reads and validates the config, runs `LoadJob::load`, off the supervisor. | `ConfigLoaded` |
 | `AddObjects { reload, objects }` | Creates and seeds the objects a reload adds; adds them to the manifest. | `ObjectsAdded` |
 | `RemoveObjects(ObjectSet)` | Destroys the objects a reload removed; takes them out of the manifest. | none |
@@ -1602,7 +1603,7 @@ a line that finds it full is dropped and counted.
 | Real `Host` | `host` (`RealHost`) | Files, environment, shell, object probe (§5.6). Relative config and variable-file paths resolve against the directory pinout was started in. |
 | Limits, env (H-3) | `host::limits` | `setrlimit` through `os::sys` (soft limits); `std::env::set_var` is `unsafe` in edition 2024, so `[app.env]` is applied **before** the tokio runtime and any thread start. |
 | Hooks (H-4), jobs (H-5) | `exec::hooks` | Shell commands (§7.4) with their output in the log. `at_start` runs before `CreateObjects`. Job timing is the core's: `TimerKey::Job` and `RunJob`, with a tick that finds the previous run still going skipped (H-5a). |
-| Watches (H-6) | `exec::supervisor` (poller), core (settle) | One task polls every path at its interval, compares `(inode, size, mtime, symlink target)` and sends `WatchChanged`; the core waits for the settle time (`TimerKey::WatchSettle`) and runs the action as a command with `Source::Watch`. |
+| Watches (H-6) | `exec::supervisor` (poller), core (settle) | One task polls every path at its interval, compares `(inode, size, mtime, symlink target)` and sends `WatchChanged`; the core waits for the settle time (`TimerKey::WatchSettle`), has the path looked at once more (`CheckWatch`) and runs the action as a command with `Source::Watch`. |
 | Daemon (H-7) | `host::daemon`, `host::pidfile` | Double fork through `os::sys`, **before** the tokio runtime is built (forking a multi-threaded process is unsafe). §6.2 step 3 is therefore ordered so that validation (single-threaded, no runtime) finishes first. |
 | systemd (H-8) | `host::systemd` | The `sd_notify` protocol spoken directly as datagrams to `NOTIFY_SOCKET`; no `sd-notify` dependency. The watchdog ping is sent from the supervisor loop, so a wedged supervisor stops petting it. |
 | Lock (H-1, P3) | built | `host/lock.rs`: `SingletonLock::acquire` in `run`, before the pid file; released when it is dropped, at every return of `run`. The link-count method of SPECIFICATION §13.7, with an `flock` around breaking a stale lock. The validator checks that `dir` exists (`path::lock_dir`). |

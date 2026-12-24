@@ -5,16 +5,17 @@ here from the first usable version on.
 
 ## Unreleased
 
-## 0.4.1 (2026-12-23)
+## 0.4.1 (2026-12-24)
 
 This version is built on libshr 0.21.1, which fixes faults in queues and
-maps, one of them new in 0.21.0. pinout's own interfaces are those of 0.4.0,
-and programs built for 0.4.0 still work; rebuild them with libshr 0.21.1 to
-have the fixes in them too.
+maps, one of them new in 0.21.0, and a watch no longer acts on a path that
+is still changing. pinout's own interfaces are those of 0.4.0, and programs
+built for 0.4.0 still work; rebuild them with libshr 0.21.1 to have its
+fixes in them too.
 
 - **libshr 0.21.1 is built in.** The memory layout is that of 0.21.0, so
   programs built with 0.21.0 still work with an application's queues and
-  maps, but they get the fixes below only when they are rebuilt.
+  maps, but they get its fixes only when they are rebuilt.
 - **Changed** (in libshr): the queues and maps of an application are created
   readable and writable by their owner only (mode 0600, was 0644). Other
   users could read the files, though not open the objects.
@@ -25,6 +26,10 @@ have the fixes in them too.
   leave a small file `/dev/shm/.shr_new_*`, which can be deleted.
 - **Fixed** (in libshr): when two processes added to an empty queue at the
   same moment, a listener (`shr_q_listen`) might not be told. New in 0.21.0.
+- **Fixed**: a watch (`[watch.<name>]`) could act while its path was still
+  changing: a change made after the last poll and before the end of `settle`
+  was not seen. The path is now looked at once more when `settle` is over,
+  and a change found then has to settle too.
 
 ## 0.4.0 (2026-12-23)
 
