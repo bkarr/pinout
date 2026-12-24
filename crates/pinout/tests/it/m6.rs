@@ -815,6 +815,25 @@ fn it_26_unordered_untap_loses_and_duplicates_nothing() {
     assert_eq!(orig.get("epoch_reorders"), 0, "{orig:#?}");
 }
 
+/// Whether [`killed_when`] works here: it does not where a call cannot be
+/// run one instruction at a time (see testproc's `MAX_STEPS`).
+fn calls_can_be_stepped() -> bool {
+    let name = format!("it_steps_{}", std::process::id());
+    let q = Queue::create(&name, 1, Mode::ReadWrite).unwrap();
+    let out = Command::new(testproc())
+        .args(["--kill-when", "linked", "--traced-add", &name, "x"])
+        .output();
+    q.destroy().unwrap();
+    let out = out.unwrap();
+    let can = out.status.success();
+    assert!(
+        can || (cfg!(target_arch = "aarch64") && out.status.code() == Some(3)),
+        "{}",
+        text(&out.stderr)
+    );
+    can
+}
+
 /// Has a process make one call on `queue` (add `item`, or remove one) and
 /// be killed at the very point of the call where the queue is `state`:
 /// `linked` or `unlinked` (see testproc's `--kill-when`).
@@ -837,6 +856,10 @@ fn killed_when(state: &str, queue: &str, item: Option<&str>) {
 /// the original, and nothing else does.
 #[test]
 fn an_untap_drains_a_tap_queue_a_process_was_killed_in() {
+    if !calls_can_be_stepped() {
+        eprintln!("skipped: a libshr call cannot be single-stepped here");
+        return;
+    }
     // The managed writers write nothing: the test does.
     let app = TAP_APP.replace(
         "--managed --write-seq output --seq-interval 300us",

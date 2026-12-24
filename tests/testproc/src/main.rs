@@ -23,7 +23,8 @@
 //!                                kill it once the queue (empty before an
 //!                                add, of one item before a remove) is
 //!                                `linked` (the item is on the list) or
-//!                                `unlinked` (off the list)
+//!                                `unlinked` (off the list). Exit with 3 if
+//!                                the call cannot be stepped here
 //!           --produce <queue> <n> <prefix>   add <prefix>0 … <prefix>n-1
 //!                                to a libshr queue, waiting while it is full
 //! managed:  --managed            speak the managed protocol on fd $PINOUT_FD:
@@ -117,6 +118,13 @@ struct Opts {
     from_any: bool,
 }
 
+/// More steps than any call takes: one that is not over by then never will
+/// be. An atomic operation made of a load-exclusive and a store-exclusive
+/// is tried again and again, since a step in between makes the store fail.
+/// On aarch64 it depends on the compiler whether a program has these (Rust
+/// 1.101 does) or the single instructions that newer CPUs offer.
+const MAX_STEPS: u32 = 50_000;
+
 /// `--kill-when`: what a process leaves in a queue that is killed at one
 /// point of a call on it.
 fn kill_when(state: &str, o: &Opts) {
@@ -147,7 +155,9 @@ fn kill_when(state: &str, o: &Opts) {
     assert!(stopped(), "the call did not stop to be traced");
     // Or nothing would be killed in the middle of the call.
     assert!(!reached(), "the queue was {state} before the call");
-    while !reached() {
+    let mut steps = 0;
+    while !reached() && steps < MAX_STEPS {
+        steps += 1;
         // SAFETY: the child is stopped and traced by this thread; a step
         // touches no memory of ours.
         let rc = unsafe { libc::ptrace(libc::PTRACE_SINGLESTEP, pid, 0, 0) };
@@ -157,6 +167,10 @@ fn kill_when(state: &str, o: &Opts) {
     // SAFETY: signals our own child, which has not been reaped.
     unsafe { libc::kill(pid, libc::SIGKILL) };
     while stopped() {}
+    if steps == MAX_STEPS {
+        eprintln!("the call cannot be single-stepped: not {state} after {steps} steps");
+        exit(3);
+    }
 }
 
 /// Lets the parent trace this process, and stops until it goes on.

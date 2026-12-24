@@ -329,6 +329,25 @@ fn fired(r: &Value) -> bool {
     msg(r).starts_with("command from watch") && msg(r).ends_with("restart b")
 }
 
+/// Notices when the system clock is set (WSL does so now and then): times
+/// from before and after cannot be compared.
+struct Clock(i64, std::time::Instant);
+
+impl Clock {
+    fn start() -> Self {
+        Self(now_millis(), std::time::Instant::now())
+    }
+
+    fn was_set(&self) -> bool {
+        let passed = i64::try_from(self.1.elapsed().as_millis()).unwrap();
+        let set = (now_millis() - self.0 - passed).abs() > 15;
+        if set {
+            eprintln!("the system clock was set during the test: times not checked");
+        }
+        set
+    }
+}
+
 /// Changes the watched path. Returns the time before and after, as
 /// `ts_millis` has it.
 fn change(run: &Run, n: usize) -> (i64, i64) {
@@ -391,20 +410,20 @@ poll = "2400ms"
     let config = format!("{}{body}", header(""));
     let mut run = Run::start_in(id, dir, &config, &[]);
     run.wait_running();
-    // The two clocks agree, or the times below could not be compared.
-    let logged = ts_millis(&run.wait_running().1);
-    assert!((0..60_000).contains(&(now_millis() - logged)), "{logged}");
     let mark = run.mark();
     // Seen by the poll at 2.4 s, and settled at 4 s; the next poll is at
     // 4.8 s. The second change is at 3.2 s.
+    let clock = Clock::start();
     let mut writes = vec![change(&run, 1)];
     std::thread::sleep(Duration::from_millis(3200));
     writes.push(change(&run, 2));
     let last = writes[1].1;
     run.wait_after(mark, "an action after the last change", |r| {
-        fired(r) && ts_millis(r) > last
+        fired(r) && (ts_millis(r) > last || clock.was_set())
     });
-    settled_actions(&run, mark, &writes, 1600);
+    if !clock.was_set() {
+        settled_actions(&run, mark, &writes, 1600);
+    }
     run.shutdown(0);
 }
 
@@ -448,6 +467,7 @@ poll = "20ms"
     let a = run.pid_of(0, "a", 0);
     let mark = run.mark();
     // A deploy that takes a while: five changes, 60 ms apart.
+    let clock = Clock::start();
     let mut writes = Vec::new();
     for n in 1..=5 {
         writes.push(change(&run, n));
@@ -457,11 +477,13 @@ poll = "20ms"
     run.wait_inst(at, "b", 0, "ready");
     // Nothing more while the path is still.
     std::thread::sleep(Duration::from_millis(700));
-    let acted = settled_actions(&run, mark, &writes, 400);
-    // Once, unless this test was held up in the middle of the deploy for
-    // so long that pinout had to take it for two.
-    if writes.windows(2).all(|w| w[1].1 - w[0].0 < 380) {
-        assert_eq!(acted, 1, "{writes:?}");
+    if !clock.was_set() {
+        let acted = settled_actions(&run, mark, &writes, 400);
+        // Once, unless this test was held up in the middle of the deploy
+        // for so long that pinout had to take it for two.
+        if writes.windows(2).all(|w| w[1].1 - w[0].0 < 380) {
+            assert_eq!(acted, 1, "{writes:?}");
+        }
     }
     assert!(alive(a));
     run.shutdown(0);
