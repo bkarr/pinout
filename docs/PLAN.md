@@ -366,19 +366,21 @@ needs it: affinity and NUMA policy (P-12a), skiplists (SO-6c).
 
 ## 11. What pinout needs from libshr
 
-Checked against libshr **0.21.0** (`libshr.rev`), which provides
+Checked against libshr **0.21.1** (`libshr.rev`), which provides
 everything pinout asked for. In 0.21.0 a process killed in the middle of
 a queue call no longer leaves the queue inconsistent (found by the soak
-runs of taps); its queues have a new memory layout. 0.20.1 had two
+runs of taps); its queues have a new memory layout. 0.21.1 fixes a map
+that reported itself empty after such a kill, and objects that could be
+opened half made; its layout is that of 0.21.0. 0.20.1 had two
 fixes over 0.20.0 that the musl build needed: libshr compiles against musl, whose `limits.h`
 defines `PAGE_SIZE`, and the 16-byte compare-and-swap on x86_64 is
 inlined, where it had been a call into libatomic, which on musl takes a
 lock private to the process.
 
-| Need | Status in libshr 0.21.0 | First needed by |
+| Need | Status in libshr 0.21.1 | First needed by |
 |---|---|---|
 | Queue API, map API with tokens | present | M1, M5b-1 |
-| A version to pin | `VERSION` file and the `v0.21.0` tag | M0-2 |
+| A version to pin | `VERSION` file and the `v0.21.1` tag | M0-2 |
 | Map key scan by prefix | present (`shr_map_scan`) | M5b-4, M5b-5 (`dump`) |
 | Map fail-when-full mode | present | M5b-8 |
 | Queue head item time (`shr_q_head`) | present | used: object metrics report the head item's age |

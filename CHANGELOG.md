@@ -5,6 +5,20 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **libshr 0.21.1 is built in.** The memory layout is that of 0.21.0, so
+  programs built with 0.21.0 still work with an application's queues and
+  maps, but they get the fixes below only when they are rebuilt.
+- **Changed** (in libshr): the queues and maps of an application are created
+  readable and writable by their owner only (mode 0600, was 0644). Other
+  users could read the files, though not open the objects.
+- **Fixed** (in libshr): a process killed in the middle of adding to a map
+  could make the map report itself empty, with its keys still in it.
+- **Fixed** (in libshr): a queue or map could be opened before it was
+  complete. It now gets its name last. A pinout killed at that moment can
+  leave a small file `/dev/shm/.shr_new_*`, which can be deleted.
+- **Fixed** (in libshr): when two processes added to an empty queue at the
+  same moment, a listener (`shr_q_listen`) might not be told. New in 0.21.0.
+
 ## 0.4.0 (2026-12-23)
 
 **Programs that use an application's queues must be rebuilt** with libshr

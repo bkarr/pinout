@@ -126,6 +126,10 @@ impl CleanError {
     }
 }
 
+/// What the name of an object that libshr is still creating starts with.
+/// It ends in a counter, not in the pid of an application.
+const UNFINISHED_PREFIX: &str = ".shr_new_";
+
 /// The names to destroy for an instance, in order, and whether the
 /// fallback rule chose them.
 ///
@@ -133,7 +137,8 @@ impl CleanError {
 /// nothing else. Without one (spec §5.5): pinout's own run-time and group
 /// control queues of the instance, every other name in `/dev/shm` ending
 /// in `_<pid>`, and the control queue last. Another instance's control
-/// queue or manifest is never chosen.
+/// queue or manifest is never chosen, nor an object that some process is
+/// still creating.
 #[must_use]
 pub fn plan_names(
     manifest: Option<&Manifest>,
@@ -159,7 +164,9 @@ pub fn plan_names(
         .iter()
         .filter(|n| {
             own_prefixes.iter().any(|p| n.starts_with(p.as_str()))
-                || (n.ends_with(&suffix) && !n.starts_with(CONTROL_PREFIX))
+                || (n.ends_with(&suffix)
+                    && !n.starts_with(CONTROL_PREFIX)
+                    && !n.starts_with(UNFINISHED_PREFIX))
         })
         .cloned()
         .collect();
@@ -569,6 +576,7 @@ mod tests {
             "pinout_ctl_app_78",
             "pinout_gctl_app_78_tools",
             "pinout_rt_other_77_1",
+            ".shr_new_4321_1766550000_123456789_77",
         ]
         .map(str::to_owned)
         .to_vec();
