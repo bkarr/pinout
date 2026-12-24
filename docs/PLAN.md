@@ -18,7 +18,7 @@ In one line: M0 to M6 are built, with the gaps of §16, and all of M7
 but affinity (P-12a) and skiplists (SO-6c). Every P1 and P2 requirement has a tagged test, and `cargo xtask
 ci` passes in CI on native x86_64 and aarch64 runners, with Rust stable
 and 1.85; a static musl binary is built and the tests pass against musl.
-The latest release is 0.4.0; a tag `v<version>` makes one
+The latest release is 0.4.1; a tag `v<version>` makes one
 (docs/RELEASING.md).
 
 The milestones M1 to M7 are those of SPECIFICATION §17. Each is broken
