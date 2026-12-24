@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::harness::{
-    self, Run, alive, fill, header, is_inst, msg, pinout_bin, shm_names, ts_millis, wait_file,
-    wait_pid_file, wait_until,
+    self, Run, alive, fill, header, is_inst, msg, now_millis, pinout_bin, shm_names, ts_millis,
+    wait_file, wait_pid_file, wait_until,
 };
 
 pub fn text(bytes: &[u8]) -> String {
@@ -332,16 +332,9 @@ fn fired(r: &Value) -> bool {
 /// Changes the watched path. Returns the time before and after, as
 /// `ts_millis` has it.
 fn change(run: &Run, n: usize) -> (i64, i64) {
-    let now = || {
-        let out = Command::new("date")
-            .args(["-u", "+%Y-%m-%dT%H:%M:%S.%3NZ"])
-            .output()
-            .unwrap();
-        ts_millis(&serde_json::json!({ "ts": text(&out.stdout) }))
-    };
-    let before = now();
+    let before = now_millis();
     std::fs::write(run.path("current"), "x".repeat(n + 1)).unwrap();
-    (before, now())
+    (before, now_millis())
 }
 
 /// Checks that no action since `mark` came less than the settle time after
@@ -398,6 +391,9 @@ poll = "2400ms"
     let config = format!("{}{body}", header(""));
     let mut run = Run::start_in(id, dir, &config, &[]);
     run.wait_running();
+    // The two clocks agree, or the times below could not be compared.
+    let logged = ts_millis(&run.wait_running().1);
+    assert!((0..60_000).contains(&(now_millis() - logged)), "{logged}");
     let mark = run.mark();
     // Seen by the poll at 2.4 s, and settled at 4 s; the next poll is at
     // 4.8 s. The second change is at 3.2 s.

@@ -157,6 +157,21 @@ pub fn ts_millis(record: &Value) -> i64 {
     (((day * 24 + h) * 60 + m) * 60 + s) * 1000 + ms
 }
 
+/// The present time, as [`ts_millis`] has it for a record written now.
+pub fn now_millis() -> i64 {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
+    let ms = i64::try_from(since.as_millis()).unwrap();
+    // The day of the month, counted in years that begin on 1 March and
+    // from 0000-03-01, 719468 days before the epoch.
+    let of_era = (ms / DAY + 719_468) % 146_097;
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * month + 2) / 5 + 1;
+    day * DAY + ms % DAY
+}
+
 #[derive(Default)]
 struct Log {
     records: Mutex<Vec<Value>>,
