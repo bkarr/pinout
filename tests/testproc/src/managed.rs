@@ -97,7 +97,9 @@ fn append(path: Option<&String>, line: &str) {
             .append(true)
             .open(path)
         {
-            let _ = writeln!(f, "{line}");
+            // In one write: `writeln!` makes two, and a line of the other
+            // thread could come between the text and its end.
+            let _ = f.write_all(format!("{line}\n").as_bytes());
         }
     }
 }
