@@ -335,7 +335,7 @@ two together (DESIGN §15.3). All three are built, for all three models.
      | Model | Configurations | Fixed traces |
      |---|---|---|
      | lifecycle | `lc_one`, `lc_stages`, `lc_critical`, `lc_never`, `lc_wide` | 120 |
-     | reload | `rl_change`, `rl_two`, `rl_roll`, `rl_cmds`, `rl_full`, `rl_overlay` | 144, plus 5 pinned traces in `crates/pinout-core/tests/conformance/traces/reload/pinned/` |
+     | reload | `rl_change`, `rl_two`, `rl_roll`, `rl_cmds`, `rl_full`, `rl_overlay` | 144, plus 6 pinned traces in `crates/pinout-core/tests/conformance/traces/reload/pinned/` |
      | tap | `tap_small`, `tap_hold`, `tap_nohold`, `tap_restarts`, `tap_3w`, `tap_2w3i` | 144 |
 
      The pinned reload traces reach two situations that random samples
@@ -352,11 +352,11 @@ two together (DESIGN §15.3). All three are built, for all three models.
      the core (`pinout.instance` is never reused) where the model starts
      at 0 again, and shutdown stops the tool group before the stage
      (SPECIFICATION §6.3) where the model stops every slot at once.
-     Until the tool group has exited, a slot of the stage is still ready
-     (the model: stopping) or still in backoff (the model: stopped; its
-     timer no longer fires once the app is stopping). The pinned
-     `rl_overlay-backoff-00` reaches the second case, which a nightly
-     run found.
+     Until the tool group has exited, a slot of the stage is still
+     starting or ready (the model: stopping) or still in backoff (the
+     model: stopped; its timer no longer fires once the app is stopping).
+     The pinned `rl_overlay-starting-00` and `rl_overlay-backoff-00`
+     reach the first and the last case, which nightly runs found.
    - `cargo xtask replay` replays the fixed set. `cargo xtask replay
      --regen` rebuilds it (needs `quint`; `--samples`, `--keep` and
      `--seed` change the defaults). `cargo xtask replay --fresh <n>`
