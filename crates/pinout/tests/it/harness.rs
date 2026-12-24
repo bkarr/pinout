@@ -176,6 +176,8 @@ pub struct Run {
     /// The binary `ctl` runs.
     cli: PathBuf,
     log: Arc<Log>,
+    /// Reads the log until its end.
+    reader: std::thread::JoinHandle<()>,
     exit: Option<i32>,
     /// Set when pinout was killed on purpose: its leftovers are the
     /// test's subject, and the test cleans them itself.
@@ -273,7 +275,7 @@ impl Run {
         let log = Arc::new(Log::default());
         let stderr = child.stderr.take().unwrap();
         let sink = Arc::clone(&log);
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines() {
                 let Ok(line) = line else { break };
                 match serde_json::from_str::<Value>(&line) {
@@ -290,6 +292,7 @@ impl Run {
             dir,
             child: Some(child),
             log,
+            reader,
             exit: None,
             expect_leftovers: false,
         }
@@ -376,6 +379,17 @@ impl Run {
         self.wait_for(text, |r| msg(r).contains(text))
     }
 
+    /// Checks that nothing was started by the `reload` command given since
+    /// `mark`. What was logged before the command, but read only now, does
+    /// not count.
+    pub fn assert_reload_started_nothing(&self, mark: usize) {
+        let (at, _) = self.wait_after(mark, "the reload command", |r| {
+            msg(r).starts_with("command from cli:") && msg(r).ends_with(" reload")
+        });
+        let started = |r: &Value| msg(r) == "started";
+        assert!(!self.records().iter().skip(at).any(started));
+    }
+
     /// Waits for an instance's record with exactly this message, at or
     /// after `mark`.
     pub fn wait_inst(&self, mark: usize, group: &str, index: u64, message: &str) -> (usize, Value) {
@@ -428,16 +442,19 @@ impl Run {
     }
 
     /// Waits for pinout to exit and returns its status (`None`: killed by
-    /// a signal).
+    /// a signal). All it logged can then be found in the records.
     pub fn wait_exit(&mut self) -> Option<i32> {
         let start = Instant::now();
         let child = self.child.as_mut().unwrap();
         loop {
             if let Some(status) = child.try_wait().unwrap() {
                 self.exit = status.code();
-                // The reader thread sees end-of-file once every holder of
-                // the pipe is gone; give the last records a moment.
-                std::thread::sleep(Duration::from_millis(20));
+                // The reader sees end-of-file once every holder of the pipe
+                // is gone, which a process that outlives pinout can delay.
+                let exited = Instant::now();
+                while !self.reader.is_finished() && exited.elapsed() < Duration::from_secs(2) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 return status.code();
             }
             if start.elapsed() >= TIMEOUT {

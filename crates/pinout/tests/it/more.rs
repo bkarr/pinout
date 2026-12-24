@@ -102,7 +102,7 @@ fn reload_by_command_and_by_sighup() {
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert!(said.contains("no_such_variable"), "{said}");
     assert!(alive(a) && alive(b2));
-    assert!(run.records().iter().skip(mark).all(|r| msg(r) != "started"));
+    run.assert_reload_started_nothing(mark);
 
     // SIGHUP is a reload as well.
     let mark = run.mark();

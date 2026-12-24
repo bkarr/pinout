@@ -403,6 +403,7 @@ fn it_22_reload_applies_every_kind_of_difference() {
         run.wait_after(mark, "m's new environment", |r| {
             is_inst(r, "m", i) && msg(r) == "MARK=two"
         });
+        run.wait_inst(mark, "m", i, "ready");
     }
     let records = run.records();
     let exited: Vec<usize> = (0..3)
@@ -436,7 +437,7 @@ fn it_22_reload_applies_every_kind_of_difference() {
     assert_eq!(out.status.code(), Some(5), "{}", text(&out.stdout));
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert!(said.contains("q_keep"), "{said}");
-    assert!(run.records().iter().skip(mark).all(|r| msg(r) != "started"));
+    run.assert_reload_started_nothing(mark);
 
     // A reload during a reload is queued, and applied after it.
     let mark = run.mark();

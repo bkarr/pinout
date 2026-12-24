@@ -869,16 +869,23 @@ fn an_untap_drains_a_tap_queue_a_process_was_killed_in() {
             // A tee killed after it took the item off the list. The item
             // was in its hand, and is lost.
             _ => {
-                let tee: u32 = run
-                    .records()
-                    .iter()
-                    .filter_map(|r| msg(r).split_once("tee started (pid ")?.1.split_once(')'))
-                    .filter_map(|(pid, _)| pid.parse().ok())
-                    .next_back()
+                // This tap's tee, not the one before: the log can be read
+                // later than the reply.
+                let from = format!("): {name} -> ");
+                let (_, started) = run.wait_for("the tee", |r| {
+                    msg(r).contains("tee started (pid ") && msg(r).contains(&from)
+                });
+                let tee: u32 = msg(&started)
+                    .split_once("(pid ")
+                    .and_then(|(_, rest)| rest.split_once(')'))
+                    .and_then(|(pid, _)| pid.parse().ok())
                     .unwrap();
                 kill(tee, "STOP");
-                // The stopped tee is asleep in a timed wait for an item;
-                // it does not run to take this one.
+                wait_until("the tee to be stopped", || {
+                    std::fs::read_to_string(format!("/proc/{tee}/stat"))
+                        .is_ok_and(|s| s.rsplit_once(')').unwrap().1.starts_with(" T"))
+                });
+                // Stopped, it does not run to take this one.
                 put(&name, "junk").unwrap();
                 killed_when("unlinked", &name, None);
                 assert_eq!(t.count(), 0);

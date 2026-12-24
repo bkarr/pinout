@@ -145,6 +145,8 @@ fn kill_when(state: &str, o: &Opts) {
         libc::WIFSTOPPED(status)
     };
     assert!(stopped(), "the call did not stop to be traced");
+    // Or nothing would be killed in the middle of the call.
+    assert!(!reached(), "the queue was {state} before the call");
     while !reached() {
         // SAFETY: the child is stopped and traced by this thread; a step
         // touches no memory of ours.
