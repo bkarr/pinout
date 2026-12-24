@@ -154,6 +154,15 @@ async fn attempt(
             match tokio::time::timeout(timeout, tokio::net::TcpStream::connect(address.as_str()))
                 .await
             {
+                Ok(Ok(stream)) if connected_to_itself(&stream) => {
+                    // Closed with a reset: a socket in TIME_WAIT would keep
+                    // the port from the process that is to listen on it.
+                    let _ = stream.set_zero_linger();
+                    Err((
+                        CheckFailure::Error(format!("{address}: nothing listens")),
+                        String::new(),
+                    ))
+                }
                 Ok(Ok(_)) => Ok(()),
                 Ok(Err(e)) => Err((
                     CheckFailure::Error(format!("{address}: {e}")),
@@ -170,6 +179,14 @@ async fn attempt(
             )),
         },
     }
+}
+
+/// True for a connection whose two ends are the same socket. The kernel
+/// makes one when it happens to pick the port that is connected to as the
+/// source port, which it can if the port is in its ephemeral range and
+/// nothing listens on it.
+fn connected_to_itself(stream: &tokio::net::TcpStream) -> bool {
+    matches!((stream.local_addr(), stream.peer_addr()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// One check: what both plan types have in common.
@@ -722,22 +739,47 @@ mod tests {
     }
 
     /// verifies: P-6d; spec: §7.3
+    ///
+    /// Without a listener, a connection can be made to the very socket it
+    /// comes from. That is not a port that accepts.
+    #[tokio::test]
+    async fn a_connection_to_itself_is_told_from_one_to_a_listener() {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let own = socket.local_addr().unwrap();
+        let itself = socket.connect(own).await.unwrap();
+        assert!(connected_to_itself(&itself));
+        // Closed this way, it leaves the port free, not in TIME_WAIT for a
+        // minute. A process that another test starts just now can have a
+        // copy of the socket until its `exec`.
+        itself.set_zero_linger().unwrap();
+        drop(itself);
+        let listener = tokio::net::TcpSocket::new_v4().unwrap();
+        let start = std::time::Instant::now();
+        while let Err(e) = listener.bind(own) {
+            assert!(start.elapsed() < Duration::from_secs(10), "{e}");
+            tokio::time::sleep(5 * MS).await;
+        }
+        let listener = listener.listen(8).unwrap();
+        let other = tokio::net::TcpStream::connect(own).await.unwrap();
+        assert!(!connected_to_itself(&other));
+        drop(listener);
+    }
+
+    /// verifies: P-6d; spec: §7.3
     #[tokio::test]
     async fn a_tcp_check_waits_for_the_port_to_accept() {
         let (log, mem) = logger();
         let ctx = ShellContext::default();
         let p = testproc(&["--hang"]);
-        // A port that is free now, and listened on a little later.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // A port that is taken from the start, so that no one else can get
+        // it, and listened on a little later.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
         let listener = tokio::spawn(async move {
             tokio::time::sleep(100 * MS).await;
-            let l = tokio::net::TcpListener::bind(("127.0.0.1", port))
-                .await
-                .unwrap();
+            let l = socket.listen(8).unwrap();
             let _ = l.accept().await;
         });
         let plan = builtin(

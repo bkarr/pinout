@@ -30,6 +30,9 @@ fixes in them too.
   changing: a change made after the last poll and before the end of `settle`
   was not seen. The path is now looked at once more when `settle` is over,
   and a change found then has to settle too.
+- **Fixed**: a `tcp` ready check of a local port from 32768 on could, very
+  rarely, pass with nothing listening: the kernel can connect a socket to
+  itself. Such a connection no longer counts.
 
 ## 0.4.0 (2026-12-23)
 

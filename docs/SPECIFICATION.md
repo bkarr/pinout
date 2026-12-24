@@ -1264,7 +1264,8 @@ whatever has happened to the slot since; the core relies on it.
     attempt passes when:
     - `tcp`: a connection to the address succeeds within `timeout`. The
       address is `port` (on 127.0.0.1) or `host:port`, with an IPv6 host
-      in brackets;
+      in brackets. A connection of the socket to itself, which the kernel
+      can make when nothing listens, does not count;
     - `file`: the path exists; a relative path is from the group's
       `working_dir`;
   - with `line`: a line of the instance's stdout or stderr matches the
