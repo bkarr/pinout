@@ -12,6 +12,11 @@ here from the first usable version on.
 - **Changed**: `pinout clean <app_id>` also removes such files where the
   command that made them is gone: those of commands that were killed with
   SIGKILL, and those left by earlier versions.
+- **Fixed**: a `restart` of a group in batches never ended if instances
+  were scaled away before their batch came up, and a later `reload` that
+  changed the group then never ended either. Such instances now count as
+  failed in the reply. A batch no longer brings back an instance that a
+  `reload` is removing.
 
 ## 0.4.2 (2026-12-25)
 

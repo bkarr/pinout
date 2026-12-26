@@ -1393,6 +1393,8 @@ by command don't count against `min_ready`.
   batch begins when every slot of this batch has settled: `ready`, in
   backoff, `failed`, `exited`, or detached. The same holds for when a
   `start` or `restart` of one slot is complete and its reply is sent.
+  A slot that has been removed, or is being removed, when its batch comes
+  up is not restarted. The reply counts it as failed.
 - **Scale up:** create new slots (next indices; counters draw new values,
   NS-3b) and start them concurrently.
 - **Scale down:** stop the highest-indexed slots with their stop sequence,

@@ -624,6 +624,81 @@ fn a_reload_during_a_rolling_restart_waits_for_its_batches() {
     }
 }
 
+/// verifies: C-7g, P-9a, S-9; spec: §9, §7.7
+///
+/// Found by the random events of `core_props` in CI: a slot that is scaled
+/// away before its batch comes up was waited for forever, by the restart
+/// and by every reload after it.
+#[test]
+fn slots_scaled_away_during_a_rolling_restart_hold_up_nothing() {
+    let cfg = |v: &str| {
+        config(
+            &["main: a"],
+            "",
+            &group(
+                "a",
+                4,
+                &format!("args = \"{v}\"\n[process.a.restart_seq]\nbatch = 1"),
+            ),
+        )
+    };
+    let mut h = running(&cfg("v0"));
+    h.respond.stop = Some((
+        S,
+        pinout_core::testing::StopAnswer::Exit(ExitStatus::Code(0)),
+    ));
+    h.respond.ready = Some((4 * S, pinout_core::event::CheckOutcome::Ok));
+    h.command("@reply=r1 restart a");
+    h.advance(S / 2);
+    h.command("scale a 2");
+    h.advance(30 * S);
+    let (ok, message) = h.last_done().expect("the restart is answered");
+    assert!(!ok && message == "restart: 2 done, 2 failed", "{message}");
+    assert_eq!(h.core.slots().len(), 2);
+
+    h.config = cfg("v1").replacen("instances = 4", "instances = 2", 1);
+    h.command("@reply=r2 reload");
+    h.advance(30 * S);
+    let (ok, message) = h.last_done().expect("the reload is answered");
+    assert!(ok, "{message}");
+    for i in 0..2 {
+        h.expect_state("a", i, "ready");
+        assert_eq!(argv(&h, "a", i), ["/bin/a", "v1"]);
+    }
+}
+
+/// verifies: C-7, P-9a, S-9; spec: §9, §7.7
+#[test]
+fn a_rolling_restart_does_not_bring_back_what_a_reload_removes() {
+    let cfg = |n: u32| {
+        config(
+            &["main: a"],
+            "",
+            &group("a", n, "[process.a.restart_seq]\nbatch = 1"),
+        )
+    };
+    let mut h = running(&cfg(3));
+    h.respond.stop = Some((
+        3 * S,
+        pinout_core::testing::StopAnswer::Exit(ExitStatus::Code(0)),
+    ));
+    h.command("@reply=r1 restart a");
+    h.advance(2 * S);
+    // The reload stops slots 1 and 2 at once; the next batch is slot 1,
+    // while it is still stopping.
+    h.config = cfg(1);
+    h.command("@reply=r2 reload");
+    h.advance(60 * S);
+    assert_eq!(h.core.slots().len(), 1);
+    h.expect_state("a", 0, "ready");
+    let done = h
+        .replies()
+        .iter()
+        .filter(|(_, r)| matches!(r, Reply::Done { .. }))
+        .count();
+    assert_eq!(done, 2);
+}
+
 /// verifies: C-7, C-3c; spec: §9
 #[test]
 fn shutdown_abandons_a_reload_and_drops_a_queued_one() {

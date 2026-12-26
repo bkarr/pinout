@@ -674,12 +674,26 @@ impl Core {
             };
             let finished: Vec<SlotId> = std::mem::take(&mut r.current);
             let mut next = Vec::new();
+            let mut gone = 0u32;
             while u32::try_from(next.len()).is_ok_and(|n| n < batch) {
                 let Some(id) = r.rest.pop_front() else { break };
+                // Scaled away since the command came, or on its way out:
+                // there is nothing to restart, and nothing to wait for.
+                if self
+                    .slots
+                    .get(&id)
+                    .is_none_or(|s| s.intent == Intent::Removing)
+                {
+                    gone = gone.saturating_add(1);
+                    continue;
+                }
                 next.push(id);
             }
             r.current.clone_from(&next);
             let over = next.is_empty();
+            if let Some(r) = self.sched.runs.get_mut(&run) {
+                r.failed = r.failed.saturating_add(gone);
+            }
             for id in finished {
                 if let Some(s) = self.slots.get_mut(&id) {
                     s.rolling = false;

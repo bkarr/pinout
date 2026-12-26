@@ -1132,7 +1132,8 @@ with the same names.
   reaches 0, the command's `done` reply is sent.
 - **Group restarts** become a `Rolling` run (§7.7 of the spec) that queues
   one batch's `Op`s at a time, so a `restart server` reply comes when the
-  last batch is done.
+  last batch is done. A slot that is gone or being removed when its batch
+  comes up gets no `Op` (it would never run) and counts as failed.
 - **Shutdown** clears every `pending`, logging each dropped command and
   replying that it was dropped. It cancels starts, and lets stops run
   (C-3c). A `restart` caught in its stop phase has its `After::Launch`
