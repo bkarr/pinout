@@ -8,8 +8,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::harness::{
-    self, Run, alive, fill, header, is_inst, msg, now_millis, pinout_bin, shm_names, ts_millis,
-    wait_file, wait_pid_file, wait_until,
+    self, Clock, Run, alive, fill, header, is_inst, msg, now_millis, pinout_bin, shm_names,
+    ts_millis, wait_file, wait_pid_file, wait_until,
 };
 
 pub fn text(bytes: &[u8]) -> String {
@@ -327,25 +327,6 @@ settle = "20ms"
 /// The record of an action of the watch in these tests.
 fn fired(r: &Value) -> bool {
     msg(r).starts_with("command from watch") && msg(r).ends_with("restart b")
-}
-
-/// Notices when the system clock is set (WSL does so now and then): times
-/// from before and after cannot be compared.
-struct Clock(i64, std::time::Instant);
-
-impl Clock {
-    fn start() -> Self {
-        Self(now_millis(), std::time::Instant::now())
-    }
-
-    fn was_set(&self) -> bool {
-        let passed = i64::try_from(self.1.elapsed().as_millis()).unwrap();
-        let set = (now_millis() - self.0 - passed).abs() > 15;
-        if set {
-            eprintln!("the system clock was set during the test: times not checked");
-        }
-        set
-    }
 }
 
 /// Changes the watched path. Returns the time before and after, as

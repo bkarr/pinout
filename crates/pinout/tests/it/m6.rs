@@ -633,6 +633,7 @@ fn it_24_a_frozen_instance_is_restarted() {
 /// not before; one that never says so fails its start.
 #[test]
 fn it_24_readiness_is_reported_by_the_process() {
+    let clock = crate::harness::Clock::start();
     let mut run = managed(
         "mready",
         "--ready-after 400ms",
@@ -641,7 +642,10 @@ fn it_24_readiness_is_reported_by_the_process() {
     let (_, started) = run.wait_inst(0, "m", 0, "started");
     let (_, ready) = run.wait_inst(0, "m", 0, "ready");
     let waited = crate::harness::ts_millis(&ready) - crate::harness::ts_millis(&started);
-    assert!((380..5000).contains(&waited), "{waited} ms");
+    assert!(
+        (380..5000).contains(&waited) || clock.was_set(),
+        "{waited} ms"
+    );
     wait_mlog(&run, "> ready");
     run.shutdown(0);
 

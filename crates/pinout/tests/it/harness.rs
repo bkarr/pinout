@@ -172,6 +172,25 @@ pub fn now_millis() -> i64 {
     day * DAY + ms % DAY
 }
 
+/// Notices when the system clock is set (WSL does so now and then): times
+/// from before and after cannot be compared.
+pub struct Clock(i64, std::time::Instant);
+
+impl Clock {
+    pub fn start() -> Self {
+        Self(now_millis(), std::time::Instant::now())
+    }
+
+    pub fn was_set(&self) -> bool {
+        let passed = i64::try_from(self.1.elapsed().as_millis()).unwrap();
+        let set = (now_millis() - self.0 - passed).abs() > 15;
+        if set {
+            eprintln!("the system clock was set during the test: times not checked");
+        }
+        set
+    }
+}
+
 #[derive(Default)]
 struct Log {
     records: Mutex<Vec<Value>>,

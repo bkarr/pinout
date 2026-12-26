@@ -43,8 +43,8 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use harness::{
-    Run, alive, free_port, header, http_get, is_inst, kill, msg, pinout_bin, shm_names, ts_millis,
-    wait_file, wait_pid_file, wait_until,
+    Clock, Run, alive, free_port, header, http_get, is_inst, kill, msg, pinout_bin, shm_names,
+    ts_millis, wait_file, wait_pid_file, wait_until,
 };
 use serde_json::Value;
 
@@ -183,6 +183,7 @@ give_up_after = 4
 give_up_window = "1m"
 "#
     );
+    let clock = Clock::start();
     let mut run = Run::start("it02", &body);
     run.wait_running();
     run.wait_msg("giving up after 4 failures");
@@ -209,7 +210,7 @@ give_up_window = "1m"
     for (k, expected) in [(1usize, 200i64), (2, 400), (3, 800)] {
         let waited = ts_millis(starts[k]) - ts_millis(exits[k - 1]);
         assert!(
-            (expected - 5..expected + 300).contains(&waited),
+            (expected - 5..expected + 300).contains(&waited) || clock.was_set(),
             "backoff {k}: waited {waited} ms, expected about {expected} ms"
         );
     }
@@ -381,6 +382,7 @@ stop = [
 [process.a.supervise]
 grace_min = "400ms"
 "#;
+    let clock = Clock::start();
     let mut run = Run::start("it06", body);
     run.wait_running();
     let mark = run.mark();
@@ -396,15 +398,18 @@ grace_min = "400ms"
     assert_eq!(msg(&exit), "exited: signal 9 (SIGKILL)");
     run.wait_inst(mark, "a", 0, "stopped");
     // Each step waited for the exit first (P-8a) …
-    assert!(ts_millis(&r2) - ts_millis(&r1) >= 145);
-    assert!(ts_millis(&r3) - ts_millis(&r2) >= 145);
+    assert!(ts_millis(&r2) - ts_millis(&r1) >= 145 || clock.was_set());
+    assert!(ts_millis(&r3) - ts_millis(&r2) >= 145 || clock.was_set());
     // … and the kill came after max(2 × longest wait, grace_min) (P-10).
     let grace = ts_millis(&r4) - ts_millis(&r3);
-    assert!((395..1500).contains(&grace), "grace was {grace} ms");
+    assert!(
+        (395..1500).contains(&grace) || clock.was_set(),
+        "grace was {grace} ms"
+    );
     let stamp = |name: &str| wait_file(&run.path(name)).trim().parse::<u128>().unwrap();
     // Step 2 ran only if step 1's file was there. A `date` without `%N`
     // (BusyBox) gives whole seconds, so the stamps may be equal.
-    assert!(stamp("step1") <= stamp("step2"));
+    assert!(stamp("step1") <= stamp("step2") || clock.was_set());
     // Stopped by command: not a failure, and it stays stopped (C-2b).
     assert!(run.find(|r| msg(r).contains("degraded")).is_none());
     run.shutdown(0);
@@ -739,6 +744,7 @@ timeout = "150ms"
 interval = "20ms"
 retries = 1000
 "#;
+    let clock = Clock::start();
     let mut run = Run::start("it12a", body);
     // Not launched while the pre-check fails.
     let (first, _) = run.wait_msg("pre-check not passed");
@@ -755,7 +761,10 @@ retries = 1000
     let (t1, r1) = run.wait_for("a ready attempt to time out", timed_out);
     let (_, r2) = run.wait_after(t1 + 1, "another one", timed_out);
     let apart = ts_millis(&r2) - ts_millis(&r1);
-    assert!((150..1500).contains(&apart), "attempts {apart} ms apart");
+    assert!(
+        (150..1500).contains(&apart) || clock.was_set(),
+        "attempts {apart} ms apart"
+    );
     assert!(run.find(|r| msg(r) == "ready").is_none());
     std::fs::write(run.path("ok"), "").unwrap();
     run.wait_inst(0, "a", 0, "ready");
@@ -1192,6 +1201,7 @@ exec = "{testproc}"
 args = "--hang"
 settle = "20ms"
 "#;
+    let clock = Clock::start();
     let mut run = Run::start("it18", body);
     run.wait_running();
     let out = run.ctl(&["stop", "slow", "--no-wait"]);
@@ -1212,7 +1222,10 @@ settle = "20ms"
         worst = worst.max(ts_millis(&acted) - ts_millis(&command));
         run.wait_inst(mark, "fast", 0, "ready");
     }
-    assert!(worst < 50, "a command for `fast` waited {worst} ms");
+    assert!(
+        worst < 50 || clock.was_set(),
+        "a command for `fast` waited {worst} ms"
+    );
     // The slow group is still in its stop sequence.
     assert!(
         run.find(|r| r["group"] == "slow" && msg(r) == "stopped")
