@@ -520,6 +520,14 @@ mod tests {
             .spawn()
             .unwrap();
         let pid = sleeper.id();
+        // For a moment after `spawn` the kernel can still name the
+        // executable of this process as the one of the child.
+        let exe = |pid: &str| std::fs::read_link(r.proc.join(pid).join("exe")).ok();
+        let started = std::time::Instant::now();
+        while exe(&pid.to_string()) == exe("self") {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert!(!owner_alive(&r, "other", pid));
         // Unless the manifest names it by its start in ticks: the name of
         // the executable then does not matter.
