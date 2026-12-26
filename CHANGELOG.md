@@ -15,8 +15,9 @@ here from the first usable version on.
 - **Fixed**: a `restart` of a group in batches never ended if instances
   were scaled away before their batch came up, and a later `reload` that
   changed the group then never ended either. Such instances now count as
-  failed in the reply. A batch no longer brings back an instance that a
-  `reload` is removing.
+  failed in the reply.
+- **Fixed**: `restart` and `stop` no longer keep an instance that a
+  `reload` is removing. It is removed, and the command counts it as failed.
 
 ## 0.4.2 (2026-12-25)
 

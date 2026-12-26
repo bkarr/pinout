@@ -730,6 +730,35 @@ fn a_group_can_be_scaled_down_while_a_reload_restarts_a_batch() {
     h.expect_app(AppDisplay::Running);
 }
 
+/// verifies: C-7, C-3, S-9; spec: §9, §8.6
+#[test]
+fn commands_leave_alone_what_a_reload_is_removing() {
+    let cfg = |n: u32| config(&["main: a"], "", &group("a", n, ""));
+    for (command, message) in [
+        ("restart a", "restart: 1 done, 2 failed"),
+        ("restart a #1", "restart: 0 done, 1 failed"),
+        ("start a #1", "start: 0 done, 1 failed"),
+        ("stop a #1", "stop: 0 done, 1 failed"),
+    ] {
+        let mut h = running(&cfg(3));
+        h.respond.stop = Some((
+            3 * S,
+            pinout_core::testing::StopAnswer::Exit(ExitStatus::Code(0)),
+        ));
+        h.config = cfg(1);
+        h.command("reload");
+        h.advance(S);
+        h.expect_state("a", 1, "stopping");
+        h.command(&format!("@reply=r {command}"));
+        h.advance(60 * S);
+        assert_eq!(h.core.slots().len(), 1, "{command}");
+        h.expect_state("a", 0, "ready");
+        let (ok, told) = h.last_done().expect("an answer");
+        assert!(!ok && told == message, "{command}: {told}");
+        assert!(h.logged("the instance is being removed"), "{command}");
+    }
+}
+
 /// verifies: C-7, C-3c; spec: §9
 #[test]
 fn shutdown_abandons_a_reload_and_drops_a_queued_one() {

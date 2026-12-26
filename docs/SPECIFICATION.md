@@ -1390,9 +1390,11 @@ by command don't count against `min_ready`.
 
 - **Group restart:** slots in index order, in batches of `batch`. Each batch
   is stopped with the restart sequence and restarted concurrently. The next
-  batch begins when every slot of this batch has settled: `ready`, in
-  backoff, `failed`, `exited`, or detached. The same holds for when a
-  `start` or `restart` of one slot is complete and its reply is sent.
+  batch begins when every slot of this batch is `ready`, `failed`,
+  `exited`, stopped or detached. A slot in backoff is waited for, so no
+  more instances are taken down while one keeps failing. A `start` or
+  `restart` of one slot is complete, and its reply is sent, when the slot
+  is `ready`, in backoff, `failed`, `exited` or detached.
   A slot that has been removed, or is being removed, when its batch comes
   up is not restarted. The reply counts it as failed.
 - **Scale up:** create new slots (next indices; counters draw new values,
@@ -1519,6 +1521,9 @@ is the same in both builds.
   `restart` in its stop phase finishes stopping and does **not** relaunch.
 - `stop` on a slot in backoff cancels the timer, so the slot is never
   relaunched by policy after it (C-2b).
+- A slot that is being removed, by `scale` or by a reload, is removed
+  whatever is asked of it meanwhile: a `start`, `stop` or `restart` of it
+  is logged and fails.
 - Results of readiness checks and exit notifications carry the generation
   they belong to. A result for an earlier generation is ignored, so a check
   that passed for a process that has since been replaced can't mark its

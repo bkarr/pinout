@@ -427,6 +427,25 @@ impl Core {
         else {
             return;
         };
+        let removing = self
+            .slots
+            .get(&id)
+            .is_some_and(|s| s.intent == Intent::Removing);
+        if removing && op.verb != Verb::Remove {
+            // As in `spec/reload.qnt`: the slot goes, whatever is asked of
+            // it meanwhile.
+            let label = self.label(id);
+            cx.log(
+                LogLevel::Warning,
+                format!(
+                    "`{}` ignored: the instance is being removed",
+                    op.verb.as_str()
+                ),
+                label,
+            );
+            self.dirty.push(id);
+            return self.op_finished(op, false, cx);
+        }
         if let Some(s) = self.slots.get_mut(&id) {
             s.intent = match op.verb {
                 Verb::Stop => Intent::StoppedByCommand,

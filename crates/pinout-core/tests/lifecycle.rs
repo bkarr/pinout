@@ -1700,6 +1700,29 @@ fn a_group_restarts_in_batches_with_the_restart_sequence() {
     let _ = expect!(h, Effect::Stop { steps, .. } if steps.len() == 2);
 }
 
+/// verifies: P-9a; spec: §7.7
+#[test]
+fn a_batch_waits_for_a_slot_in_backoff() {
+    let cfg = one_group(2, "", "[process.a.restart_seq]\nbatch = 1");
+    let mut h = running(&cfg);
+    let stops = |h: &Harness| h.count(|e| matches!(e, Effect::Stop { .. }));
+    h.respond.launch = Some((
+        Duration::ZERO,
+        LaunchAnswer::Fail(LaunchFailure::Spawn("no".into())),
+    ));
+    h.command("restart a");
+    h.advance(S / 2);
+    h.expect_state("a", 0, "backoff");
+    assert_eq!(stops(&h), 1);
+    h.expect_state("a", 1, "ready");
+    // It comes up at the next try, and only then is the other one stopped.
+    h.respond.launch = Some((Duration::ZERO, LaunchAnswer::Spawn));
+    h.advance(10 * S);
+    assert_eq!(stops(&h), 2);
+    h.expect_state("a", 0, "ready");
+    h.expect_state("a", 1, "ready");
+}
+
 /// verifies: S-5a, P-9a; spec: §7.7
 #[test]
 fn rolling_batches_are_capped_by_min_ready() {
