@@ -980,7 +980,7 @@ night).
 | M3 | Core harness; lifecycle conformance (invariants, replay, mutant parity); exit decision table; integration IT-01 to IT-03, IT-06 to IT-08, IT-10 to IT-16, IT-34 | built; IT-10 checks the bystander only where the kernel lets it choose a pid |
 | M4 | Scheduler properties; control fuzz target; IT-04, IT-09, IT-17 to IT-20, IT-35; performance tests for NF-3 to NF-5; trace matrix with no P1 gaps. **First usable version.** | built; the trace matrix has no P1 gaps (§3.2) |
 | M5 | Reload conformance; reload and board properties; seed, snapshot and HTTP fuzz targets; IT-05, IT-21 to IT-23, IT-27 to IT-33; quotes and board examples end to end | built; reload-diff and seed/snapshot checks are unit tests and fuzz targets rather than properties |
-| M6 | Tap conformance; managed protocol fuzz target; IT-24 to IT-26; soak and chaos; compatibility corpus started; trace matrix with no P2 gaps. **1.0.** | tap conformance built; `managed_line` and `tee_items` fuzz targets built; IT-24 to IT-26 built; soak and chaos built and run for 300 s each (§10.2, §10.3); the corpus started; the trace matrix has no P2 gaps. CI runs on x86_64 and aarch64; 1.0 is not released, the latest release is 0.4.1 |
+| M6 | Tap conformance; managed protocol fuzz target; IT-24 to IT-26; soak and chaos; compatibility corpus started; trace matrix with no P2 gaps. **1.0.** | tap conformance built; `managed_line` and `tee_items` fuzz targets built; IT-24 to IT-26 built; soak and chaos built and run for 300 s each (§10.2, §10.3); the corpus started; the trace matrix has no P2 gaps. CI runs on x86_64 and aarch64; 1.0 is not released, the latest release is 0.4.2 |
 
 ## 16. Defect policy
 
