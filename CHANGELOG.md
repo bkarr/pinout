@@ -5,6 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.4.3 (2026-12-26)
+
+This version fixes faults in restarts and reloads that are in 0.4.2 too:
+one of them could leave a `restart` in batches, and reloads after it,
+waiting without end. pinout's own interfaces are those of 0.4.2, libshr is
+still 0.21.3, and programs built for 0.4.0 or later still work.
+
 - **Fixed**: a command that waits for an answer (`ctl`, `status`,
   `describe`, a tool of `pinout mcp`) and is interrupted, with Ctrl-C for
   example, no longer leaves a file `pinout_reply_*` in `/dev/shm`. It still
