@@ -18,6 +18,7 @@ use shr::{Mode, Queue, RecvBuf};
 use crate::cli::CtlArgs;
 use crate::discover::{self, Instance, Prefer, Roots, Target, TargetError};
 use crate::exit::ExitCode;
+use crate::os::sys;
 
 /// How long `ctl` waits for the outcome of `restart` and `reload`.
 pub const LONG_TIMEOUT: Duration = Duration::from_secs(600);
@@ -253,6 +254,9 @@ pub(crate) fn exchange(
 ) -> Result<ReplyItem, Failure> {
     let me = std::process::id();
     let reply_name = reply_queue_name(&instance.app_id, me, id);
+    // Dropped after the queue: a signal that would end this process lets
+    // it be destroyed first.
+    let signals = sys::HeldTermination::new();
     let created = Queue::create(&reply_name, REPLY_DEPTH, Mode::Read).map_err(|e| {
         Failure::new(
             ExitCode::Runtime,
@@ -281,6 +285,9 @@ pub(crate) fn exchange(
                 return Ok(r);
             }
             continue;
+        }
+        if signals.requested() {
+            return Err(Failure::new(ExitCode::Runtime, "interrupted"));
         }
         if deadline.is_some_and(|d| Instant::now() >= d) {
             return Err(Failure::new(

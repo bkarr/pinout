@@ -1449,6 +1449,10 @@ text form of the document in `message`. The requester
 creates and destroys the reply queue. The CLI uses
 `pinout_reply_<app_id>_<cli pid>_<seq>` with depth 16. A reply write that
 fails (missing or full queue) is logged and dropped, never retried.
+SIGINT, SIGTERM or SIGHUP while the CLI (or `pinout mcp`) waits for an
+answer ends it only after it has destroyed the queue, within 250 ms, and
+still by that signal. The queue of a command that was killed is left for
+`clean` (§15.3).
 
 ### 8.4 Instance selectors (C-1b)
 
@@ -2822,7 +2826,10 @@ name that is taken between validation and creation gives 3 through SO-4a
 3. Destroy every object in the manifest that's owned, non-persistent
    exported, or run-time (§5.5); then the control queues; then the manifest.
    Without a manifest, use the fallback of §5.5.
-4. Exit 0, or 2 if a process survived SIGKILL or an object could not be
+4. Destroy the reply queues (§8.3) of commands to the application `<app_id>`
+   whose process no longer exists. This is also done when step 1 finds no
+   instance for a bare `<app_id>`.
+5. Exit 0, or 2 if a process survived SIGKILL or an object could not be
    removed.
 
 Every step tolerates the thing already being gone. A singleton lock the

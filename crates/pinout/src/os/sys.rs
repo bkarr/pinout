@@ -5,6 +5,7 @@ use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering::SeqCst};
 use std::time::Duration;
 
 use pinout_core::vars::eval::Limit;
@@ -309,6 +310,81 @@ pub fn watch_termination() -> &'static std::sync::atomic::AtomicBool {
         unsafe { libc::signal(signal, handler) };
     }
     &TERMINATED
+}
+
+/// How many [`HeldTermination`]s there are.
+static HOLDS: AtomicUsize = AtomicUsize::new(0);
+/// The signal that came while there were any, or 0.
+static HELD: AtomicI32 = AtomicI32::new(0);
+
+/// Holds back the signals that end a command (SIGINT, SIGTERM, SIGHUP)
+/// while it has something to remove first. When the last one is dropped,
+/// a signal that came meanwhile ends the process, exactly as it would
+/// have: its parent sees a process ended by that signal. While there is
+/// none, the signals act at once. A signal that was ignored when the
+/// process started (`nohup`) stays ignored.
+#[derive(Debug)]
+pub struct HeldTermination(());
+
+impl HeldTermination {
+    /// Starts to hold the signals back.
+    #[must_use]
+    pub fn new() -> Self {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        HOLDS.fetch_add(1, SeqCst);
+        INSTALL.call_once(|| {
+            let handler = hold_termination as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                // SAFETY: the handler only calls async-signal-safe
+                // functions and uses atomics; installing it touches no
+                // memory of this process.
+                unsafe {
+                    if libc::signal(signal, handler) == libc::SIG_IGN {
+                        libc::signal(signal, libc::SIG_IGN);
+                    }
+                }
+            }
+        });
+        Self(())
+    }
+
+    /// True once such a signal has come: finish soon.
+    #[must_use]
+    pub fn requested(&self) -> bool {
+        HELD.load(SeqCst) != 0
+    }
+}
+
+impl Drop for HeldTermination {
+    fn drop(&mut self) {
+        // The count goes down before the signal is looked at, and the
+        // handler does it the other way round, so that one of the two
+        // sees what the other did.
+        if HOLDS.fetch_sub(1, SeqCst) == 1 {
+            let signal = HELD.load(SeqCst);
+            if signal != 0 {
+                end_by(signal);
+            }
+        }
+    }
+}
+
+extern "C" fn hold_termination(signal: libc::c_int) {
+    HELD.store(signal, SeqCst);
+    if HOLDS.load(SeqCst) == 0 {
+        end_by(signal);
+    }
+}
+
+/// Ends this process by `signal`. Called from a handler, it does so as
+/// the handler returns.
+fn end_by(signal: libc::c_int) {
+    // SAFETY: both calls are async-signal-safe and touch no memory of
+    // this process.
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
 }
 
 /// The number of threads of this process, from `/proc/self/status`.

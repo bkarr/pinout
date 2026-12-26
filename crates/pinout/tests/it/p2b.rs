@@ -431,6 +431,38 @@ impl Mcp {
     }
 }
 
+/// verifies: I-8; spec: §8.3, §11.7
+///
+/// A session that is told to end does so at once between calls, and
+/// removes its reply queue first when it is in the middle of one.
+#[test]
+fn an_mcp_session_that_is_ended_leaves_no_reply_queue() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let mut run = Run::start_with("mcpend", &format!("{}{KEEP}", header("")), &[]);
+    run.wait_running();
+    for in_a_call in [false, true] {
+        let mut m = Mcp::start(&run, None);
+        // One call, so that the signals have been held back before.
+        assert!(!m.call("status", serde_json::json!({})).0);
+        let mut queue = None;
+        if in_a_call {
+            run.signal("STOP");
+            m.send(
+                &serde_json::json!({"jsonrpc": "2.0", "id": 99, "method": "tools/call",
+                "params": {"name": "status", "arguments": {}}}),
+            );
+            queue = Some(crate::more::reply_queue(&run, m.child.id()));
+        }
+        crate::harness::kill(m.child.id(), "TERM");
+        assert_eq!(m.child.wait().unwrap().signal(), Some(15), "{in_a_call}");
+        if let Some(q) = queue {
+            assert!(crate::harness::shm_names(&q).is_empty(), "left {q}");
+        }
+    }
+    run.signal("CONT");
+    run.shutdown(0);
+}
+
 /// verifies: BB-9, I-8, BB-3a; spec: §11.7
 ///
 /// `pinout mcp` serves the map tools over stdio. Outside the

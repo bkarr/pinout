@@ -497,7 +497,13 @@ impl Run {
         let names = shm_names("")
             .into_iter()
             .filter(|n| {
-                n.contains(&own)
+                // The reply queue of a command that has ended.
+                let reply = n
+                    .strip_prefix(&format!("pinout_reply_{}_", self.id))
+                    .and_then(|rest| rest.split_once('_')?.0.parse().ok())
+                    .is_some_and(|pid: u32| !alive(pid));
+                reply
+                    || n.contains(&own)
                     || n.ends_with(&pid_end)
                     || (n.contains(&self.id) && !n.starts_with("pinout_"))
             })

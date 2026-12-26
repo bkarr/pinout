@@ -160,6 +160,48 @@ fn list_and_clean_after_pinout_was_killed() {
     }
 }
 
+/// verifies: CLI-1d; spec: §8.3, §15.3
+///
+/// The reply queues of commands that were killed are removed, with or
+/// without an instance to clean; those of a running command, and of
+/// another application, are not.
+#[test]
+fn clean_removes_the_reply_queues_of_killed_commands() {
+    let app = format!("it{}-reply", std::process::id());
+    let reply = |app: &str, pid: u32, seq: u32| {
+        let guard = ShmGuard::for_name(format!("pinout_reply_{app}_{pid}_{seq}"));
+        drop(Queue::create(guard.name(), 16, Mode::Read).unwrap());
+        guard
+    };
+    let dead = dead_pid();
+    let running = reply(&app, std::process::id(), 1);
+    let other = reply(&format!("{app}_x"), dead, 1);
+    let left = [reply(&app, dead, 1), reply(&app, dead, 2)];
+
+    let out = pinout(&["clean", &app]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    let said = text(&out.stdout);
+    for q in &left {
+        assert!(!q.exists());
+        assert!(
+            said.contains(&format!("{app}: removed {}", q.name())),
+            "{said}"
+        );
+    }
+    assert!(running.exists() && other.exists(), "{said}");
+    let said = text(&pinout(&["clean", &app]).stdout);
+    assert!(said.contains("nothing to clean"), "{said}");
+
+    // Beside a dead instance.
+    let ctl = ShmGuard::for_name(format!("pinout_ctl_{app}_{dead}"));
+    drop(Queue::create(ctl.name(), 8, Mode::ReadWrite).unwrap());
+    let left = reply(&app, dead, 3);
+    let out = pinout(&["clean", &format!("{app}:{dead}")]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(!ctl.exists() && !left.exists());
+    assert!(running.exists() && other.exists());
+}
+
 /// verifies: CLI-1d, NF-7a; spec: §5.5
 #[test]
 fn clean_without_a_manifest_says_it_used_the_fallback() {

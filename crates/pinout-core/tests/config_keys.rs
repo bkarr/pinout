@@ -560,6 +560,7 @@ fn units() {
 fn naming() {
     use pinout_core::objects::{
         control_queue_name, group_control_queue_name, reply_queue_name, runtime_object_name,
+        split_reply_queue_name,
     };
     assert_eq!(
         control_queue_name("demo_eu1", 4242),
@@ -571,6 +572,20 @@ fn naming() {
     );
     assert_eq!(runtime_object_name("demo", 7, 3), "pinout_rt_demo_7_3");
     assert_eq!(reply_queue_name("demo", 99, 1), "pinout_reply_demo_99_1");
+    assert_eq!(
+        split_reply_queue_name(&reply_queue_name("demo_eu_1", 99, 12)),
+        Some(("demo_eu_1", 99))
+    );
+    for bad in [
+        "pinout_reply_",
+        "pinout_reply_99_1",
+        "pinout_reply__99_1",
+        "pinout_reply_demo_x_1",
+        "pinout_reply_demo_99_",
+        "pinout_ctl_demo_99_1",
+    ] {
+        assert_eq!(split_reply_queue_name(bad), None, "{bad}");
+    }
     // An id may contain `_`: the pid is matched at the end.
     assert_eq!(
         split_control_queue_name("pinout_ctl_demo_eu_1_4242"),

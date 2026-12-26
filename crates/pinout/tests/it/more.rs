@@ -880,3 +880,60 @@ settle = "20ms"
     run.wait_inst(mark, "a", 0, "ready");
     run.shutdown(0);
 }
+
+/// The reply queue of the command `pid`, once it is there.
+pub fn reply_queue(run: &Run, pid: u32) -> String {
+    let name = format!("pinout_reply_{}_{pid}_", run.id);
+    wait_until("the reply queue", || !shm_names(&name).is_empty());
+    shm_names(&name).remove(0)
+}
+
+/// verifies: CLI-1b, CLI-1d; spec: §8.3, §14.4, §15.3
+///
+/// A command that is interrupted while it waits for its answer removes
+/// its reply queue, and still ends by the signal. An ignored signal stays
+/// ignored. What a killed command leaves, `clean` removes.
+#[test]
+fn an_interrupted_command_removes_its_reply_queue() {
+    use std::os::unix::process::ExitStatusExt as _;
+    let mut run = Run::start_with("reply", &two("", ""), &[]);
+    run.wait_running();
+    // Nothing is answered meanwhile.
+    run.signal("STOP");
+    let target = run.target();
+    let ctl = |before: &str| {
+        Command::new("/bin/sh")
+            .args(["-c", &format!("{before} exec \"$0\" ctl \"$1\" restart a")])
+            .arg(pinout_bin())
+            .arg(&target)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    for (name, number) in [("INT", 2), ("TERM", 15), ("HUP", 1)] {
+        let mut child = ctl("");
+        let queue = reply_queue(&run, child.id());
+        harness::kill(child.id(), name);
+        assert_eq!(child.wait().unwrap().signal(), Some(number), "{name}");
+        assert!(shm_names(&queue).is_empty(), "SIG{name} left {queue}");
+    }
+    let mut child = ctl("trap '' HUP;");
+    let queue = reply_queue(&run, child.id());
+    harness::kill(child.id(), "HUP");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(child.try_wait().unwrap().is_none(), "SIGHUP was ignored");
+    harness::kill(child.id(), "KILL");
+    child.wait().unwrap();
+    assert_eq!(shm_names(&queue), [queue.clone()]);
+
+    run.signal("CONT");
+    run.shutdown(0);
+    let out = Command::new(pinout_bin())
+        .args(["clean", &run.id])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+    assert!(text(&out.stdout).contains(&format!("removed {queue}")));
+    assert!(shm_names(&queue).is_empty());
+}

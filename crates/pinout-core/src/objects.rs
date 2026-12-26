@@ -165,6 +165,20 @@ pub fn reply_queue_name(app_id: &str, cli_pid: u32, seq: u64) -> String {
     format!("pinout_reply_{app_id}_{cli_pid}_{seq}")
 }
 
+/// Splits the name of a reply queue into application id and the pid of the
+/// command that made it. The id may contain `_`: both numbers are matched
+/// at the end.
+#[must_use]
+pub fn split_reply_queue_name(name: &str) -> Option<(&str, u32)> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (rest, seq) = name.strip_prefix("pinout_reply_")?.rsplit_once('_')?;
+    let (id, pid) = rest.rsplit_once('_')?;
+    if id.is_empty() || !digits(pid) || !digits(seq) {
+        return None;
+    }
+    Some((id, pid.parse().ok()?))
+}
+
 /// Splits a control queue name into application id and pid. The id may
 /// contain `_`, so the pid is matched at the end.
 #[must_use]

@@ -5,6 +5,14 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **Fixed**: a command that waits for an answer (`ctl`, `status`,
+  `describe`, a tool of `pinout mcp`) and is interrupted, with Ctrl-C for
+  example, no longer leaves a file `pinout_reply_*` in `/dev/shm`. It still
+  ends by the signal.
+- **Changed**: `pinout clean <app_id>` also removes such files where the
+  command that made them is gone: those of commands that were killed with
+  SIGKILL, and those left by earlier versions.
+
 ## 0.4.2 (2026-12-25)
 
 This version is built on libshr 0.21.3, which fixes a fault on aarch64 in

@@ -8,6 +8,8 @@
 //! 3. Destroy the manifest's owned, exported and run-time objects, then
 //!    the control queues, then the manifest. Without a manifest, fall back
 //!    to the control queue plus every name ending in `_<pid>`.
+//! 4. Destroy the reply queues of commands to the application that were
+//!    killed while they waited for their answer.
 //!
 //! Every step tolerates the thing already being gone, so cleaning twice,
 //! or cleaning after an interrupted clean, is harmless.
@@ -16,7 +18,7 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use pinout_core::objects::{CONTROL_PREFIX, control_queue_name};
+use pinout_core::objects::{CONTROL_PREFIX, control_queue_name, split_reply_queue_name};
 
 use crate::discover::{self, Instance, Prefer, Roots, Target, TargetError};
 use crate::exit::ExitCode;
@@ -251,6 +253,43 @@ pub(crate) fn remove_name(roots: &Roots, name: &str) -> Result<bool, String> {
     }
 }
 
+/// The names in the shared-memory directory.
+fn shm_names(roots: &Roots) -> Vec<String> {
+    std::fs::read_dir(&roots.shm)
+        .map(|d| {
+            d.filter_map(Result::ok)
+                .filter_map(|e| e.file_name().into_string().ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Destroys the reply queues (spec §8.3) of commands to application
+/// `app_id` that were killed before they could do it: those whose maker no
+/// longer exists. The name says which command made a queue, not which
+/// instance the command was for. While another process has the maker's pid,
+/// the queue is left alone.
+fn remove_replies(roots: &Roots, app_id: &str, report: &mut CleanReport) {
+    let mut names = shm_names(roots);
+    names.retain(|n| {
+        split_reply_queue_name(n)
+            .is_some_and(|(id, pid)| id == app_id && !roots.proc.join(pid.to_string()).exists())
+    });
+    names.sort();
+    remove_names(roots, names, report);
+}
+
+/// Removes `names`, adding to `report`.
+fn remove_names(roots: &Roots, names: Vec<String>, report: &mut CleanReport) {
+    for name in names {
+        match remove_name(roots, &name) {
+            Ok(true) => report.removed.push(name),
+            Ok(false) => {}
+            Err(e) => report.failed.push((name, e)),
+        }
+    }
+}
+
 /// Destroys the objects of an instance and then its manifest (step 3),
 /// adding to `report`.
 pub(crate) fn remove_objects(
@@ -260,21 +299,8 @@ pub(crate) fn remove_objects(
     pid: u32,
     report: &mut CleanReport,
 ) {
-    let shm_names: Vec<String> = std::fs::read_dir(&roots.shm)
-        .map(|d| {
-            d.filter_map(Result::ok)
-                .filter_map(|e| e.file_name().into_string().ok())
-                .collect()
-        })
-        .unwrap_or_default();
-    let (names, fallback) = plan_names(manifest, app_id, pid, &shm_names);
-    for name in names {
-        match remove_name(roots, &name) {
-            Ok(true) => report.removed.push(name),
-            Ok(false) => {}
-            Err(e) => report.failed.push((name, e)),
-        }
-    }
+    let (names, fallback) = plan_names(manifest, app_id, pid, &shm_names(roots));
+    remove_names(roots, names, report);
     // The manifest goes last, and only once everything in it is gone: an
     // interrupted or partly failed clean can then be repeated.
     let file = Manifest::file_name(app_id, pid);
@@ -339,6 +365,7 @@ pub fn clean_instance(
     report.survivors.extend(left.iter().map(PidFd::pid));
 
     remove_objects(roots, manifest.as_ref(), app_id, pid, &mut report);
+    remove_replies(roots, app_id, &mut report);
     Ok(report)
 }
 
@@ -390,8 +417,19 @@ pub fn run(target: &str, force: bool, out: &mut dyn Write, err: &mut dyn Write) 
     };
     match clean(target, &opts) {
         Ok(None) => {
-            let _ = writeln!(out, "no instance of `{target}` found; nothing to clean");
-            ExitCode::Ok
+            // Commands that were killed may still have left something.
+            let mut report = CleanReport::default();
+            remove_replies(&opts.roots, target, &mut report);
+            if report.nothing_done() {
+                let _ = writeln!(out, "no instance of `{target}` found; nothing to clean");
+                return ExitCode::Ok;
+            }
+            let _ = out.write_all(describe_as(target, None, &report).as_bytes());
+            if report.incomplete() {
+                ExitCode::Runtime
+            } else {
+                ExitCode::Ok
+            }
         }
         Ok(Some((inst, report))) => {
             let _ = out.write_all(describe(&inst, &report).as_bytes());
@@ -414,9 +452,13 @@ pub fn run(target: &str, force: bool, out: &mut dyn Write, err: &mut dyn Write) 
 /// The text `pinout clean` prints for a report.
 #[must_use]
 pub fn describe(inst: &Instance, r: &CleanReport) -> String {
+    describe_as(&format!("{}:{}", inst.app_id, inst.pid), Some(inst.pid), r)
+}
+
+/// [`describe`], for the instance or application `id`.
+fn describe_as(id: &str, pid: Option<u32>, r: &CleanReport) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
-    let id = format!("{}:{}", inst.app_id, inst.pid);
     if r.nothing_done() {
         let _ = writeln!(out, "{id}: nothing to clean");
         return out;
@@ -433,11 +475,10 @@ pub fn describe(inst: &Instance, r: &CleanReport) -> String {
     if !r.killed.is_empty() {
         let _ = writeln!(out, "{id}: needed SIGKILL: {}", list(&r.killed));
     }
-    if r.fallback {
+    if let (true, Some(pid)) = (r.fallback, pid) {
         let _ = writeln!(
             out,
-            "{id}: no manifest found; removed the control queue and every name ending in _{}",
-            inst.pid
+            "{id}: no manifest found; removed the control queue and every name ending in _{pid}"
         );
     }
     for name in &r.removed {
