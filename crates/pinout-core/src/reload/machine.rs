@@ -1017,15 +1017,16 @@ impl Core {
 
     /// `effBatch(g)`.
     pub(crate) fn eff_batch(g: &GroupRt) -> u32 {
+        Self::eff_batch_of(g, u32::try_from(g.slots.len()).unwrap_or(u32::MAX))
+    }
+
+    /// `effBatch(g)` for a group with `existing` slots.
+    pub(crate) fn eff_batch_of(g: &GroupRt, existing: u32) -> u32 {
         let min_ready = match g.plan.critical {
             CriticalPlan::MinReady(n) => n,
             _ => 0,
         };
-        effective_batch(
-            g.plan.batch,
-            u32::try_from(g.slots.len()).unwrap_or(u32::MAX),
-            min_ready,
-        )
+        effective_batch(g.plan.batch, existing, min_ready)
     }
 
     fn phase_is(&self, phase: Phase) -> bool {
@@ -1087,7 +1088,11 @@ impl Core {
                 chosen
             }
         };
-        for id in g.slots.clone() {
+        let slots = g.slots.clone();
+        self.ghost
+            .roll_of
+            .insert(gi, u32::try_from(slots.len()).unwrap_or(u32::MAX));
+        for id in slots {
             if let Some(s) = self.slots.get_mut(&id) {
                 s.reload_roll = false;
             }
@@ -1117,6 +1122,7 @@ impl Core {
 
     /// The model's `rollDone`.
     fn roll_done(&mut self) {
+        self.ghost.roll_of.clear();
         for s in self.slots.values_mut() {
             s.reload_roll = false;
         }

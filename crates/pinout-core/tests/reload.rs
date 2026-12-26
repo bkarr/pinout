@@ -699,6 +699,37 @@ fn a_rolling_restart_does_not_bring_back_what_a_reload_removes() {
     assert_eq!(done, 2);
 }
 
+/// verifies: C-7h, P-9a, S-9; spec: §9, §7.7
+///
+/// Found by the random events of `core_props`: the batch was right when it
+/// began, and the check of its size must not object when the group shrinks
+/// meanwhile (the harness runs the checks after every event).
+#[test]
+fn a_group_can_be_scaled_down_while_a_reload_restarts_a_batch() {
+    let cfg = |v: &str| {
+        config(
+            &["main: a"],
+            "",
+            &group(
+                "a",
+                5,
+                &format!(
+                    "args = \"{v}\"\ncritical = {{ min_ready = 1 }}\n[process.a.restart_seq]\nbatch = 2"
+                ),
+            ),
+        )
+    };
+    let mut h = running(&cfg("v0"));
+    h.respond.ready = Some((4 * S, pinout_core::event::CheckOutcome::Ok));
+    h.config = cfg("v1");
+    h.command("@reply=r reload");
+    assert_eq!((h.state("a", 0), h.state("a", 1)), ("starting", "starting"));
+    h.command("scale a 2");
+    h.advance(60 * S);
+    assert!(h.last_done().unwrap().0);
+    h.expect_app(AppDisplay::Running);
+}
+
 /// verifies: C-7, C-3c; spec: §9
 #[test]
 fn shutdown_abandons_a_reload_and_drops_a_queued_one() {

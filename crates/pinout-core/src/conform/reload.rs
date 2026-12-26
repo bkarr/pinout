@@ -21,6 +21,7 @@ use std::collections::BTreeSet;
 
 use super::{Invariant, app_name, pending};
 use crate::app::{Core, GroupRt};
+use crate::model::GroupId;
 use crate::plan::CriticalPlan;
 use crate::slot::{After, SlotState};
 
@@ -245,12 +246,22 @@ pub fn removedGroupsStopping(core: &Core) -> bool {
 }
 
 /// P-9a: no more than one batch of a group is being restarted at a time.
+///
+/// An operator's `scale`, which the model does not have, can delete slots
+/// of the group while a batch restarts. The batch is held to the size it
+/// was allowed when it began, not to what the slots left would allow.
 #[must_use]
 pub fn batchBound(core: &Core) -> bool {
     core.groups
         .iter()
-        .filter(|g| g.installed)
-        .all(|g| core.active_roll(g) <= usize::try_from(Core::eff_batch(g)).unwrap_or(usize::MAX))
+        .zip(0u32..)
+        .filter(|(g, _)| g.installed)
+        .all(|(g, i)| {
+            let now = u32::try_from(g.slots.len()).unwrap_or(u32::MAX);
+            let then = core.ghost.roll_of.get(&GroupId(i)).copied().unwrap_or(0);
+            let bound = Core::eff_batch_of(g, now.max(then));
+            core.active_roll(g) <= usize::try_from(bound).unwrap_or(usize::MAX)
+        })
 }
 
 /// S-5a: without failures or operator commands, a rolling restart keeps

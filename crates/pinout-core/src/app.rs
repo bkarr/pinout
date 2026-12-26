@@ -85,7 +85,7 @@ pub enum Internal {
 
 /// Ghost state: written by the core, read only by the invariants
 /// (`spec/lifecycle.qnt` has the same three flags).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Ghost {
     pub(crate) launch_against_intent: bool,
     pub(crate) launch_while_stopping: bool,
@@ -96,6 +96,9 @@ pub(crate) struct Ghost {
     pub(crate) faults: u64,
     /// `spec/reload.qnt`: operator commands on slots so far.
     pub(crate) cmds: u64,
+    /// How many slots each group had when a reload last began a batch of
+    /// it: what the size of that batch was worked out from.
+    pub(crate) roll_of: BTreeMap<GroupId, u32>,
 }
 
 #[derive(Debug, Clone, Default)]
