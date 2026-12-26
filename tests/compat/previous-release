@@ -2,6 +2,6 @@
 # pinout against (TESTING §14): its tag, then the SHA-256 sum of its
 # archive for each architecture, as in the release's `.sha256` files.
 # Update it after every release (docs/RELEASING.md).
-v0.4.1
-x86_64 0281c88b98508f4d0b217c8386d6dfc9be4775b16263b881d34497207f6330c3
-aarch64 e00ff1157b0dfc623d0cae1b50c60680a8f1f11a35e97127983d07675dc4bdec
+v0.4.2
+x86_64 a79f7b07c5ed56c92171dac22e409937ee765804b4b8dd628220b8d980b4cc6b
+aarch64 aa9ef68641e35de6caf1f4232f26e639801a9714211c836879dd0a47a1556cd4
