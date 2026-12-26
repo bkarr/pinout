@@ -925,7 +925,7 @@ fn an_interrupted_command_removes_its_reply_queue() {
     assert!(child.try_wait().unwrap().is_none(), "SIGHUP was ignored");
     harness::kill(child.id(), "KILL");
     child.wait().unwrap();
-    assert_eq!(shm_names(&queue), [queue.clone()]);
+    assert_eq!(shm_names(&queue), std::slice::from_ref(&queue));
 
     run.signal("CONT");
     run.shutdown(0);
