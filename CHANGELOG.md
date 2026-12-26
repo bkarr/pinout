@@ -5,6 +5,16 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **libshr 0.21.3 is built in, and libatomic is no longer needed.** The
+  memory layout is that of 0.21.0, so programs built with 0.21.0 or later
+  still work with an application's queues and maps.
+- **Fixed** (in libshr): on aarch64, a pinout or a program linked with a
+  libatomic of GCC 12 or earlier (Ubuntu 22.04, Debian 12) could lose
+  updates of a queue or map, or hang. **The published binaries of pinout are
+  not affected**; rebuild your own programs and a pinout built from source.
+- **Changed**: the build refuses a libshr that calls libatomic (before
+  0.21.2, on aarch64), and `LIBATOMIC_DIR` no longer has a meaning.
+
 ## 0.4.1 (2026-12-24)
 
 This version is built on libshr 0.21.1, which fixes faults in queues and

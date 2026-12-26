@@ -43,7 +43,7 @@ podman run --rm --shm-size=1g -v "$PWD":/w:Z -w /w \
   -e CARGO_TARGET_DIR=/w/target/alpine rust:alpine sh -euc '
     apk add --no-cache bash file gcc git linux-headers make musl-dev tar
     cargo xtask libshr
-    LIBSHR_DIR=/w/target/alpine/libshr LIBATOMIC_DIR=/usr/lib cargo xtask dist
+    LIBSHR_DIR=/w/target/alpine/libshr cargo xtask dist
   '
 ls target/alpine/dist/
 ```

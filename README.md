@@ -141,7 +141,7 @@ how releases are made.
 ## Build and try
 
 pinout needs Linux (kernel 5.3 or later), a stable Rust toolchain (1.85 or
-later) and a built libshr 0.21.1. The build looks for libshr in `../libshr`,
+later) and a built libshr 0.21.3. The build looks for libshr in `../libshr`,
 next to this repository, or wherever `LIBSHR_DIR` points; `cargo xtask
 libshr` fetches and builds the pinned revision (`libshr.rev`) under
 `target/libshr` and prints the `LIBSHR_DIR` to use.
@@ -228,10 +228,10 @@ tests, and traces drawn from the models are replayed against it.
 ## Requirements
 
 - Linux on x86_64 or aarch64, kernel 5.3 or later.
-- libshr 0.21.1, linked statically (`pinout --version` prints the
-  version it was built against). A fully static binary can be built
-  against musl on x86_64 (see the `musl` job in
-  `.github/workflows/ci.yml`); none is published yet.
+- libshr 0.21.3, linked statically (`pinout --version` prints the
+  version it was built against). The
+  published binaries are fully static, built against musl
+  ([docs/RELEASING.md](docs/RELEASING.md)).
 - Rust 1.85 or later (stable, 2024 edition) to build.
 
 ## Roadmap

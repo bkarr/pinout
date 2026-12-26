@@ -862,11 +862,12 @@ each, in whatever build it was given.
 pull requests, in a matrix of native `ubuntu-24.04` (x86_64) and
 `ubuntu-24.04-arm` (aarch64) runners with stable Rust and with 1.85, the
 declared minimum, after building libshr at the pinned revision with
-`cargo xtask libshr`. A second job, in an Alpine container (whose gcc
-has a libatomic built for musl), makes the release archive with `cargo
+`cargo xtask libshr`. A second job, in an Alpine container (libshr
+has to be compiled against musl too), makes the release archive with `cargo
 xtask dist` (a static release binary that reports the workspace version,
 the licences of what is compiled into it, the schemas it prints;
-docs/RELEASING.md), and runs `cargo test --workspace`.
+docs/RELEASING.md), and runs `cargo test --workspace`. A third makes that
+archive on aarch64, where it links differently, and runs the tests of `shr`.
 
 `.github/workflows/release.yml` runs on a tag `v<version>`: the whole of
 `ci.yml` on the tagged commit, a check of the tag against the workspace

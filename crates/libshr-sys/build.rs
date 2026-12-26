@@ -38,6 +38,11 @@ const REQUIRED: &[&str] = &[
     "shr_explain",
 ];
 
+/// What a libshr calls that leaves its 16-byte compare-and-swap to
+/// libatomic: before 0.21.2 on aarch64. Some libatomics take a lock for it
+/// that other processes do not see.
+const LIBATOMIC_CALL: &str = "__atomic_compare_exchange_16";
+
 /// Where a system-wide libshr may be installed.
 const SYSTEM_LIB_DIRS: &[&str] = &[
     "/usr/local/lib",
@@ -162,33 +167,33 @@ fn main() {
         }
     }
 
+    if has_symbol(&bytes, LIBATOMIC_CALL) {
+        fail(&format!(
+            "{} (version {}) leaves its 16-byte compare-and-swap to libatomic, which can take a \
+             lock private to the process: queues and maps would lose updates. Use libshr 0.21.2 \
+             or later",
+            found.lib_file.display(),
+            found.version
+        ));
+    }
+
     println!("cargo:rustc-link-search=native={}", found.lib_dir.display());
     if dynamic {
-        // libshr.so records its own dependency on libatomic.
         println!("cargo:rustc-link-lib=dylib=shr");
     } else {
         println!("cargo:rustc-link-lib=static=shr");
-        // What libshr's own makefiles link: 128-bit compare-and-swap may be
-        // a call into libatomic; POSIX semaphores, shm_open and
-        // clock_gettime live in pthread/rt on older C libraries.
-        if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|e| e == "musl") {
-            // A static build (NF-1a): musl has semaphores, shm_open and
-            // clock_gettime in its libc, and a shared library must not
-            // be named. libatomic has to be a static archive built for
-            // musl; `LIBATOMIC_DIR` says where it is, if not next to
-            // libshr.a.
-            println!("cargo:rerun-if-env-changed=LIBATOMIC_DIR");
-            if let Some(dir) = env::var_os("LIBATOMIC_DIR").filter(|d| !d.is_empty()) {
-                println!(
-                    "cargo:rustc-link-search=native={}",
-                    PathBuf::from(dir).display()
-                );
-            }
-            println!("cargo:rustc-link-lib=static=atomic");
-        } else {
-            println!("cargo:rustc-link-lib=dylib=atomic");
+        // POSIX semaphores, shm_open and clock_gettime live in pthread/rt
+        // on older C libraries. In a static build (NF-1a) musl has them in
+        // its libc, and a shared library must not be named.
+        let target = |key: &str, value: &str| env::var(key).is_ok_and(|v| v == value);
+        if !target("CARGO_CFG_TARGET_ENV", "musl") {
             println!("cargo:rustc-link-lib=dylib=rt");
             println!("cargo:rustc-link-lib=dylib=pthread");
+        } else if target("CARGO_CFG_TARGET_ARCH", "aarch64") {
+            // GCC makes the 16-byte compare-and-swap a call to
+            // `__aarch64_cas16_sync` of its libgcc, which Rust links for
+            // glibc but not for musl. There is only a static libgcc.a.
+            println!("cargo:rustc-link-lib=gcc");
         }
     }
 

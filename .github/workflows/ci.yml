@@ -34,8 +34,8 @@ jobs:
       - name: Gate
         run: cargo xtask ci
 
-  # The static binary (NF-1a), built natively on Alpine: its gcc brings a
-  # libatomic.a made for musl, which a glibc distribution does not have.
+  # The static binary (NF-1a), built natively on Alpine: libshr has to
+  # be compiled against musl too.
   musl:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -50,7 +50,6 @@ jobs:
         run: |
           cargo xtask libshr
           echo "LIBSHR_DIR=$PWD/target/libshr" >> "$GITHUB_ENV"
-          echo "LIBATOMIC_DIR=/usr/lib" >> "$GITHUB_ENV"
       # The release archive, as the release workflow makes it: the build
       # is static and reports the workspace version, and the licences of
       # what is compiled in are allowed (docs/RELEASING.md).
@@ -61,3 +60,25 @@ jobs:
           tar -tzf target/dist/pinout-*.tar.gz
       - name: Tests against musl
         run: cargo test --workspace
+
+  # The same archive for ARM, which the release publishes too: it links
+  # differently there. `docker run`, as in release.yml: the actions do not
+  # run in an Alpine container on an ARM runner.
+  musl-arm:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Release archive, and queues and maps against musl
+        run: |
+          docker run --rm --shm-size=1g -v "$PWD":/w -w /w \
+            -e CARGO_TARGET_DIR=/w/target/alpine -e CARGO_TERM_COLOR \
+            rust:alpine sh -euc '
+              apk add --no-cache bash file gcc git linux-headers make musl-dev tar
+              cargo xtask libshr
+              export LIBSHR_DIR=/w/target/alpine/libshr
+              cargo xtask dist
+              cargo test -p libshr-sys -p shr
+            '
+          file target/alpine/release/pinout | grep -q "static-pie linked\|statically linked"
+          target/alpine/release/pinout --version
