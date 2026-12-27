@@ -686,7 +686,8 @@ whole integration suite on one CPU, 100 times on aarch64 (four jobs of
 
 ### 10.1 Example applications
 
-Two applications in `examples/`, which also serve the user guide (NF-9):
+Three applications in `examples/`, of which the first two also serve the
+user guide (NF-9):
 
 - **quotes** (`examples/quotes/app.toml`): three stages, reader, servers
   and writer, with queues, a map registry kept by on-ready and on-stop
@@ -695,10 +696,14 @@ Two applications in `examples/`, which also serve the user guide (NF-9):
   a queue, which is what the taps of the soak run are put on;
 - **board** (`examples/board/`): a blackboard of agent processes, which
   are shell scripts and testprocs rather than real AI agents, with seed,
-  fan-out, finish and snapshot.
+  fan-out, finish and snapshot;
+- **webquote** (`examples/webquote/`): a web service of managed processes
+  in Python on pyshr. The integration tests only check its config, because
+  they cannot count on pyshr. `examples/webquote/test_webquote.py` runs it,
+  by hand.
 
-Each has an end-to-end test in `crates/pinout/tests/it/examples.rs` that
-runs it as shipped. The quotes test drives it with load, looks at status,
+The first two each have an end-to-end test in
+`crates/pinout/tests/it/examples.rs` that runs them as shipped. The quotes test drives it with load, looks at status,
 scales it, restarts the servers one at a time, reloads a changed config,
 shuts it down, and checks that no request was lost. The board test is
 IT-28. Tapping the quotes example is part of the soak and chaos runs

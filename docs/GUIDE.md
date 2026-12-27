@@ -989,6 +989,11 @@ Settings are templates, so write their values as strings
 (`interval = "0.5"`). A changed setting outlives restarts of the slot.
 A reload that changes the group's `settings` replaces it.
 
+A larger example is [`examples/webquote/`](../examples/webquote/README.md),
+a web service of three managed Python programs, which waits for HTTP clients
+and a queue in one epoll loop, and starts as many processes as there are
+CPUs.
+
 ### Tapping a queue
 
 A tap shows you the items flowing through a queue, while the application

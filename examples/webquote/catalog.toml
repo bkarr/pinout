@@ -1,0 +1,12 @@
+# The products, by sku. Prices are in cents, weights in grams.
+# Change one while the application runs:
+#
+#   pinout map webquote catalog put mug '{"cents":1500,"grams":350,"name":"Mug"}'
+format = 1
+
+[entries]
+mug    = { name = "Mug", cents = 1250, grams = 350 }
+kettle = { name = "Kettle", cents = 4900, grams = 1400 }
+teapot = { name = "Teapot", cents = 3200, grams = 900 }
+tea    = { name = "Tea, 250 g", cents = 875, grams = 270 }
+crate  = { name = "Crate of water", cents = 990, grams = 12500 }

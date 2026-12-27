@@ -37,6 +37,8 @@ Other changes:
   log prints. Without the quotes, `restart server #2` restarts the whole
   group, because a shell takes `#2` for a comment. The two-word form still
   works, and `status` now shows `server#2` too.
+- **Added**: `examples/webquote/`, a web service in Python on pyshr, whose
+  processes are managed and follow the number of CPUs.
 - **Changed**: `pinout map ... --json` has `"v": 1` in the documents of
   `get`, `add`, `put` and `update`.
 - **Compatibility from 1.0 on**: REQUIREMENTS §4 now says what is covered,

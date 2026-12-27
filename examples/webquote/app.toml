@@ -1,0 +1,157 @@
+# A web service that quotes prices, in Python, on pyshr. Three programs, all
+# managed processes, pass requests on through queues. Only a token goes
+# through a queue; the request and its answer stay in a map.
+#
+#   client ⇄ web ──► validate_q ──► validator × N ──► valid_q ──► pricer × N
+#             ▲                          │ refused                    │
+#             └───────── response_q ◄────┴────────────────────────────┘
+#
+#   export WEBQUOTE_KEY=$(openssl rand -hex 16)   # signs the requests
+#   pinout run examples/webquote/app.toml here=$PWD/examples/webquote
+#
+# The number of validators and pricers follows the number of CPUs. README.md
+# in this directory has the details, and what to try.
+
+format = 1
+
+[app]
+id    = "webquote${run}"
+title = "price quotes"
+
+[vars]
+run    = ""
+here   = "."
+python = "python3"
+host   = "127.0.0.1"
+port   = 8080
+key    = "${pinout.env.WEBQUOTE_KEY}"
+
+# One process for each CPU: the web process, one validator for eight CPUs,
+# and the rest are pricers, which have by far the most to do. Each can be
+# given on the command line instead: `cores=4`, or `pricers=10`.
+cores      = { shell = "nproc", type = "integer" }
+validators = { expr = "max(1, ${cores} / 8)" }
+pricers    = { expr = "max(1, ${cores} - ${validators} - 1)" }
+quarter    = { expr = "max(1, ${pricers} / 4)" }
+
+# What the web process has open at once. The queues hold twice as many
+# tokens, because those of requests that timed out may still be on them.
+max_open = 1000
+depth    = { expr = "2 * ${max_open}" }
+
+[objects.validate_q]
+max_depth = "${depth}"
+
+[objects.valid_q]
+max_depth = "${depth}"
+
+[objects.response_q]
+max_depth = "${depth}"
+
+# The open requests: token to [state, method, url, headers, body length,
+# body, status, output]. The default for a full map is to evict entries,
+# which would lose requests. With "fail" the client gets a 503.
+[objects.requests]
+kind      = "map"
+max_size  = "128MiB"
+when_full = "fail"
+
+[objects.catalog]
+kind      = "map"
+seed_file = "${here}/catalog.toml"
+
+# Those who take start before those who give, and stop after them, so the
+# web process can still answer what is open while it stops.
+[[stage]]
+name   = "backend"
+groups = ["pricer", "validator"]
+
+[[stage]]
+name   = "front"
+groups = ["web"]
+
+# One instance only: libshr tells one process of arrivals on a queue.
+[process.web]
+instances     = 1
+max_instances = 1
+working_dir   = "${here}"
+exec          = "${python}"
+args          = "web.py ${host} ${port} ${response_q} ${requests}"
+inherit_env   = ["PATH", "LANG", "PYTHONPATH"]     # and so not the key
+managed       = true
+reads         = ["response_q", "requests"]
+writes        = ["validate_q", "requests"]
+stop          = [{ action = "request" }, { action = "terminate", wait = "15s" }, { action = "kill", wait = "5s" }]
+
+[process.web.settings]
+output          = "${validate_q}"
+request_timeout = 10            # seconds, then 504
+max_open        = "${max_open}" # requests, then 503
+max_connections = 900
+max_body        = 65536         # bytes, then 413
+access_log      = false
+
+[process.web.ready]
+notify = true
+
+[process.web.liveness]
+interval = "5s"
+timeout  = "5s"
+
+[process.validator]
+instances   = "${validators}"
+working_dir = "${here}"
+exec        = "${python}"
+args        = "validator.py ${validate_q} ${requests} ${catalog}"
+inherit_env = ["PATH", "LANG", "PYTHONPATH"]
+env         = { WEBQUOTE_KEY = "${key}" }
+managed     = true
+reads       = ["validate_q", "requests", "catalog"]
+writes      = ["valid_q", "response_q", "requests"]
+stop        = [{ action = "request" }, { action = "terminate", wait = "5s" }, { action = "kill", wait = "5s" }]
+
+[process.validator.settings]
+output    = "${valid_q}"
+response  = "${response_q}"
+max_items = 50
+max_qty   = 100
+max_grams = 100000
+max_age   = 60                  # seconds a signature is good for
+
+[process.validator.ready]
+notify = true
+
+[process.validator.liveness]
+interval = "5s"
+timeout  = "5s"
+
+[process.validator.restart_seq]
+batch = 1
+
+[process.pricer]
+instances   = "${pricers}"
+working_dir = "${here}"
+exec        = "${python}"
+args        = "pricer.py ${valid_q} ${requests} ${catalog}"
+inherit_env = ["PATH", "LANG", "PYTHONPATH"]
+managed     = true
+reads       = ["valid_q", "requests", "catalog"]
+writes      = ["response_q", "requests"]
+stop        = [{ action = "request" }, { action = "terminate", wait = "5s" }, { action = "kill", wait = "5s" }]
+
+[process.pricer.settings]
+output        = "${response_q}"
+tax_rate      = "0.07"
+discount_from = 20000           # cents
+discount_rate = "0.05"
+
+[process.pricer.ready]
+notify = true
+
+[process.pricer.liveness]
+interval = "5s"
+timeout  = "5s"
+
+# A quarter at a time, so that the others go on answering.
+[process.pricer.restart_seq]
+batch = "${quarter}"

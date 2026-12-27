@@ -385,3 +385,39 @@ fn quotes_example_end_to_end() {
     assert_eq!(quotes(&run).len(), 450);
     std::thread::sleep(Duration::from_millis(10));
 }
+
+/// verifies: NS-2c, NS-7a; spec: §4
+///
+/// The web quote example, as shipped. It is not run here, because its
+/// programs need pyshr (`examples/webquote/test_webquote.py` runs them),
+/// but its config is checked, and that the number of processes follows
+/// the number of CPUs.
+#[test]
+fn webquote_example_follows_the_number_of_cpus() {
+    let dir = example_dir("webquote");
+    for (cores, validators, pricers) in [
+        (1, 1, 1),
+        (2, 1, 1),
+        (4, 1, 2),
+        (8, 1, 6),
+        (16, 2, 13),
+        (64, 8, 55),
+    ] {
+        let out = Command::new(pinout_bin())
+            .args(["check", "--strict", "--show"])
+            .arg(dir.join("app.toml"))
+            .arg(format!("here={}", dir.display()))
+            .arg(format!("cores={cores}"))
+            .arg("python=/bin/sh")
+            .env("WEBQUOTE_KEY", "not-for-anybody-to-see")
+            .output()
+            .unwrap();
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+        for (group, n) in [("web", 1), ("validator", validators), ("pricer", pricers)] {
+            let has = |i: usize| shown.contains(&format!("{group}#{i}"));
+            assert!(has(n - 1) && !has(n), "{cores} CPUs, {group}: {shown}");
+        }
+        assert!(!shown.contains("not-for-anybody-to-see"), "{shown}");
+    }
+}

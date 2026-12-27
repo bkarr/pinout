@@ -179,8 +179,10 @@ $bin/pinout ctl quotes shutdown             # stop in reverse order, exit 0
 The answers are in `/tmp/quotes/quotes.out`. If pinout itself is killed
 with `kill -9`, `pinout clean quotes` stops what it left running and
 removes its shared objects. `examples/board/` is a blackboard application
-with a seeded map and shell-script agents, and `examples/systemd/` has
-unit files. `pinout --help` and `pinout <command> --help` describe every
+with a seeded map and shell-script agents,
+[`examples/webquote/`](examples/webquote/README.md) is a web service in
+Python whose processes follow the number of CPUs, and `examples/systemd/`
+has unit files. `pinout --help` and `pinout <command> --help` describe every
 command, and `pinout schema` prints the JSON Schema of the config
 (`pinout schema status` and `pinout schema describe`: of the status and
 describe documents).
