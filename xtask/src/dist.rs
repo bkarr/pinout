@@ -304,7 +304,7 @@ pub fn dist(root: &Path) -> Result<(), String> {
             copy(&path, &stage.join("examples/systemd").join(file))?;
         }
     }
-    for kind in ["config", "status", "describe"] {
+    for kind in ["config", "status", "describe", "list"] {
         let schema = output(Command::new(&bin).args(["schema", kind]))?;
         let file = stage.join(format!("schemas/{kind}.schema.json"));
         if let Some(dir) = file.parent() {

@@ -18,7 +18,7 @@ directory of the same name:
 | `LICENSE-MIT`, `LICENSE-APACHE` | pinout's licence, either at your option |
 | `LICENSE-libshr` | libshr's licence (MIT); libshr is linked into the binary |
 | `THIRD-PARTY-LICENSES.md` | every Rust package compiled into the binary, its SPDX licence and its licence files |
-| `schemas/config.schema.json`, `schemas/status.schema.json`, `schemas/describe.schema.json` | what `pinout schema config`, `status` and `describe` print |
+| `schemas/config.schema.json`, and the same for `status`, `describe` and `list` | what `pinout schema config`, `status`, `describe` and `list` print |
 | `examples/systemd/` | the example units (H-8a) |
 
 `cargo xtask dist` makes it, here or in CI. It builds the release binary

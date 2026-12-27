@@ -5,10 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.5.0 (2026-12-27)
+
 The public interfaces have been reviewed before 1.0
 (docs/INTERFACES-1.0.md), and this version makes the changes that would
 break someone afterwards. **Configs, scripts and programs may need these
-changes:**
+changes.** libshr is still 0.21.3, and managed processes and programs built
+for 0.4.0 or later still work.
 
 - **`output` of a group must be `log`, `null`, `inherit` or a path with a
   `/` in it.** Write `"./server.log"` for `"server.log"`. Before, a misspelt
@@ -22,7 +25,8 @@ changes:**
   reports, which pinout's values could overwrite before. The count
   `pinout.managed_dropped` is now the member `messages_dropped`.
 - **Taps**: `phase` in the documents is `starting`, `active` or `ending`,
-  no longer a step of the protocol. The replies to `tap` and `tap-output`
+  no longer a step of the protocol. The `of` of an output tap is
+  `server#3`, and was `server #3`. The replies to `tap` and `tap-output`
   use the names of the status document: `id` for `tap`, `of` for `object`,
   `queue` for `copy`, and `kind`.
 - **`required` in an `on_stop` action** is an error. It never had an
@@ -37,8 +41,10 @@ Other changes:
   log prints. Without the quotes, `restart server #2` restarts the whole
   group, because a shell takes `#2` for a comment. The two-word form still
   works, and `status` now shows `server#2` too.
-- **Added**: `examples/webquote/`, a web service in Python on pyshr, whose
-  processes are managed and follow the number of CPUs.
+- **Added**: `examples/webquote/` in the repository, a web service in Python
+  on pyshr, whose processes are managed and follow the number of CPUs.
+- **Added**: the release archive has the schema of `pinout list --json`,
+  `schemas/list.schema.json`.
 - **Changed**: `pinout map ... --json` has `"v": 1` in the documents of
   `get`, `add`, `put` and `update`.
 - **Compatibility from 1.0 on**: REQUIREMENTS §4 now says what is covered,
