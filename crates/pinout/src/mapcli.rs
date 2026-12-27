@@ -183,7 +183,7 @@ fn write_failure(e: WriteError, err: &mut dyn Write, json: bool, out: &mut dyn W
     if let Some(token) = current {
         // The current token, so that the caller can retry.
         if json {
-            let _ = writeln!(out, "{}", json!({ "token": token.get() }));
+            let _ = writeln!(out, "{}", json!({ "v": 1, "token": token.get() }));
         } else {
             let _ = writeln!(err, "token {token}");
         }
@@ -199,7 +199,11 @@ fn write_failure(e: WriteError, err: &mut dyn Write, json: bool, out: &mut dyn W
 
 fn wrote(key: &str, token: Token, json: bool, out: &mut dyn Write, err: &mut dyn Write) {
     if json {
-        let _ = writeln!(out, "{}", json!({ "key": key, "token": token.get() }));
+        let _ = writeln!(
+            out,
+            "{}",
+            json!({ "v": 1, "key": key, "token": token.get() })
+        );
     } else {
         let _ = writeln!(err, "token {token}");
     }
@@ -219,6 +223,7 @@ fn get(
         .ok_or_else(|| refused(format!("key not found: {key}")))?;
     if json {
         let doc = json!({
+            "v": 1,
             "key": key,
             "value": stored_json(&item.value),
             "token": item.token.get(),

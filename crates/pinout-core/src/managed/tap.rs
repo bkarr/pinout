@@ -100,7 +100,31 @@ impl TapPhase {
             Self::Stopping => "done",
         }
     }
+
+    /// The phase as the status document shows it. The steps of the
+    /// protocol are pinout's own business.
+    #[must_use]
+    pub const fn shown(self) -> &'static str {
+        match self {
+            Self::Creating | Self::Tapping => STARTING,
+            Self::Tapped => ACTIVE,
+            Self::Holding
+            | Self::Draining
+            | Self::Switching
+            | Self::Releasing
+            | Self::DrainingAfter
+            | Self::Stopping => ENDING,
+        }
+    }
 }
+
+const STARTING: &str = "starting";
+const ACTIVE: &str = "active";
+const ENDING: &str = "ending";
+
+/// The values of a tap's `phase` in the status document (spec §12.5), of
+/// a queue tap and an output tap alike.
+pub const SHOWN_PHASES: [&str; 3] = [STARTING, ACTIVE, ENDING];
 
 /// The tap actions of `spec/tap.qnt` that pinout takes by itself, once
 /// every writer has acknowledged. [`Core::handle`] runs them; the
@@ -166,6 +190,16 @@ pub(crate) struct Tap {
     /// The epoch of the timer that bounds the wait for the runtime's
     /// `TapStopped`; 0 while none is armed.
     stop_epoch: u64,
+}
+
+impl Tap {
+    const fn shown_phase(&self) -> &'static str {
+        if self.ending {
+            ENDING
+        } else {
+            self.phase.shown()
+        }
+    }
 }
 
 /// An output tap.
@@ -326,7 +360,7 @@ impl Core {
     fn slot_name(&self, id: SlotId) -> String {
         self.label(id).map_or_else(
             || format!("slot {}", id.0),
-            |l| format!("{} #{}", l.group, l.index),
+            |l| format!("{}#{}", l.group, l.index),
         )
     }
 
@@ -399,7 +433,7 @@ impl Core {
                     .find(|s| self.managed_open(s.id) && !s.managed.caps.hold);
                 if let Some(s) = no_hold {
                     return Err(format!(
-                        "writer {} #{} does not support `hold`; use `tap {object} unordered` if the consumers tolerate reordering",
+                        "writer {}#{} does not support `hold`; use `tap {object} unordered` if the consumers tolerate reordering",
                         g.name, s.index
                     ));
                 }
@@ -715,9 +749,10 @@ impl Core {
                     t.object, t.copy_q
                 );
                 let data = json!({
-                    "tap": id,
-                    "object": t.object,
-                    "copy": t.copy_q,
+                    "id": id,
+                    "kind": "queue",
+                    "of": t.object,
+                    "queue": t.copy_q,
                     "tap_queue": t.tap_q,
                     "unordered": t.unordered,
                 });
@@ -1008,7 +1043,6 @@ impl Core {
     pub(crate) fn tap_output_command(
         &mut self,
         selector: &Selector,
-        text: String,
         to: Option<&ReplyTo>,
         cx: &mut Cx<'_>,
     ) -> Result<(), String> {
@@ -1033,7 +1067,7 @@ impl Core {
             OutTap {
                 queue: queue.physical.clone(),
                 slots: ids,
-                selector: text,
+                selector: selector.to_string(),
                 reply: to.cloned(),
                 started: false,
             },
@@ -1067,7 +1101,12 @@ impl Core {
                         to,
                         reply: Reply::Document {
                             message: format!("output tap {id}: read the lines from {}", t.queue),
-                            data: json!({ "tap": id, "queue": t.queue }),
+                            data: json!({
+                                "id": id,
+                                "kind": "output",
+                                "of": t.selector,
+                                "queue": t.queue,
+                            }),
                         },
                     });
                 }
@@ -1119,7 +1158,7 @@ impl Core {
             id: t.id,
             kind: "queue",
             of: t.object.clone(),
-            phase: t.phase.model_name(),
+            phase: t.shown_phase(),
             queue: t.copy_q.clone(),
             tap_queue: Some(t.tap_q.clone()),
             dropped: Some(t.dropped),
@@ -1132,7 +1171,7 @@ impl Core {
                 id: *id,
                 kind: "output",
                 of: t.selector.clone(),
-                phase: if t.started { "active" } else { "starting" },
+                phase: if t.started { ACTIVE } else { STARTING },
                 queue: t.queue.clone(),
                 tap_queue: None,
                 dropped: None,

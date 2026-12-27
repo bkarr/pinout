@@ -37,7 +37,9 @@ A config is one TOML file. A key that is not listed here is an error.
 - [`[process.<name>.liveness]`](#processnameliveness)
 - [Action: add an item to a queue](#action-add-an-item-to-a-queue)
 - [Action: put an entry in a map](#action-put-an-entry-in-a-map)
-- [Action: remove an entry from a map](#action-remove-an-entry-from-a-map)
+- [Stop action: add an item to a queue](#stop-action-add-an-item-to-a-queue)
+- [Stop action: put an entry in a map](#stop-action-put-an-entry-in-a-map)
+- [Stop action: remove an entry from a map](#stop-action-remove-an-entry-from-a-map)
 - [Step: `action = "shell"`](#step-action--shell)
 - [Step: `action = "queue"`](#step-action--queue)
 - [Step: `action = "signal"`](#step-action--signal)
@@ -434,7 +436,7 @@ A process group: a number of instances of one program.
 | `settle` | dur* | `"1s"` | A group with no ready check is ready once an instance has stayed running this long. (P-6c) |
 | `stdout_level` | `"debug"` \| `"info"` \| `"warning"` \| `"error"` \| `"critical"` | `"info"` | Log level of lines from standard output. (O-2) |
 | `stderr_level` | `"debug"` \| `"info"` \| `"warning"` \| `"error"` \| `"critical"` | `"error"` | Log level of lines from standard error. (O-2a) |
-| `output` | string | `"log"` | Where output goes: `"log"`, `"null"`, `"inherit"`, or a path template. (O-3) |
+| `output` | string | `"log"` | Where output goes: `"log"`, `"null"`, `"inherit"`, or a path template. A path has a `/` in it: `"./web.log"`. (O-3) |
 | `reads` | [string] | `[]` | Objects the group reads. (I-2) |
 | `writes` | [string] | `[]` | Objects the group writes. (I-2) |
 | `tool` | bool | `false` | A tool group: in no stage, started on request. (I-5) |
@@ -445,7 +447,7 @@ A process group: a number of instances of one program.
 | `pre_check` | table: `[process.<name>.pre_check]` | — | A check run before an instance is launched. (P-5) |
 | `ready` | table: `[process.<name>.ready]` | — | How an instance is known to be ready. (P-6, MP-5) |
 | `on_ready` | [Action: add an item to a queue \| Action: put an entry in a map] | `[]` | Actions done when an instance is ready. (P-7, P-7a, P-7d) |
-| `on_stop` | [Action: add an item to a queue \| Action: put an entry in a map \| Action: remove an entry from a map] | `[]` | Actions done when an instance has stopped. (P-7b) |
+| `on_stop` | [Stop action: add an item to a queue \| Stop action: put an entry in a map \| Stop action: remove an entry from a map] | `[]` | Actions done when an instance has stopped. (P-7b) |
 | `restart_seq` | table: `[process.<name>.restart_seq]` | — | How a rolling restart proceeds. (P-9) |
 | `supervise` | table: `[app.supervise]` and `[process.<name>.supervise]` | — | Overrides of `[app.supervise]`. |
 | `liveness` | table: `[process.<name>.liveness]` | — | Managed groups only: liveness probing. (MP-8) |
@@ -579,7 +581,7 @@ timeout = "2s"
 
 ## Action: add an item to a queue
 
-An entry of `on_ready` or `on_stop`.
+An entry of `on_ready`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -594,15 +596,11 @@ kind = "queue"
 [[process.web.on_ready]]
 queue = "${registry}"
 fields = ["up", "${pinout.group}", "${pinout.instance}"]
-
-[[process.web.on_stop]]
-queue = "${registry}"
-fields = ["down", "${pinout.group}", "${pinout.instance}"]
 ```
 
 ## Action: put an entry in a map
 
-An entry of `on_ready` or `on_stop`.
+An entry of `on_ready`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -622,15 +620,52 @@ value = "${pinout.instance_pid}"
 required = true
 ```
 
-## Action: remove an entry from a map
+## Stop action: add an item to a queue
 
-An entry of `on_stop` only.
+An entry of `on_stop`. A failure is logged and never fails the stop.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `queue` | string | required | Physical queue name template. (P-7b) |
+| `fields` | [string] | required | The fields of the item. (P-7b) |
+
+```toml
+[objects.registry]
+kind = "queue"
+
+[[process.web.on_stop]]
+queue = "${registry}"
+fields = ["down", "${pinout.group}", "${pinout.instance}"]
+```
+
+## Stop action: put an entry in a map
+
+An entry of `on_stop`. A failure is logged and never fails the stop.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `map` | string | required | Physical map name template. (P-7b) |
+| `key` | string | required | The key. (P-7b) |
+| `value` | string | required | The value. (P-7b) |
+
+```toml
+[objects.members]
+kind = "map"
+
+[[process.web.on_stop]]
+map = "${members}"
+key = "web-${pinout.instance}"
+value = "down"
+```
+
+## Stop action: remove an entry from a map
+
+An entry of `on_stop`. A failure is logged and never fails the stop.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `map` | string | required | Physical map name template. (P-7b) |
 | `remove` | string | required | The key to remove. (P-7b) |
-| `required` | bool | `false` | If true, a failure of the action is a failed start of the instance. (P-7d) |
 
 ```toml
 [objects.members]

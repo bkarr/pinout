@@ -124,11 +124,12 @@ fn dispatch(cli: &Cli) -> ExitCode {
             &mut std::io::stderr().lock(),
         ),
         Command::Schema { of } => {
-            use pinout_core::docschema::{Document, json_schema};
+            use pinout_core::docschema::{Document, json_schema, list_schema};
             let schema = match of {
                 cli::SchemaOf::Config => pinout_core::schema::json_schema(),
                 cli::SchemaOf::Status => json_schema(Document::Status, false),
                 cli::SchemaOf::Describe => json_schema(Document::Describe, false),
+                cli::SchemaOf::List => list_schema(false),
             };
             let text = serde_json::to_string_pretty(&schema).unwrap_or_default();
             let _ = writeln!(std::io::stdout(), "{text}");

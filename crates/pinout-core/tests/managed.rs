@@ -17,7 +17,7 @@ use pinout_core::event::{AppDisplay, CheckOutcome, Effect, Event, ExitStatus, Sl
 use pinout_core::managed::proto::Out;
 use pinout_core::plan::StepPlanAction;
 use pinout_core::slot::SlotState;
-use pinout_core::status::{DocKind, RuntimeInput};
+use pinout_core::status::{DocKind, ResourcesDoc, RuntimeInput, SlotInput};
 use pinout_core::testing::Harness;
 use pinout_core::{expect, expect_none};
 
@@ -418,7 +418,7 @@ fn a_nack_reverts_the_setting_and_the_reply_says_so() {
         h.last_done(),
         Some((
             false,
-            "set: 3 applied, 1 reverted: w #0 `level`: no such level".to_owned()
+            "set: 3 applied, 1 reverted: w#0 `level`: no such level".to_owned()
         ))
     );
     assert_eq!(
@@ -445,7 +445,7 @@ fn no_answer_within_10_s_reverts_the_setting() {
         h.last_done(),
         Some((
             false,
-            "set: 0 applied, 1 reverted: w #0 `level`: no answer within 10 s".to_owned()
+            "set: 0 applied, 1 reverted: w#0 `level`: no answer within 10 s".to_owned()
         ))
     );
     // A late ack changes nothing.
@@ -769,6 +769,28 @@ fn the_latest_status_and_metrics_are_kept_and_shown() {
         assert_eq!(s["metrics"]["queued"], 7.0);
         assert_eq!(s["metrics"]["rate"], 0.5);
     }
+    // What pinout measures has a place of its own: a process may use the
+    // same names.
+    line(&mut h, "w", 0, "metric cpu_ms=777 rss_bytes=1");
+    let input = RuntimeInput {
+        slots: vec![SlotInput {
+            group: "w".into(),
+            index: 0,
+            resources: ResourcesDoc {
+                cpu_ms: Some(20),
+                rss_bytes: Some(4096),
+            },
+            ..SlotInput::default()
+        }],
+        ..RuntimeInput::default()
+    };
+    let doc = h.core.status(h.now(), 1, &input).to_json();
+    let s = &doc["stages"][0]["groups"][0]["slots"][0];
+    assert_eq!(s["metrics"]["cpu_ms"], 777.0);
+    assert_eq!(
+        s["resources"],
+        serde_json::json!({"cpu_ms": 20, "rss_bytes": 4096})
+    );
     // They belong to the process: a new launch starts empty.
     h.command("restart w");
     let s = slot_json(&h, DocKind::Status);
@@ -786,7 +808,7 @@ fn messages_faster_than_50_a_second_are_dropped_and_counted() {
     }
     let s = slot_json(&h, DocKind::Status);
     assert_eq!(s["metrics"]["n"], 49.0, "the first 50 were taken");
-    assert_eq!(s["metrics"]["pinout.managed_dropped"], 30);
+    assert_eq!(s["messages_dropped"], 30);
     let warned = h
         .logs()
         .iter()
@@ -800,7 +822,7 @@ fn messages_faster_than_50_a_second_are_dropped_and_counted() {
     }
     let s = slot_json(&h, DocKind::Status);
     assert_eq!(s["metrics"]["n"], 104.0);
-    assert_eq!(s["metrics"]["pinout.managed_dropped"], 35);
+    assert_eq!(s["messages_dropped"], 35);
     // Answers to pinout's own messages are never dropped.
     h.respond.managed.ack = false;
     h.command("@reply=r set w level=debug");

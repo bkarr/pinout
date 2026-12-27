@@ -8,6 +8,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 
 use super::vars::{check_var_name, read_vars};
+use crate::control::parse::NO_OVERLAY;
 use crate::diag::Origin;
 use crate::model::{
     Action, ActionKind, App, COMMANDS, Check, ControlCfg, Critical, DurField, EVENTS, EventHook,
@@ -270,15 +271,14 @@ fn read_steps(v: Option<Val<'_, '_, '_>>) -> Option<Vec<Step>> {
 
 fn read_action(v: &Val<'_, '_, '_>, on_stop: bool) -> Option<Action> {
     let mut t = v.table()?;
-    let required = t.bool_or("required", false);
-    if on_stop && required {
+    if on_stop && t.has("required") {
         v.cx.report(
-            "group::on_stop_required",
+            "group::option",
             &t.key_origin("required"),
-            "`required` has no effect in on_stop: a failed on-stop action is logged and never \
-             fails the stop (only an on_ready action can be required)",
+            "`required` is only allowed in on_ready: a failed on-stop action never fails the stop",
         );
     }
+    let required = t.bool_or("required", false);
     let kind = if t.has("map") {
         let map = t.req_text("map");
         if t.has("remove") {
@@ -1084,6 +1084,15 @@ pub(super) fn read_config(cx: &Cx<'_>, root: &Node) -> Option<Draft> {
     if let Some(mut pt) = top.table("process") {
         for (name, key_at, v) in pt.all() {
             check_name(cx, "group", name, &key_at);
+            if name == NO_OVERLAY {
+                cx.report(
+                    "names::invalid",
+                    &key_at,
+                    format!(
+                        "a group cannot be named `{name}`: `reload {name}` has another meaning"
+                    ),
+                );
+            }
             let gid = GroupId(u32::try_from(groups.len()).unwrap_or(u32::MAX));
             if let Some(g) = read_group(cx, gid, name, &key_at, &v, &names, &supervise) {
                 groups.push(g);

@@ -367,7 +367,8 @@ These refine the terms of REQUIREMENTS §1.3 for this document.
   prints the config reference, docs/CONFIG.md. A test holds the table against the
   validator in both directions, so they cannot drift apart.
 - **Names.** Group, stage, job, watch and fan-out names match
-  `[A-Za-z_][A-Za-z0-9_-]*`. Variable names and logical object names match
+  `[A-Za-z_][A-Za-z0-9_-]*`; a group cannot be called `no-overlay`, which
+  `reload` gives another meaning (§8.5). Variable names and logical object names match
   `[A-Za-z_][A-Za-z0-9_]*`, since they are used in `${...}`.
 - **Signal names** are written with or without `SIG`: `"SIGTERM"` or
   `"TERM"`.
@@ -548,7 +549,7 @@ fields   = ["${port}", "server${id}"]
 required = false
 # map = "${registry}", key = "server${id}", value = "${pinout.host}:${port}"   (P2)
 
-[[process.<name>.on_stop]]        # P-7b (P2): same kinds (`required = true` is a warning: no effect), plus
+[[process.<name>.on_stop]]        # P-7b (P2): same kinds, without `required`, plus
 # map = "${registry}", remove = "server${id}"
 
 [process.<name>.restart_seq]      # P-9 (P2)
@@ -561,6 +562,11 @@ batch = "${limit}"                # int*, default = all instances (P-9a, P-9b)
 interval = "10s"
 timeout  = "5s"
 ```
+
+**`output`** is one of its three words or a path, and a path contains a
+`/`. Any other text, as rendered, is an error (`group::option`): it is
+more likely a misspelt word than a file name. A file in the directory
+pinout was started in is `"./server.log"`.
 
 **Step** (P-8, MP-7): `{ action, wait, command, queue, signal, timeout }`.
 
@@ -1449,7 +1455,11 @@ command is **accepted**, and a second when it **completes**:
 
 A command that is refused gets one item: `done` with `ok: false` and the
 reason. `status` and `describe` put their JSON document in `data`, and the
-text form of the document in `message`. The requester
+text form of the document in `message`. `tap` and `tap-output` answer with
+the tap in `data`, under the names it has in the status document (§12.5):
+`{"id": 2, "kind": "queue", "of": "output_q", "queue": "<C>", "tap_queue":
+"<T>", "unordered": false}`, and `{"id": 3, "kind": "output", "of":
+"server#3", "queue": "…"}`. An observer reads `queue`. The requester
 creates and destroys the reply queue. The CLI uses
 `pinout_reply_<app_id>_<cli pid>_<seq>` with depth 16. A reply write that
 fails (missing or full queue) is logged and dropped, never retried.
@@ -1461,9 +1471,16 @@ still by that signal. The queue of a command that was killed is left for
 ### 8.4 Instance selectors (C-1b)
 
 ```
-selector  := "*" | group [ qualifier ]
+selector  := "*" | group [ "#" index ] | group " " qualifier
 qualifier := pid | "#" index | name "=" value
 ```
+
+`server#3` is the instance with index 3, written as the log and `status`
+write it. It is one word, so a shell passes it on without quotes.
+`server #3`, in two words, means the same, and is what pinout itself
+writes on a queue; typed in a shell without quotes, it is `server`,
+the whole group, because the shell takes `#3` for a comment. No group
+name contains a `#`.
 
 `*` means every group (tool groups excluded). A pid matches the current
 generation's pid. The pid form does not exist for `start`: there a number
@@ -1488,7 +1505,7 @@ ignored, and gets a reply of `ok: false` (C-1b).
 | `status` | P2 | Status document (O-5). |
 | `describe [history]` | P2 | Describe document (I-1); with `history`, the metric samples too. |
 | `loglevel <level> [<group>]` | P2 | Change log level (O-1f). |
-| `set <selector> name=value…` | P2 | Managed settings (MP-4). |
+| `set <instances> name=value…` | P2 | Managed settings (MP-4). `<instances>` is `*`, a group, `group#index` or a group and a pid. It cannot be `group name=value`: every `name=value` is a setting. |
 | `tap <object> [unordered]` / `untap <object> [unordered]` | P2 | Queue tap (MP-9, MP-9c). |
 | `tap-output <selector>` / `untap-output <tap id>` | P2 | Output tap (I-4). |
 | `snapshot <object> [path]` | P2 | Write a map snapshot (BB-2, §11.2). |
@@ -1775,7 +1792,10 @@ so it is never logged.
   second per instance are dropped and counted (MP-6). Protocol answers
   (`ack`, `nack`, `pong`, `ready`) are never dropped.
 - An unknown message is logged once per instance and ignored, so newer
-  processes can run on older pinout versions.
+  processes can run on older pinout versions. A process must do the same
+  with a message it does not know. pinout sends a message that needs an
+  answer only to a process that declared the capability for it, `set`
+  excepted.
 - When the channel reaches end-of-file without the process exiting, pinout
   logs a warning and treats the instance as unmanaged until its next launch.
   There is one exception: if a queue tap has re-pointed the instance's
@@ -1861,7 +1881,8 @@ detail when they change.
    arrives, or an answer does not come in time, the tap fails: the writers
    that switched are switched back, by the steps of an unordered untap, and
    the command reports the failure.
-5. Reply with the tap id and the physical name of C, for the observer.
+5. Reply with the tap id and the physical name of C, for the observer
+   (§8.3).
 
 `untap <object>` (ordered, the default):
 
@@ -2087,11 +2108,12 @@ pinout map <target> <object> dump   [<prefix>]               [--json]
   as one UTF-8 item (invalid UTF-8 is rejected), which suits large agent
   output.
 - **Tokens.** `get`, `add`, `put` and `update` print the entry's token
-  (stderr in text mode; a `token` field with `--json`). `update` and `delete
+  (stderr in text mode; a `token` field with `--json`, whose documents
+  have `"v": 1`). `update` and `delete
   <key> <token>` succeed only if the token still matches: compare-and-swap.
   `delete` without a token removes the key unconditionally.
 - **Output.** `get` prints the value: a string as is, a vector as one field
-  per line. With `--json` it prints `{"key","value","token","type"}`. `dump`
+  per line. With `--json` it prints `{"v","key","value","token","type"}`. `dump`
   prints `key<TAB>value` lines, or the snapshot JSON (§11.2) with `--json`.
   `dump` uses libshr's key scan.
 - **Exit codes** (CLI-3): 0 success; 4 target or object not found; 5 key
@@ -2414,7 +2436,8 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
        "slots": [
          {"index": 3, "state": "ready", "pid": 48390, "generation": 2, "uptime_s": 610,
           "restarts": 1, "last_exit": "signal 11 (SIGSEGV, core dumped)",
-          "vars": {"port": 29003, "id": 4}, "status": null, "metrics": {}}
+          "vars": {"port": 29003, "id": 4}, "status": null, "metrics": {},
+          "resources": {"cpu_ms": 5120, "rss_bytes": 11653120}}
        ]}
     ]}
   ],
@@ -2427,7 +2450,7 @@ A pinout built without the `p2` feature answers `404` on the detail paths.
      "size_bytes": 16384}
   ],
   "taps": [
-    {"id": 2, "kind": "output", "of": "server #3", "phase": "active",
+    {"id": 2, "kind": "output", "of": "server#3", "phase": "active",
      "queue": "pinout_rt_demo_eu1_48121_2", "dropped": 5}
   ],
   "fanout_drops": [ {"fanout": "board_events", "output": "ev_audit", "dropped": 17} ],
@@ -2440,7 +2463,12 @@ a separate flag. A slot's `state` is one of the displayed states of §7.1.
 `last_exit` is text: `exit status 3`, `signal 15 (SIGTERM)`, or
 `signal 11 (SIGSEGV, core dumped)`: the signal's number, then its name.
 A real-time signal, which has no fixed name, is given by number only
-(`signal 40`). An object that could not
+(`signal 40`). `metrics` holds what a managed process reported (§10.6) and
+nothing else; what pinout measures of a process is in `resources`:
+`cpu_ms`, the processor time used, and `rss_bytes`, its resident memory.
+Neither counts the process's children, and `resources` is empty without a
+process. `messages_dropped` counts the managed messages dropped for coming
+too fast (§10.2), and is left out when none were. An object that could not
 be sampled has `null` metrics; `size_bytes` is present for maps only
 (§12.3). `app.overlay` is the overlay applied (§9 step 6): its path as
 the command gave it, the seconds since it was applied, and the groups it
@@ -2450,7 +2478,8 @@ names; it is left out when none is applied. `taps`, `fanout_drops` and
 `fanout_drops` has one entry per fan-out output that has dropped a copy.
 Each entry of `taps` has the tap's `id`, its `kind` (`queue` or
 `output`), what it is `of` (the tapped queue, or the selector of an
-output tap), its `phase`, the `queue` an observer reads and, for a queue
+output tap), its `phase` (`starting`, `active` or `ending`, for both
+kinds), the `queue` an observer reads and, for a queue
 tap, the `tap_queue`. `dropped` counts what the tap lost because its
 observer was not reading fast enough: copies the tee of a queue tap
 could not write, or lines an output tap could not add (§12.6). The text
@@ -2469,7 +2498,8 @@ template use, with direction unknown, have `"declared": false` and no
 
 **Schemas.** `pinout schema status` and `pinout schema describe` print a
 JSON Schema (draft 7) of each document, built in the core
-(`docschema.rs`). Each member is listed with its type, whether it is
+(`docschema.rs`), and `pinout schema list` that of `pinout list --json`
+(§14.2). Each member is listed with its type, whether it is
 always there, its values where they are a fixed set (the states, phases,
 object kinds and ownerships above), and a description. Members a schema
 does not list are allowed: a later release of format version 1 may add
@@ -2514,7 +2544,8 @@ shutdown.
 - `[[app.on_event]]`: `events = [ … ]`, `command` (shell template),
   `timeout` (`"30s"`). The command may use `${event.name}`,
   `${event.stage}`, `${event.group}`, `${event.index}`, `${event.pid}` and
-  `${event.detail}`. At most one run per hook at a time; further events for
+  `${event.detail}`; in this command `event` is always the event, and hides
+  a variable of that name. At most one run per hook at a time; further events for
   a busy hook are counted, and the count is passed as `${event.coalesced}`
   to the next run (O-7b).
 
@@ -2672,7 +2703,7 @@ pinout list     [--json]
 pinout clean    <target> [--force]
 pinout status   <target> [--json]                                (P2)
 pinout describe <target> [--json] [--history]                    (P2)
-pinout schema   [config | status | describe]                     (P2)
+pinout schema   [config | status | describe | list]              (P2)
 pinout map      <target> <object> <op> [args...] [--json] [--no-guard]
                                            [--stdin | --file <path>]   (P2, 11.3)
 pinout tee      --from <q> [--to <q>]... [--copy <q>]... [--drain <dur>] [--fence <text>]   (P2, internal)
@@ -2701,7 +2732,9 @@ started at that tick, whatever its executable is called. Without that line,
 `pinout`) and, when the manifest can be read, the process must have started
 at the time in its header. Either way a reused pid is not mistaken for the
 owner. It reads uptime from `/proc/<pid>/stat`, and prints id, pid, alive
-or dead, and uptime.
+or dead, and uptime. With `--json` it prints
+`{"v": 1, "instances": [{"id": "demo", "pid": 4242, "alive": true,
+"uptime_s": 12}]}`; `uptime_s` is null for a dead instance.
 
 Commands that talk to an instance (`ctl`, `status`, `describe`, `map`)
 resolve a bare `<app_id>` among the live instances; `clean` resolves it
@@ -2735,9 +2768,7 @@ Validation runs in this order, collecting errors (CFG-2a):
    `control.maps`.
 10. Warnings: secrets in `args` or `prefix` (P-11f); `/dev/shm` free space;
    maps with `max_size` used by groups (BB-8); fan-out outputs that groups
-   also write; `required = true` on an on_stop action, which has no effect
-   (`group::on_stop_required`; only an on_ready action can be required,
-   P-7d). `--strict` makes warnings fail the check.
+   also write. `--strict` makes warnings fail the check.
 
 `--preflight` then runs each startup slot's pre-check and reports the
 results (CLI-2b). It is skipped if the config has errors, and a pre-check
@@ -2759,7 +2790,9 @@ then creates a reply queue (§8.3), sends
 timeout 10 min for restart and reload, 30 s otherwise; `--timeout <dur>`
 overrides it). It prints the message, and exits 0 if `ok`, 5 if not, 4 if
 the target is not found or ambiguous, and 2 if no answer came in time or
-the instance exited before the command was done. With `--no-wait`, it
+the instance exited before the command was done. If the reply has `data`
+(`status`, `describe`, `tap`, `tap-output`), it prints that as JSON in
+place of the message. With `--no-wait`, it
 sends without `@reply` and exits 0 once the command is queued.
 
 `pinout status <target>` and `pinout describe <target>` are `ctl` with the
@@ -2899,15 +2932,11 @@ deviations and open items, is in [PLAN.md](PLAN.md).
    through the tee. Is that acceptable for latency-sensitive queues, or
    should tap be refused on queues marked latency-critical? Still open; no
    measurement has been made yet.
-3. **Envelope syntax.** `@id=`, `@reply=` and `@from=` prefixes (§8.2) are
-   the only addition to the plain command line. Built as specified; the
-   question whether the `@` prefix is acceptable stays open until the
-   interfaces are frozen for 1.0.
-4. **Manifest file in `/dev/shm`.** It's the one non-libshr file pinout
-   writes there (§5.5), apart from the scratch file of the writability
-   test. Built as a tmpfs text file. Whether it should live in a libshr
-   map instead stays open; a text file has the advantage that `clean` and
-   the emergency cleanup can read it without libshr.
+3. ~~Envelope syntax~~ — resolved: the `@id=`, `@reply=` and `@from=`
+   prefixes (§8.2) stay. No command starts with `@`.
+4. ~~Manifest file in `/dev/shm`~~ — resolved: it stays a text file
+   (§5.5), which `clean` and the emergency cleanup can read without
+   libshr. It is not a public interface (X-1).
 5. ~~Head-item peek and age in libshr~~ — resolved: libshr 0.20.0 provides
    the head peek, with the time the head item was added (§1.4, §12.3).
 6. **Skiplist options** (SO-6c). libshr 0.20.0 has the skiplist; pinout

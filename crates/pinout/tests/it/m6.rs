@@ -173,14 +173,19 @@ impl Drop for CopyReader {
     }
 }
 
-/// The reply of a `tap` command: the tap's number and the copy queue.
+/// The reply of a `tap` command: the tap's number and the copy queue. Up
+/// to 0.4.3 they were called `tap` and `copy`; the cross-version tests
+/// still meet that.
 pub fn tap_reply(text: &str) -> (u64, String) {
     let v = json_of(text);
     (
-        v["tap"].as_u64().unwrap_or_else(|| panic!("{text}")),
-        v["copy"]
+        v["id"]
+            .as_u64()
+            .or_else(|| v["tap"].as_u64())
+            .unwrap_or_else(|| panic!("{text}")),
+        v["queue"]
             .as_str()
-            .or_else(|| v["queue"].as_str())
+            .or_else(|| v["copy"].as_str())
             .unwrap_or_else(|| panic!("{text}"))
             .to_owned(),
     )
@@ -718,13 +723,11 @@ fn it_24_status_and_metrics_are_shown() {
         slot["status"]
             .as_str()
             .is_some_and(|s| s.starts_with("flood "))
-            && slot["metrics"]["pinout.managed_dropped"]
-                .as_u64()
-                .is_some_and(|n| n >= 400)
+            && slot["messages_dropped"].as_u64().is_some_and(|n| n >= 400)
     });
     assert_eq!(slot["metrics"]["depth"], 3.0, "{slot}");
     assert_eq!(slot["metrics"]["rate"], 1.5, "{slot}");
-    let dropped = slot["metrics"]["pinout.managed_dropped"].as_u64().unwrap();
+    let dropped = slot["messages_dropped"].as_u64().unwrap();
     assert!((400..500).contains(&dropped), "{slot}");
     run.wait_for("the rate limit", |r| {
         msg(r).contains("managed messages arrive faster than 50 a second")
@@ -876,7 +879,7 @@ fn an_untap_drains_a_tap_queue_a_process_was_killed_in() {
         let reply = run.ctl_ok(&["tap", "q"]);
         let v = json_of(&reply);
         let name = v["tap_queue"].as_str().unwrap().to_owned();
-        let copy = v["copy"].as_str().unwrap().to_owned();
+        let copy = v["queue"].as_str().unwrap().to_owned();
         let t = Queue::open(&name, Mode::Read).unwrap();
         let stream = format!("case{case}.0");
         let (first, second) = (format!("{stream}:0"), format!("{stream}:1"));
@@ -1115,7 +1118,7 @@ fn clean_after_sigkill_during_a_tap() {
     let reply = json_of(&run.ctl_ok(&["tap", "q"]));
     let (tap_q, copy) = (
         reply["tap_queue"].as_str().unwrap().to_owned(),
-        reply["copy"].as_str().unwrap().to_owned(),
+        reply["queue"].as_str().unwrap().to_owned(),
     );
     flow(&run, "orig.result", 300);
     let tee = tee_pid(&run);
@@ -1191,7 +1194,7 @@ settle = "20ms"
     run.wait_running();
     let reply = json_of(&run.ctl_ok(&["tap-output", "talk", "#1"]));
     let (tap, name) = (
-        reply["tap"].as_u64().unwrap(),
+        reply["id"].as_u64().unwrap(),
         reply["queue"].as_str().unwrap().to_owned(),
     );
     let queue = Queue::open(&name, Mode::Read).unwrap();

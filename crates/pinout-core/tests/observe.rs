@@ -11,7 +11,6 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use common::assert_document_valid;
@@ -20,7 +19,9 @@ use pinout_core::docschema::Document;
 use pinout_core::control::Reply;
 use pinout_core::event::{AppDisplay, CheckOutcome, Effect, Event, ExitStatus, Sig};
 use pinout_core::model::LogLevel;
-use pinout_core::status::{DocKind, ObjectInput, ObjectSample, RuntimeInput, SlotInput};
+use pinout_core::status::{
+    DocKind, ObjectInput, ObjectSample, ResourcesDoc, RuntimeInput, SlotInput,
+};
 use pinout_core::testing::{Harness, StopAnswer};
 use pinout_core::{expect, expect_none};
 
@@ -105,7 +106,10 @@ fn input() -> RuntimeInput {
             group: "handler".into(),
             index: 1,
             status: Some("warming up".into()),
-            metrics: BTreeMap::from([("rss_kb".to_owned(), serde_json::json!(51200))]),
+            resources: ResourcesDoc {
+                rss_bytes: Some(52_428_800),
+                ..ResourcesDoc::default()
+            },
             settings: None,
         }],
         fanout_drops: Vec::new(),

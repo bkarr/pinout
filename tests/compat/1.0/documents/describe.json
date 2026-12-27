@@ -30,6 +30,7 @@
               "vars": {},
               "status": null,
               "metrics": {},
+              "resources": {},
               "argv": [
                 "/bin/reader",
                 "sub_a_4242",
@@ -73,6 +74,7 @@
               },
               "status": null,
               "metrics": {},
+              "resources": {},
               "argv": [
                 "/bin/worker"
               ],
@@ -104,9 +106,10 @@
                 "port": 29001
               },
               "status": null,
-              "metrics": {
+              "metrics": {},
+              "resources": {
                 "cpu_ms": 1250,
-                "rss_kb": 51200
+                "rss_bytes": 52428800
               },
               "argv": [
                 "/bin/worker"
@@ -146,6 +149,7 @@
               "vars": {},
               "status": null,
               "metrics": {},
+              "resources": {},
               "argv": [
                 "/bin/plain",
                 "--to",
@@ -325,7 +329,7 @@
       "id": 1,
       "kind": "queue",
       "of": "out_q",
-      "phase": "tapped",
+      "phase": "active",
       "queue": "pinout_rt_compat_4242_2",
       "tap_queue": "pinout_rt_compat_4242_1",
       "dropped": 0

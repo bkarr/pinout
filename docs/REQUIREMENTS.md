@@ -262,7 +262,7 @@ RFC 2119. Each requirement also has a priority:
 |---|---|---|
 | C-1 | P1 | Commands MUST be accepted from operators (through the CLI) and from the application's own processes, which write to the control queue named by `${pinout.control_q}`. Both kinds of sender MUST have the same command set. |
 | C-1a | P1 | A command MUST be one queue item containing one line of UTF-8 text: a command word followed by space-separated arguments. Any program, in any language, or `sharedq add` from a shell, can then send one without a client library. |
-| C-1b | P1 | Commands that act on instances MUST accept an **instance selector**: a group name alone (all its instances), a pid, an instance index (`#3`), or a pinned variable value (`port=29001`). Example: `restart sicstus port=29001`. A selector that matches nothing MUST be logged and ignored. |
+| C-1b | P1 | Commands that act on instances MUST accept an **instance selector**: a group name alone (all its instances), a pid, an instance index (`server#3`, one word), or a pinned variable value (`port=29001`). Example: `restart sicstus port=29001`. A selector that matches nothing MUST be logged and ignored. |
 | C-1c | P1 | Every command received MUST be logged with its source where known (CLI or process), and every rejected or malformed command MUST be logged with the reason. |
 | C-2 | P1 | `shutdown`: shut the application down in order (stages in reverse, then objects) and exit 0. |
 | C-2a | P1 | `abort`: the same orderly shutdown, but logged at critical level and exiting non-zero. For a process that has detected the application is broken. |
@@ -306,7 +306,7 @@ RFC 2119. Each requirement also has a priority:
 | O-2a | P2 | A group MAY set the levels used for its stdout and stderr, e.g. `stderr_level = "info"` for programs that write normal logging to stderr. |
 | O-2b | P1 | Partial lines MUST be held until their newline or until the stream closes. A line longer than a limit (default 64 KiB) MUST be split, with a marker. Bytes that aren't valid UTF-8 MUST be replaced, not dropped. |
 | O-2c | P1 | pinout MUST keep reading every process's output, even when its own log output is slow or blocked. If it can't keep up, it MUST drop lines rather than let a process block on a full pipe, and log how many it dropped. |
-| O-3 | P2 | A group MAY route its output somewhere other than pinout's log: `null` (discard), `inherit` (pinout's own stdout and stderr), or a file path template, e.g. `"/var/log/demo/${pinout.group}_${pinout.instance}.log"`, with the same size rotation as O-1a. |
+| O-3 | P2 | A group MAY route its output somewhere other than pinout's log: `null` (discard), `inherit` (pinout's own stdout and stderr), or a file path template, e.g. `"/var/log/demo/${pinout.group}_${pinout.instance}.log"`, which contains a `/`, with the same size rotation as O-1a. |
 | O-4 | P1 | pinout MAY serve an HTTP health endpoint on a configured address and port. `GET /health` MUST return `200` while the application is running normally, and `503` while it is starting, shutting down or degraded (S-5b). |
 | O-4a | P2 | Whether *degraded* returns `503` or `200` SHOULD be configurable, so a load balancer can either drain a degraded node or keep using it. |
 | O-5 | P2 | pinout MUST be able to report its **status**: application id, pid, state and uptime. For each stage, group and instance: state (starting, ready, backing off, stopping, stopped, exited, failed), pid, index, pinned variables (secrets redacted, P-11e), uptime, restart count and last exit status. For each shared object: kind, physical name, ownership and current item count. |
@@ -348,7 +348,7 @@ RFC 2119. Each requirement also has a priority:
 | CLI-1c | P1 | `pinout list`: show every application instance on the host, found from `/dev/shm` (SO-3a), with its id, pid, whether it's alive, and its uptime. |
 | CLI-1d | P1 | `pinout clean <target>`: for an instance whose pinout has died, stop its surviving processes (P-15a) and destroy its objects. It MUST refuse a live instance, unless `--force` is given. |
 | CLI-1e | P2 | `pinout status <target> [--json]`: show status (O-5). |
-| CLI-1f | P2 | `pinout schema`: print the config JSON Schema (CFG-8), and with `status` or `describe` the JSON Schema of that document (O-5). |
+| CLI-1f | P2 | `pinout schema`: print the config JSON Schema (CFG-8), and with `status`, `describe` or `list` the JSON Schema of that document (O-5, CLI-1c). |
 | CLI-1g | P1 | A **target** is an application id. If several instances of that application are running, the CLI MUST list them and require `<app_id>:<pid>` instead of guessing. |
 | CLI-1h | P2 | `ctl` MUST wait for the command's outcome and print it (e.g. "restarted sicstus #3, pid 48211 → 48390"), with `--no-wait` to return at once. Its exit status MUST reflect success or failure. |
 | CLI-2 | P1 | `check` MUST run every validation that needs no side effects: syntax and types, names, undefined variables, dependency cycles, values in range, working directories and executables, imported objects existing and exported objects not existing. It MUST NOT create objects, start processes or run shell commands. |
@@ -479,7 +479,43 @@ libshr 0.20.0):
 
 | ID | Pri | Requirement |
 |---|---|---|
-| X-1 | P1 | These are pinout's **public interfaces**: the config format; the control command grammar (C-1a, C-1b, §2.6); the notification message format (O-7); the control queue naming that `list` and `clean` rely on (SO-3a); the instance environment marker (P-15a); the built-in variable names (NS-6); the CLI subcommands, options and exit codes (§2.9); the status JSON (O-5); the `describe` JSON (I-1); and the managed-process protocol and its file descriptor convention (§2.11). |
-| X-2 | P1 | From release 1.0, changes to public interfaces MUST be backward compatible within a major version. Configs, scripts and processes written against 1.x keep working on any later 1.x. |
+| X-1 | P1 | These are pinout's **public interfaces**: the config format; the control command grammar (C-1a, C-1b, §2.6), the replies to commands (O-5a) and the control queue naming that `list` and `clean` rely on (SO-3a); the notification message format (O-7), the items of an output tap (I-4) and the `${event.…}` variables of event hooks (O-7b); the environment variables an instance gets (`PINOUT_INSTANCE`, P-15a, `PINOUT_APP`, `PINOUT_GROUP`, `PINOUT_INDEX`, `PINOUT_FD`, `PINOUT_READ_ONLY`); the built-in variable names (NS-6); the CLI subcommands, options and exit codes (§2.9) and the JSON that `list` and `map` print; the status JSON (O-5) and the `describe` JSON (I-1), and the paths and status codes they and `/health` are served with (O-4); the JSON log format (O-1e); the seed and snapshot files of a map (BB-1, BB-2); the managed-process protocol and its file descriptor convention (§2.11); the names, arguments and results of the MCP tools (BB-9, I-8); and **the memory layout of libshr's queues and maps**, which every process of an application shares with pinout. §4.1 says what is not public. |
+| X-2 | P1 | From release 1.0, changes to public interfaces MUST be backward compatible within a major version. Configs, scripts and processes written against 1.x keep working on any later 1.x, as they are: a program built with the libshr of any 1.x release works with the queues and maps of every later 1.x release without being rebuilt. A new memory layout therefore needs a new major version. §4.1 says what may be added. |
 | X-3 | P2 | A config SHOULD declare the format version it's written for (e.g. `format = 1`). pinout MUST reject a config with a newer format than it supports, with a clear message, rather than misreading it. |
-| X-4 | P2 | The status JSON and the notification messages SHOULD carry a version field, so consumers can detect changes. |
+| X-4 | P2 | The JSON documents (status, `describe`, `list`, `map`, replies) and the notification messages SHOULD carry a version field, so consumers can detect changes. |
+
+### 4.1 What a 1.x release may change (X-2)
+
+A later 1.x release may add things, by these rules. Those who write
+configs, scripts and processes can rely on them, and need to allow for
+them.
+
+1. **Config.** New optional keys, commands and `pinout.…` variables may
+   appear. The default of a key does not change. A config without `format`
+   is format 1, and every 1.x reads format 1.
+2. **Variable kinds.** A new kind (`{ shell = … }`, `{ expr = … }`) needs a
+   new format number. In format 1, a table with none of today's kind keys
+   is a plain table, and stays one.
+3. **JSON documents** may gain members. A reader MUST ignore members it
+   does not know.
+4. **Lists of values.** The states of the application, of a stage and of
+   an instance are fixed. Event names, object kinds and the phases of a
+   tap may grow, and a reader MUST tolerate a new one.
+5. **Messages read by position** (notifications, output taps) may gain
+   fields at the end. A reader MUST NOT insist on the number of fields.
+6. **Managed protocol.** Each side ignores messages it does not know. A
+   new message that needs an answer is sent only to a process that
+   declared the capability for it.
+7. **Checking.** New warnings may appear, so `check --strict` may fail
+   after an upgrade. A new error is allowed only for a config that could
+   not have worked.
+8. **Removal.** What is to go is first deprecated, with a warning from
+   `check` where that is possible, and goes in 2.0 at the earliest.
+
+These are **not public** and may change in any release: the wording of
+messages and of `--help`; the text forms of status, `describe` and
+`check --show`; the text log format; the manifest; `pinout tee`; the names
+of reply and run-time queues; the codes of diagnostics (`config::value`),
+which pinout does not print; and the Rust crates, which are not published.
+Even so, a pinout of 1.x lists, controls and cleans up an application run
+by any other 1.x, as far as both know the command.

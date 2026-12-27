@@ -7,13 +7,13 @@
 //!                       per-instance memory and CPU from /proc, drop counters
 //! ```
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use pinout_core::objects::ObjectKind;
 use pinout_core::status::{
-    FanoutDrops, ObjectInput, ObjectSample, OutputTapDrops, RuntimeInput, SlotInput,
+    FanoutDrops, ObjectInput, ObjectSample, OutputTapDrops, ResourcesDoc, RuntimeInput, SlotInput,
 };
 
 use super::time::unix_millis;
@@ -94,8 +94,8 @@ pub async fn sampler(ctx: Arc<Ctx>, interval: Duration) {
 }
 
 /// Resident memory and CPU time of a process, from `/proc`.
-fn process_metrics(pid: u32) -> BTreeMap<String, serde_json::Value> {
-    let mut out = BTreeMap::new();
+fn process_resources(pid: u32) -> ResourcesDoc {
+    let mut out = ResourcesDoc::default();
     let dir = format!("/proc/{pid}");
     if let Ok(status) = std::fs::read_to_string(format!("{dir}/status")) {
         let rss = status
@@ -103,9 +103,8 @@ fn process_metrics(pid: u32) -> BTreeMap<String, serde_json::Value> {
             .find_map(|l| l.strip_prefix("VmRSS:"))
             .and_then(|v| v.split_whitespace().next())
             .and_then(|v| v.parse::<u64>().ok());
-        if let Some(kb) = rss {
-            out.insert("rss_kb".to_owned(), serde_json::json!(kb));
-        }
+        // The kernel says `kB` and means 1024 bytes.
+        out.rss_bytes = rss.map(|kb| kb.saturating_mul(1024));
     }
     if let Ok(stat) = std::fs::read_to_string(format!("{dir}/stat")) {
         // utime and stime: fields 14 and 15 of proc(5), counted after the
@@ -122,7 +121,7 @@ fn process_metrics(pid: u32) -> BTreeMap<String, serde_json::Value> {
                 .saturating_mul(1000)
                 .checked_div(per_second)
                 .unwrap_or(0);
-            out.insert("cpu_ms".to_owned(), serde_json::json!(ms));
+            out.cpu_ms = Some(ms);
         }
     }
     out
@@ -159,7 +158,7 @@ pub fn gather(ctx: &Ctx) -> RuntimeInput {
         .map(|(group, index, pid)| SlotInput {
             group,
             index,
-            metrics: process_metrics(pid),
+            resources: process_resources(pid),
             ..SlotInput::default()
         })
         .collect();
@@ -229,9 +228,11 @@ mod tests {
     /// verifies: O-5; spec: §12.5
     #[test]
     fn a_process_reports_memory_and_cpu() {
-        let m = process_metrics(std::process::id());
-        assert!(m["rss_kb"].as_u64().unwrap() > 0);
-        assert!(m.contains_key("cpu_ms"));
-        assert!(process_metrics(u32::MAX - 1).is_empty());
+        let r = process_resources(std::process::id());
+        let rss = r.rss_bytes.unwrap();
+        // In bytes, not in kB: no test program lives in 256 KiB.
+        assert!(rss > 256 * 1024 && rss % 1024 == 0, "{rss}");
+        assert!(r.cpu_ms.is_some());
+        assert_eq!(process_resources(u32::MAX - 1), ResourcesDoc::default());
     }
 }

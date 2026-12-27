@@ -4,8 +4,12 @@ From 1.0 on, pinout's public interfaces may only change in ways that keep
 existing configs, scripts and processes working, until 2.0 (X-1, X-2 in
 [REQUIREMENTS.md](REQUIREMENTS.md)). This review lists what should change
 first, and what the promise should say. It covers pinout 0.4.3
-(2026-12-26). **Nothing in it has been implemented; the recommendations
-are proposals until they are accepted.**
+(2026-12-26).
+
+**Status:** all four recommendations were accepted on 2026-12-26. The
+changes of §2, the corrections of §5 and the promise of §3 are made, for
+0.5.0. Steps 4 and 5 of §6 are open, and so is the condition in §3.1.
+Sections 2 to 5 describe pinout as it was reviewed, before the changes.
 
 Findings marked *seen* were reproduced on the published 0.4.3 binary. The
 others were read in the code or the documents.
@@ -24,7 +28,9 @@ they are. Before that:
 - **a few documents are wrong or silent** (§5), which matters once they
   describe something frozen.
 
-### Decisions wanted
+### Decisions
+
+Each recommendation was accepted.
 
 | | Question | Recommendation |
 |---|---|---|

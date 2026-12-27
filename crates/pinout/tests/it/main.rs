@@ -1367,7 +1367,7 @@ settle = "20ms"
         .output()
         .unwrap();
     let json: Value = serde_json::from_slice(&json.stdout).unwrap();
-    let mine = json
+    let mine = json["instances"]
         .as_array()
         .unwrap()
         .iter()

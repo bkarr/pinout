@@ -61,6 +61,18 @@ pub struct ObjectSample {
     pub size_bytes: Option<u64>,
 }
 
+/// What pinout measured of an instance's process (I-3). A value that
+/// could not be read is left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct ResourcesDoc {
+    /// Processor time used so far.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_ms: Option<u64>,
+    /// Resident memory.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rss_bytes: Option<u64>,
+}
+
 /// What the runtime knows about one object.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ObjectInput {
@@ -81,8 +93,8 @@ pub struct SlotInput {
     pub index: u32,
     /// What a managed process last reported as its status.
     pub status: Option<String>,
-    /// Metrics by name (resident memory, CPU time, …).
-    pub metrics: BTreeMap<String, Json>,
+    /// What was measured of the process.
+    pub resources: ResourcesDoc,
     /// The managed settings in force, if they differ from those the
     /// instance was started with (after `set`). Secret values must be
     /// given as `***`.
@@ -196,8 +208,13 @@ pub struct SlotDoc {
     pub vars: serde_json::Map<String, Json>,
     /// What a managed process last reported.
     pub status: Option<String>,
-    /// Metrics by name.
+    /// The metrics the managed process last reported, by name.
     pub metrics: BTreeMap<String, Json>,
+    /// Messages of the managed process dropped for coming too fast.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub messages_dropped: Option<u64>,
+    /// What pinout measured of the process.
+    pub resources: ResourcesDoc,
     /// Describe only.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub detail: Option<SlotDetail>,
@@ -314,8 +331,7 @@ pub struct TapDoc {
     pub kind: &'static str,
     /// The tapped queue, or the selector of an output tap.
     pub of: String,
-    /// The phase, by its name in `spec/tap.qnt`; `active` or `starting`
-    /// for an output tap.
+    /// One of [`crate::managed::tap::SHOWN_PHASES`].
     pub phase: &'static str,
     /// Physical name of the queue an observer reads.
     pub queue: String,
@@ -498,7 +514,7 @@ fn group_text(out: &mut String, g: &GroupDoc) {
         g.name, g.ready, g.instances
     );
     for s in &g.slots {
-        let _ = write!(out, "    #{} {}", s.index, s.state);
+        let _ = write!(out, "    {}#{} {}", g.name, s.index, s.state);
         if let Some(pid) = s.pid {
             let _ = write!(out, " pid {pid}");
         }
@@ -755,28 +771,20 @@ impl Core {
             last_exit: s.last_exit.map(|e| e.to_string()),
             vars,
             // MP-6: the latest `status` and `metric` of the managed
-            // process; what the runtime measured goes on top.
+            // process.
             status: rt
                 .and_then(|r| r.status.clone())
                 .or_else(|| s.managed.status.clone()),
-            metrics: {
-                let mut all: BTreeMap<String, Json> = s
-                    .managed
-                    .metrics
-                    .iter()
-                    .filter_map(|(k, v)| {
-                        serde_json::Number::from_f64(*v).map(|n| (k.clone(), Json::Number(n)))
-                    })
-                    .collect();
-                if s.managed.dropped > 0 {
-                    all.insert(
-                        "pinout.managed_dropped".to_owned(),
-                        Json::from(s.managed.dropped),
-                    );
-                }
-                all.extend(rt.map(|r| r.metrics.clone()).unwrap_or_default());
-                all
-            },
+            metrics: s
+                .managed
+                .metrics
+                .iter()
+                .filter_map(|(k, v)| {
+                    serde_json::Number::from_f64(*v).map(|n| (k.clone(), Json::Number(n)))
+                })
+                .collect(),
+            messages_dropped: Some(s.managed.dropped).filter(|n| *n > 0),
+            resources: rt.map(|r| r.resources).unwrap_or_default(),
             detail,
         }
     }

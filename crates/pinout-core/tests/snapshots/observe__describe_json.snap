@@ -34,6 +34,7 @@ expression: pretty(&doc.to_json())
               "vars": {},
               "status": null,
               "metrics": {},
+              "resources": {},
               "argv": [
                 "/bin/reader",
                 "--out",
@@ -77,6 +78,7 @@ expression: pretty(&doc.to_json())
               },
               "status": null,
               "metrics": {},
+              "resources": {},
               "argv": [
                 "/bin/handler",
                 "--port",
@@ -107,8 +109,9 @@ expression: pretty(&doc.to_json())
                 "port": 29001
               },
               "status": "warming up",
-              "metrics": {
-                "rss_kb": 51200
+              "metrics": {},
+              "resources": {
+                "rss_bytes": 52428800
               },
               "argv": [
                 "/bin/handler",
@@ -151,6 +154,7 @@ expression: pretty(&doc.to_json())
           "vars": {},
           "status": null,
           "metrics": {},
+          "resources": {},
           "argv": [
             "/bin/probe"
           ],

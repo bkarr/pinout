@@ -1,6 +1,6 @@
 //! The JSON Schemas of the status and describe documents (spec §12.5;
-//! O-5, I-1, I-2, X-4), which `pinout schema status` and `pinout schema
-//! describe` print.
+//! O-5, I-1, I-2, X-4) and of the list of instances (§14.2), which
+//! `pinout schema status`, `describe` and `list` print.
 //!
 //! A document of format version 1 may gain fields in a later release,
 //! but never loses one or changes its type (X-1, X-4). The published
@@ -12,7 +12,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::managed::tap::TapPhase;
+use crate::managed::tap::SHOWN_PHASES;
 use crate::model::Ownership;
 use crate::objects::KINDS;
 use crate::slot::SlotState;
@@ -64,28 +64,6 @@ pub fn slot_states() -> Vec<&'static str> {
             out.push(s.display());
         }
     }
-    out
-}
-
-/// The values of a tap's `phase`: the phases of `spec/tap.qnt` for a
-/// queue tap, `starting` and `active` for an output tap.
-#[must_use]
-pub fn tap_phases() -> Vec<&'static str> {
-    let mut out: Vec<&'static str> = [
-        TapPhase::Creating,
-        TapPhase::Tapping,
-        TapPhase::Tapped,
-        TapPhase::Holding,
-        TapPhase::Draining,
-        TapPhase::Switching,
-        TapPhase::Releasing,
-        TapPhase::DrainingAfter,
-        TapPhase::Stopping,
-    ]
-    .iter()
-    .map(|p| p.model_name())
-    .collect();
-    out.extend(["starting", "active"]);
     out
 }
 
@@ -152,6 +130,16 @@ fn list(items: Value) -> Value {
 
 fn one_of(values: &[&str]) -> Value {
     json!({ "type": "string", "enum": values })
+}
+
+/// One of a list that a later release of the same format version may add
+/// to (REQUIREMENTS §4.1): the published schema only names the values.
+fn one_of_so_far(values: &[&str], strict: bool) -> Value {
+    if strict {
+        one_of(values)
+    } else {
+        json!({ "type": "string", "examples": values })
+    }
 }
 
 fn string() -> Value {
@@ -250,8 +238,30 @@ fn slot(doc: Document, strict: bool) -> Value {
         ),
         req(
             "metrics",
-            "Metrics by name: what the process reported and what pinout measured.",
-            table(json!({})),
+            "What the managed process last reported with `metric`, by name (MP-6).",
+            table(json!({ "type": "number" })),
+        ),
+        opt(
+            "messages_dropped",
+            "Messages of the managed process that were dropped because they came too \
+             fast (MP-6); absent when none were.",
+            count(),
+        ),
+        req(
+            "resources",
+            "What pinout measured of the process; empty without one.",
+            object(
+                "Use of the host's resources. The children of the process are not counted.",
+                vec![
+                    opt(
+                        "cpu_ms",
+                        "Processor time used so far, in milliseconds.",
+                        count(),
+                    ),
+                    opt("rss_bytes", "Resident memory.", count()),
+                ],
+                strict,
+            ),
         ),
     ];
     if doc == Document::Describe {
@@ -345,7 +355,11 @@ fn shared_object(doc: Document, strict: bool) -> Value {
         [Ownership::Owned, Ownership::Exported, Ownership::Imported].map(Ownership::as_str);
     let mut members = vec![
         req("logical", "The name in the configuration.", string()),
-        req("kind", "The kind of object.", one_of(&kinds)),
+        req(
+            "kind",
+            "The kind of object. A later release may add a kind.",
+            one_of_so_far(&kinds, strict),
+        ),
         req("physical", "The name in shared memory.", string()),
         req("ownership", "Who creates and destroys it.", one_of(&owners)),
         req(
@@ -471,9 +485,9 @@ fn tap(strict: bool) -> Value {
             ),
             req(
                 "phase",
-                "A queue tap's phase, by its name in `spec/tap.qnt`; `starting` or \
-                 `active` for an output tap.",
-                one_of(&tap_phases()),
+                "`starting`, `active` once an observer can read, or `ending`. A later \
+                 release may add a phase.",
+                one_of_so_far(&SHOWN_PHASES, strict),
             ),
             req(
                 "queue",
@@ -602,6 +616,52 @@ pub fn json_schema(doc: Document, strict: bool) -> Value {
              settings, each object's options, and the data-flow graph (spec §12.5)."
         }
     };
+    root(title, about, members, strict)
+}
+
+/// The JSON Schema of what `pinout list --json` prints (CLI-1c, spec
+/// §14.2), `strict` as for [`json_schema`].
+#[must_use]
+pub fn list_schema(strict: bool) -> Value {
+    let members = vec![
+        req(
+            "v",
+            "The format version (X-4). A document of a later version may differ in \
+             any way; one of this version only gains members.",
+            json!({ "const": VERSION }),
+        ),
+        req(
+            "instances",
+            "The application instances of this host.",
+            list(object(
+                "An application instance.",
+                vec![
+                    req("id", "The application id.", string()),
+                    req("pid", "pinout's pid.", count()),
+                    req(
+                        "alive",
+                        "False if its pinout is gone; `pinout clean` removes what it left.",
+                        json!({ "type": "boolean" }),
+                    ),
+                    req(
+                        "uptime_s",
+                        "Seconds since its pinout started; null if it is gone.",
+                        or_null(count()),
+                    ),
+                ],
+                strict,
+            )),
+        ),
+    ];
+    root(
+        "pinout list document",
+        "What `pinout list --json` prints (spec §14.2).",
+        members,
+        strict,
+    )
+}
+
+fn root(title: &str, about: &str, members: Vec<Member>, strict: bool) -> Value {
     let mut root = Map::new();
     root.insert(
         "$schema".to_owned(),

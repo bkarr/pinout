@@ -464,10 +464,10 @@ fn read_only_maps_are_passed_on_and_never_written_by_the_guard() {
 
 /// verifies: P-7b, P-7c, P-7d; spec: §3.6, §7.4
 ///
-/// Only an on_ready action can be required: on an on_stop action the key
-/// is reported, since a failed on-stop action never fails the stop.
+/// Only an on_ready action can be required: a failed on-stop action never
+/// fails the stop, so the key is refused there, whatever its value.
 #[test]
-fn required_on_an_on_stop_action_is_warned_about() {
+fn only_an_on_ready_action_can_be_required() {
     let action = |table: &str, required: &str| {
         cfg(&[(
             "REST",
@@ -476,23 +476,75 @@ fn required_on_an_on_stop_action_is_warned_about() {
             ),
         )])
     };
-    let o = check(&action("on_stop", "required = true"), &[], &host());
-    assert!(!o.diags.has_errors(), "{}", render(&o));
-    let found = common::messages(&o, "group::on_stop_required");
-    assert_eq!(found.len(), 1, "{}", render(&o));
-    assert!(
-        found[0].contains("has no effect in on_stop"),
-        "{}",
-        found[0]
-    );
-    for quiet in [
-        action("on_stop", "required = false"),
-        action("on_stop", ""),
-        action("on_ready", "required = true"),
-    ] {
+    for refused in ["required = true", "required = false"] {
+        let o = check(&action("on_stop", refused), &[], &host());
+        let found = common::messages(&o, "group::option");
+        assert_eq!(found.len(), 1, "{}", render(&o));
+        assert!(
+            found[0].contains("`required` is only allowed in on_ready"),
+            "{}",
+            found[0]
+        );
+    }
+    for quiet in [action("on_stop", ""), action("on_ready", "required = true")] {
         let o = check(&quiet, &[], &host());
         assert_eq!(o.diags.all(), &[], "{}", render(&o));
     }
+}
+
+/// verifies: O-3; spec: §3.6
+///
+/// A group's `output` is one of three words or a path, and a path has a
+/// `/`: a misspelt word is an error, not a file of that name. What
+/// counts is the rendered text.
+#[test]
+fn an_output_that_is_no_word_and_no_path_is_refused() {
+    let with = |output: &str| {
+        cfg(&[
+            ("REST", "[vars]\ndir = \"/tmp\"\nword = \"nul\""),
+            ("A", &format!("output = \"{output}\"")),
+        ])
+    };
+    for output in [
+        "nul",
+        "Log",
+        "web.log",
+        "",
+        "${word}",
+        "${pinout.group}.log",
+    ] {
+        let o = check(&with(output), &[], &host());
+        let found = common::messages(&o, "group::option");
+        assert_eq!(found.len(), 1, "{output:?}: {}", render(&o));
+        assert!(
+            found[0].contains("is not `log`, `null` or `inherit`"),
+            "{}",
+            found[0]
+        );
+    }
+    for output in ["log", "null", "inherit", "./web.log", "${dir}/web.log"] {
+        let o = check(&with(output), &[], &host());
+        assert!(!o.diags.has_errors(), "{output:?}: {}", render(&o));
+    }
+}
+
+/// verifies: C-7f, CFG-5a; spec: §3.1, §8.5
+///
+/// `reload no-overlay` removes the overlay, so it could never mean a
+/// group of that name.
+#[test]
+fn a_group_cannot_be_called_no_overlay() {
+    let config = |name: &str| {
+        cfg(&[(
+            "REST",
+            &format!("[process.{name}]\ntool = true\nworking_dir = \"/tmp\"\nexec = \"/bin/true\""),
+        )])
+    };
+    let o = check(&config("no-overlay"), &[], &host());
+    let found = common::messages(&o, "names::invalid");
+    assert_eq!(found.len(), 1, "{}", render(&o));
+    let o = check(&config("no-overlays"), &[], &host());
+    assert!(!o.diags.has_errors(), "{}", render(&o));
 }
 
 /// verifies: CFG-3b; spec: §3.1

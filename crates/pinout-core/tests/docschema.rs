@@ -12,7 +12,8 @@
 
 use std::path::PathBuf;
 
-use pinout_core::docschema::{Document, json_schema, slot_states, tap_phases};
+use pinout_core::docschema::{Document, json_schema, slot_states};
+use pinout_core::managed::tap::SHOWN_PHASES;
 use serde_json::{Value, json};
 
 const BOTH: [Document; 2] = [Document::Status, Document::Describe];
@@ -106,9 +107,6 @@ fn a_missing_member_a_wrong_type_or_value_or_version_is_refused() {
             .unwrap()
             .remove("restarts");
         cases.push(("slot without restarts", c));
-        let mut c = base.clone();
-        c["objects"][0]["kind"] = json!("skiplist");
-        cases.push(("an object kind that is not available", c));
         for (what, c) in cases {
             for strict in [false, true] {
                 assert!(
@@ -117,6 +115,26 @@ fn a_missing_member_a_wrong_type_or_value_or_version_is_refused() {
                     doc.name()
                 );
             }
+        }
+    }
+}
+
+/// Object kinds and tap phases may grow in a later release of the same
+/// version (REQUIREMENTS §4.1), so the published schema does not refuse a
+/// new one. Neither may be anything but a string.
+///
+/// verifies: X-2, X-4; spec: §12.5
+#[test]
+fn a_later_kind_or_phase_is_refused_by_the_strict_form_only() {
+    for doc in BOTH {
+        for at in [["objects", "kind"], ["taps", "phase"]] {
+            let mut c = stored(doc);
+            assert!(c[at[0]][0][at[1]].is_string(), "{} {at:?}", doc.name());
+            c[at[0]][0][at[1]] = json!("added_later");
+            assert!(valid(doc, false, &c), "{} {at:?}", doc.name());
+            assert!(!valid(doc, true, &c), "{} {at:?}", doc.name());
+            c[at[0]][0][at[1]] = json!(1);
+            assert!(!valid(doc, false, &c), "{} {at:?}", doc.name());
         }
     }
 }
@@ -152,20 +170,5 @@ fn the_listed_values_are_the_specification_s() {
             "idle", "starting", "ready", "stopping", "backoff", "exited", "failed", "stopped"
         ]
     );
-    assert_eq!(
-        tap_phases(),
-        [
-            "idle",
-            "tapping",
-            "tapped",
-            "holding",
-            "draining",
-            "switching",
-            "releasing",
-            "draining_after",
-            "done",
-            "starting",
-            "active"
-        ]
-    );
+    assert_eq!(SHOWN_PHASES, ["starting", "active", "ending"]);
 }

@@ -266,13 +266,6 @@ fn fixtures() -> Vec<Fixture> {
             ],
         ),
         fx(
-            "group::on_stop_required",
-            &[(
-                "REST",
-                "[objects.q]\n[[process.a.on_stop]]\nqueue = \"${q}\"\nfields = [\"bye\"]\nrequired = true",
-            )],
-        ),
-        fx(
             "job::schedule",
             &[(
                 "REST",

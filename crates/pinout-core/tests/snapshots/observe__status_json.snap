@@ -33,7 +33,8 @@ expression: pretty(&doc.to_json())
               "last_exit": null,
               "vars": {},
               "status": null,
-              "metrics": {}
+              "metrics": {},
+              "resources": {}
             }
           ]
         }
@@ -63,7 +64,8 @@ expression: pretty(&doc.to_json())
                 "port": 29000
               },
               "status": null,
-              "metrics": {}
+              "metrics": {},
+              "resources": {}
             },
             {
               "index": 1,
@@ -77,8 +79,9 @@ expression: pretty(&doc.to_json())
                 "port": 29001
               },
               "status": "warming up",
-              "metrics": {
-                "rss_kb": 51200
+              "metrics": {},
+              "resources": {
+                "rss_bytes": 52428800
               }
             }
           ]
@@ -103,7 +106,8 @@ expression: pretty(&doc.to_json())
           "last_exit": null,
           "vars": {},
           "status": null,
-          "metrics": {}
+          "metrics": {},
+          "resources": {}
         }
       ]
     }

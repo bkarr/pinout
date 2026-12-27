@@ -337,7 +337,7 @@ impl Quotes {
             wait_until("the failed tap to be gone", || !self.tapped_now());
             return;
         };
-        let copy = json_of(&reply)["copy"].as_str().unwrap().to_owned();
+        let copy = json_of(&reply)["queue"].as_str().unwrap().to_owned();
         self.taps += 1;
         self.unordered += u64::from(unordered);
         let result = self.run.path(&format!("copy{}.result", self.taps));

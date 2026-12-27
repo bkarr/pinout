@@ -1107,6 +1107,50 @@ fn selectors_pick_by_group_index_pid_and_pinned_value() {
     }
 }
 
+/// verifies: C-1b; spec: §8.4
+///
+/// `group#index` is one word, as the log prints it, so a shell does not
+/// take it for a comment. It means what `group #index` means, wherever a
+/// selector stands; where only a group can stand it is refused.
+#[test]
+fn one_word_names_an_instance() {
+    let parse = |line: &str| pinout_core::control::parse::parse(line.as_bytes(), &Source::Queue);
+    for (one, two) in [
+        ("stop web#1", "stop web #1"),
+        ("start web#0", "start web #0"),
+        ("restart web#12", "restart web #12"),
+        ("tap-output web#0", "tap-output web #0"),
+        ("set web#1 level=debug a=b", "set web #1 level=debug a=b"),
+    ] {
+        let (a, b) = (parse(one).command.unwrap(), parse(two).command.unwrap());
+        assert_eq!(a, b, "{one}");
+        // What pinout writes is the form every release reads.
+        assert_eq!(pinout_core::control::parse::render(&a), two);
+    }
+    for (line, why) in [
+        ("stop web#", "index \"\" is not a number"),
+        ("stop web#x", "index \"x\" is not a number"),
+        ("stop web#1#2", "index \"1#2\" is not a number"),
+        ("stop #1", "not a group name"),
+        ("stop web#1 #2", "takes no further qualifier"),
+        ("stop web#1 port=8001", "takes no further qualifier"),
+        ("start web#1 2", "not a group name"),
+        ("scale web#1 2", "not a group name"),
+        ("reload web#1", "not a group name"),
+        ("loglevel debug web#1", "not a group name"),
+        ("tap q#1", "not an object name"),
+        ("set web#1", "usage: set"),
+    ] {
+        let e = parse(line).command.unwrap_err();
+        assert!(e.0.contains(why), "{line}: {}", e.0);
+    }
+
+    let mut h = running(&two_stages("", "", ""));
+    h.command("stop web#1");
+    h.expect_state("web", 0, "ready");
+    h.expect_state("web", 1, "stopped");
+}
+
 /// verifies: C-1, C-1a, C-1c; spec: §8.2, §8.3
 #[test]
 fn commands_are_logged_with_their_source_and_answered() {

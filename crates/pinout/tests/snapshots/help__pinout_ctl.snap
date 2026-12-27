@@ -19,7 +19,7 @@ Options:
 
 Examples:
   pinout ctl demo restart server
-  pinout ctl demo restart server '#2'
+  pinout ctl demo restart server#2
   pinout ctl demo:4242 shutdown --no-wait
 
 Commands:
@@ -32,17 +32,21 @@ Commands:
   scale <group> <n>                     set the number of instances
   reload [<group>]                      read the config again and apply it
   reload overlay=<file> | no-overlay    apply or remove an overlay
-  status | describe [history]           print the status or describe document
+  status | describe [history]           print the document as JSON (as text:
+                                        `pinout status`, `pinout describe`)
   loglevel <level> [<group>]            change the log level
-  set <selector> name=value...          change settings of managed instances
+  set <instances> name=value...         change settings of managed instances
   tap <object> [unordered]              observe a queue through a copy queue
   untap <object> [unordered]            end a queue tap
   tap-output <selector>                 copy output lines to a queue
   untap-output <tap id>                 end an output tap
   snapshot <object> [path]              write a snapshot of a map
+  approve <id> | deny <id>              run or drop a command held for approval
 
 A selector is `*` (every group but the tool groups), `<group>`,
-`<group> '#<index>'`, `<group> <pid>` or `<group> <name>=<value>`.
+`<group>#<index>`, `<group> <pid>` or `<group> <name>=<value>`; quote `*`
+in a shell. For `set`, every name=value is a setting, so its instances are
+`*`, `<group>`, `<group>#<index>` or `<group> <pid>`.
 
 Exit status: 0 if the command was carried out (with --no-wait: delivered);
 4 if the target was not found or is ambiguous; 5 if the command was delivered

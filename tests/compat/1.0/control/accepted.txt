@@ -4,6 +4,8 @@
 @from=cli:99 @id=7 shutdown
 @reply=r status
 @id=18446744073709551615 stop server #2
+restart server#2
+set worker#1 level=debug batch=10
 set worker note=hello%20world
 start server 1 greeting=a%3Db
 abort the disk is full

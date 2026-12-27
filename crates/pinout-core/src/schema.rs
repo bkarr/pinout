@@ -948,7 +948,8 @@ vars = { port = { counter = { start = 8000 } } }"##,
                 "output",
                 Ty::Str,
                 "\"log\"",
-                "Where output goes: `\"log\"`, `\"null\"`, `\"inherit\"`, or a path template.",
+                "Where output goes: `\"log\"`, `\"null\"`, `\"inherit\"`, or a path template. A path \
+                 has a `/` in it: `\"./web.log\"`.",
             )
             .refs("O-3"),
             opt("reads", STRINGS, "[]", "Objects the group reads.").refs("I-2"),
@@ -995,8 +996,8 @@ vars = { port = { counter = { start = 8000 } } }"##,
             opt(
                 "on_stop",
                 Ty::List(&Ty::Union(&[
-                    "action_queue",
-                    "action_map_put",
+                    "stop_action_queue",
+                    "stop_action_map_put",
                     "action_map_remove",
                 ])),
                 "[]",
@@ -1204,13 +1205,9 @@ kind = "queue"
 
 [[process.web.on_ready]]
 queue = "${registry}"
-fields = ["up", "${pinout.group}", "${pinout.instance}"]
-
-[[process.web.on_stop]]
-queue = "${registry}"
-fields = ["down", "${pinout.group}", "${pinout.instance}"]"##,
+fields = ["up", "${pinout.group}", "${pinout.instance}"]"##,
         title: "Action: add an item to a queue",
-        about: "An entry of `on_ready` or `on_stop`.",
+        about: "An entry of `on_ready`.",
         keys: &[
             req("queue", Ty::Str, "Physical queue name template.").refs("P-7"),
             req("fields", STRINGS, "The fields of the item.").refs("P-7"),
@@ -1228,12 +1225,44 @@ key = "web-${pinout.instance}"
 value = "${pinout.instance_pid}"
 required = true"##,
         title: "Action: put an entry in a map",
-        about: "An entry of `on_ready` or `on_stop`.",
+        about: "An entry of `on_ready`.",
         keys: &[
             req("map", Ty::Str, "Physical map name template.").refs("P-7a"),
             req("key", Ty::Str, "The key.").refs("P-7a"),
             req("value", Ty::Str, "The value.").refs("P-7a"),
             ACTION_REQUIRED,
+        ],
+    },
+    Table {
+        id: "stop_action_queue",
+        example: r##"[objects.registry]
+kind = "queue"
+
+[[process.web.on_stop]]
+queue = "${registry}"
+fields = ["down", "${pinout.group}", "${pinout.instance}"]"##,
+        title: "Stop action: add an item to a queue",
+        about: "An entry of `on_stop`. A failure is logged and never fails the stop.",
+        keys: &[
+            req("queue", Ty::Str, "Physical queue name template.").refs("P-7b"),
+            req("fields", STRINGS, "The fields of the item.").refs("P-7b"),
+        ],
+    },
+    Table {
+        id: "stop_action_map_put",
+        example: r##"[objects.members]
+kind = "map"
+
+[[process.web.on_stop]]
+map = "${members}"
+key = "web-${pinout.instance}"
+value = "down""##,
+        title: "Stop action: put an entry in a map",
+        about: "An entry of `on_stop`. A failure is logged and never fails the stop.",
+        keys: &[
+            req("map", Ty::Str, "Physical map name template.").refs("P-7b"),
+            req("key", Ty::Str, "The key.").refs("P-7b"),
+            req("value", Ty::Str, "The value.").refs("P-7b"),
         ],
     },
     Table {
@@ -1244,12 +1273,11 @@ kind = "map"
 [[process.web.on_stop]]
 map = "${members}"
 remove = "web-${pinout.instance}""##,
-        title: "Action: remove an entry from a map",
-        about: "An entry of `on_stop` only.",
+        title: "Stop action: remove an entry from a map",
+        about: "An entry of `on_stop`. A failure is logged and never fails the stop.",
         keys: &[
             req("map", Ty::Str, "Physical map name template.").refs("P-7b"),
             req("remove", Ty::Str, "The key to remove.").refs("P-7b"),
-            ACTION_REQUIRED,
         ],
     },
     Table {

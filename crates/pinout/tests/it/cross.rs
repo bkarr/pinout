@@ -24,7 +24,10 @@ use crate::more::{json_of, text};
 /// fail with it. Each needs an entry in CHANGELOG.md. An entry no longer
 /// applies once `tests/compat/previous-release` names a later release, and
 /// can go then. From 1.0, none may be added within a major version (X-2).
-const DELIBERATE: &[(&str, &str)] = &[];
+const DELIBERATE: &[(&str, &str)] = &[(
+    "0.4.3",
+    "config/definitions/action_map_remove/properties/required: gone",
+)];
 
 struct Previous {
     dir: PathBuf,

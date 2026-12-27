@@ -197,7 +197,7 @@ fn report(outcome: &Outcome, args: &CheckArgs) -> CheckOutput {
 }
 
 fn show_slot(out: &mut String, app: &App, plan: &LaunchPlan) {
-    let _ = writeln!(out, "    #{}", plan.index);
+    let _ = writeln!(out, "    {}#{}", plan.group_name, plan.index);
     let _ = writeln!(out, "      command: {}", plan.display_command());
     let _ = writeln!(out, "      cwd:     {}", plan.cwd.display());
     let inherit = match app.group(plan.group).map(|g| &g.inherit_env) {

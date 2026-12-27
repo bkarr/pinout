@@ -925,7 +925,7 @@ impl Core {
     fn set_done(&mut self, run: u64, o: &Outstanding, result: Result<(), String>, cx: &mut Cx<'_>) {
         let who = self.label(o.slot).map_or_else(
             || format!("slot {}", o.slot.0),
-            |l| format!("{} #{}", l.group, l.index),
+            |l| format!("{}#{}", l.group, l.index),
         );
         let label = self.label(o.slot);
         let Some(r) = self.mg.runs.get_mut(&run) else {

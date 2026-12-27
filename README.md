@@ -204,7 +204,7 @@ performance measurements and the requirement trace. `cargo xtask soak
 | [docs/DESIGN.md](docs/DESIGN.md) | The Rust implementation: crates, the pure state-machine core and its runtime, tasks and threads, how each specified algorithm maps to code, and testing against the Quint models |
 | [docs/TESTING.md](docs/TESTING.md) | Testing and verification plan: spec-driven unit tests, property tests, fuzzing, model conformance, integration, soak, chaos and performance tests, CI |
 | [docs/PLAN.md](docs/PLAN.md) | Implementation plan: work packages for each milestone, their order and dependencies, exit criteria, what is needed from libshr, and open decisions |
-| [docs/INTERFACES-1.0.md](docs/INTERFACES-1.0.md) | Review of the public interfaces before 1.0: what should change first, and what the compatibility promise should say (proposals) |
+| [docs/INTERFACES-1.0.md](docs/INTERFACES-1.0.md) | Review of the public interfaces before 1.0: what changed first, and the reasons for the compatibility promise |
 | [docs/RELEASING.md](docs/RELEASING.md) | How a release is made, what its archives hold, and how to check one |
 | [spec/](spec/README.md) | [Quint](https://quint-lang.org) models of the concurrent parts, checked with TLC |
 

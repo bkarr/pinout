@@ -31,7 +31,7 @@ use pinout_core::host::FakeHost;
 use pinout_core::managed::proto::{In, Out};
 use pinout_core::model::EVENTS;
 use pinout_core::objects::ObjectKind;
-use pinout_core::status::{ObjectInput, ObjectSample, RuntimeInput, SlotInput};
+use pinout_core::status::{ObjectInput, ObjectSample, ResourcesDoc, RuntimeInput, SlotInput};
 use pinout_core::testing::Harness;
 use serde_json::Value;
 
@@ -466,10 +466,10 @@ fn runtime_input() -> RuntimeInput {
         slots: vec![SlotInput {
             group: "worker".into(),
             index: 1,
-            metrics: BTreeMap::from([
-                ("rss_kb".to_owned(), serde_json::json!(51200)),
-                ("cpu_ms".to_owned(), serde_json::json!(1250)),
-            ]),
+            resources: ResourcesDoc {
+                rss_bytes: Some(52_428_800),
+                cpu_ms: Some(1250),
+            },
             ..SlotInput::default()
         }],
         ..RuntimeInput::default()

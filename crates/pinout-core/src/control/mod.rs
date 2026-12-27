@@ -33,12 +33,27 @@ impl Selector {
     }
 }
 
+/// As people read it: an instance is `group#index`, as in the log.
+impl std::fmt::Display for Selector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::All => f.write_str("*"),
+            Self::Group { name, qualifier } => match qualifier {
+                None => f.write_str(name),
+                Some(Qualifier::Pid(pid)) => write!(f, "{name} {pid}"),
+                Some(Qualifier::Index(i)) => write!(f, "{name}#{i}"),
+                Some(Qualifier::Var { name: var, value }) => write!(f, "{name} {var}={value}"),
+            },
+        }
+    }
+}
+
 /// The part of a selector that picks slots within a group.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Qualifier {
     /// The slot whose current process has this pid.
     Pid(u32),
-    /// `#index`.
+    /// `group#index`, or `group #index`.
     Index(u32),
     /// `name=value`: slots whose pinned value of `name` renders as `value`.
     Var {
@@ -98,7 +113,7 @@ pub enum Command {
         group: Option<String>,
     },
     /// `set <selector> name=value…`. The selector may be `*`, a group, or
-    /// a group with a pid or `#index`; a `name=value` qualifier would be
+    /// a group with an index or a pid; a `name=value` qualifier would be
     /// indistinguishable from the first setting.
     Set {
         /// Which instances.

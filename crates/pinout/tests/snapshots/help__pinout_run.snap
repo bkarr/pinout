@@ -19,7 +19,7 @@ Options:
 Exit status: 0 after a clean shutdown; 1 if the config is not valid (nothing
 was started); 2 after a runtime failure (startup aborted, a critical group
 failed, or a shutdown forced by a second signal); 3 if an object to be
-created already exists.
+created already exists, or another instance holds the lock of [app.lock].
 
 SIGTERM or SIGINT shuts the application down in order; a second one kills
 what is left.

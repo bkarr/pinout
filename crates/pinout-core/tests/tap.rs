@@ -89,6 +89,15 @@ fn phase(h: &Harness) -> Option<&'static str> {
     h.core.abstract_tap("q").map(|t| t.phase)
 }
 
+/// The phase of the first tap as the status document shows it.
+fn shown(h: &Harness) -> String {
+    let doc = h
+        .core
+        .status(h.now(), 1, &RuntimeInput::default())
+        .to_json();
+    doc["taps"][0]["phase"].as_str().unwrap().to_owned()
+}
+
 fn physical(h: &Harness, name: &str) -> String {
     h.core
         .objects()
@@ -213,19 +222,24 @@ fn tap_creates_the_queues_and_the_tee_and_repoints_every_writer() {
     );
     ack_last(&mut h, "w", 0);
     assert_eq!(phase(&h), Some("tapping"), "waits for every writer");
+    assert_eq!(shown(&h), "starting");
     ack_last(&mut h, "w", 1);
     assert_eq!(phase(&h), Some("tapped"));
     let (message, data) = document(&h);
     assert!(message.contains(&copy_queue.physical));
-    assert_eq!(data["tap"], tap);
-    assert_eq!(data["copy"], copy_queue.physical.as_str());
+    assert_eq!(data["id"], tap);
+    assert_eq!(data["unordered"], false);
     // The tap and the changed setting are visible (I-1).
     let doc = h
         .core
         .describe(h.now(), 1, false, &RuntimeInput::default())
         .to_json();
     assert_eq!(doc["taps"][0]["of"], "q");
-    assert_eq!(doc["taps"][0]["phase"], "tapped");
+    assert_eq!(doc["taps"][0]["phase"], "active");
+    // The reply names things as the document does.
+    for member in ["id", "kind", "of", "queue", "tap_queue"] {
+        assert_eq!(data[member], doc["taps"][0][member], "{member}");
+    }
     assert_eq!(doc["taps"][0]["queue"], copy_queue.physical.as_str());
     let w0 = &doc["stages"][0]["groups"][0]["slots"][0];
     assert_eq!(w0["settings"]["output"], tap_queue.physical.as_str());
@@ -500,7 +514,7 @@ fn a_writer_that_refuses_the_tap_fails_it_and_the_others_are_reverted() {
     assert!(!ok);
     assert_eq!(
         message,
-        "tap of `q` failed and was reverted: w #1 refused `set`: cannot reopen"
+        "tap of `q` failed and was reverted: w#1 refused `set`: cannot reopen"
     );
     let env = h.tap_env.as_ref().unwrap();
     assert!(env.writers.values().all(|w| !w.target_tap) && env.tap_empty());
@@ -519,7 +533,7 @@ fn a_writer_that_does_not_answer_the_tap_fails_it_after_10_s() {
     h.advance(2 * S);
     assert_eq!(phase(&h), None);
     let (ok, message) = h.last_done().unwrap();
-    assert!(!ok && message.contains("w #1 refused `set`: no answer within 10 s"));
+    assert!(!ok && message.contains("w#1 refused `set`: no answer within 10 s"));
 }
 
 /// verifies: MP-9b; spec: §10.7
@@ -532,9 +546,10 @@ fn a_refused_untap_step_suspends_the_untap_until_it_is_asked_again() {
     let id = last_id(&h, "w", 1);
     line(&mut h, "w", 1, &format!("nack {id} busy"));
     let (ok, message) = h.last_done().unwrap();
-    assert!(!ok && message.starts_with("untap of `q` suspended: w #1 refused `hold`: busy"));
+    assert!(!ok && message.starts_with("untap of `q` suspended: w#1 refused `hold`: busy"));
     // Nothing was undone: the data path stays whole, the tee runs on.
     assert_eq!(phase(&h), Some("holding"));
+    assert_eq!(shown(&h), "ending");
     assert!(h.core.abstract_tap("q").unwrap().suspended);
     h.advance(60 * S);
     assert_eq!(phase(&h), Some("holding"));
@@ -888,7 +903,7 @@ fn tap_output_copies_the_lines_of_the_selected_instances_to_a_queue() {
     assert_eq!(who, [("w".to_owned(), 0), ("w".to_owned(), 1)]);
     let (message, data) = document(&h);
     assert!(message.contains(&queue.physical));
-    assert_eq!(data["tap"], tap);
+    assert_eq!(data["id"], tap);
     assert_eq!(data["queue"], queue.physical.as_str());
     let doc = h
         .core
@@ -897,6 +912,10 @@ fn tap_output_copies_the_lines_of_the_selected_instances_to_a_queue() {
     assert_eq!(doc["taps"][0]["kind"], "output");
     assert_eq!(doc["taps"][0]["phase"], "active");
     assert!(doc["taps"][0].get("dropped").is_none(), "not known: {doc}");
+    let (_, data) = document(&h);
+    for member in ["id", "kind", "of", "queue"] {
+        assert_eq!(data[member], doc["taps"][0][member], "{member}");
+    }
     // A second one, of one instance, is independent.
     h.command("@reply=r tap-output u #0");
     let Effect::StartOutputTap { tap: second, .. } = expect!(h, Effect::StartOutputTap { .. })
@@ -904,6 +923,11 @@ fn tap_output_copies_the_lines_of_the_selected_instances_to_a_queue() {
         unreachable!()
     };
     assert_ne!(second, tap);
+    let doc = h
+        .core
+        .status(h.now(), 1, &RuntimeInput::default())
+        .to_json();
+    assert_eq!(doc["taps"][1]["of"], "u#0");
     h.command(&format!("@reply=r untap-output {tap}"));
     let _ = expect!(h, Effect::StopOutputTap { tap: t } if *t == tap);
     assert_eq!(

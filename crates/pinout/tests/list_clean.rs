@@ -113,7 +113,8 @@ fn list_and_clean_after_pinout_was_killed() {
     );
     let out = pinout(&["list", "--json"]);
     let all: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    let mine = all
+    assert_eq!(all["v"], 1);
+    let mine = all["instances"]
         .as_array()
         .unwrap()
         .iter()
@@ -121,7 +122,7 @@ fn list_and_clean_after_pinout_was_killed() {
         .unwrap();
     assert_eq!(
         *mine,
-        serde_json::json!({"id": app, "pid": owner, "alive": false, "uptime_seconds": null})
+        serde_json::json!({"id": app, "pid": owner, "alive": false, "uptime_s": null})
     );
 
     // clean.

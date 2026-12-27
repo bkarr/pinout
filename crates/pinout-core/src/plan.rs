@@ -1157,7 +1157,21 @@ pub fn launch_plan(
             Output::Log => OutputPlan::Log,
             Output::Null => OutputPlan::Null,
             Output::Inherit => OutputPlan::Inherit,
-            Output::File(t) => OutputPlan::File(c.text(t, scope)),
+            Output::File(t) => {
+                let path = c.text(t, scope);
+                if !path.unknown && !path.text.contains('/') {
+                    c.error(
+                        &t.at,
+                        "group::option",
+                        format!(
+                            "output `{0}` is not `log`, `null` or `inherit`; for a file of that \
+                             name write `./{0}`",
+                            path.display()
+                        ),
+                    );
+                }
+                OutputPlan::File(path)
+            }
         },
         stdout_level: g.stdout_level,
         stderr_level: g.stderr_level,

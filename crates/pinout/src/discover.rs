@@ -383,8 +383,8 @@ pub fn list_text(instances: &[Instance]) -> String {
     out
 }
 
-/// `pinout list --json`: an array of
-/// `{"id", "pid", "alive", "uptime_seconds"}`.
+/// `pinout list --json`: the document of
+/// [`pinout_core::docschema::list_schema`].
 #[must_use]
 pub fn list_json(instances: &[Instance]) -> String {
     let items: Vec<serde_json::Value> = instances
@@ -394,11 +394,12 @@ pub fn list_json(instances: &[Instance]) -> String {
                 "id": i.app_id,
                 "pid": i.pid,
                 "alive": i.alive,
-                "uptime_seconds": i.uptime.map(|u| u.as_secs()),
+                "uptime_s": i.uptime.map(|u| u.as_secs()),
             })
         })
         .collect();
-    let mut text = serde_json::Value::Array(items).to_string();
+    let doc = serde_json::json!({ "v": 1, "instances": items });
+    let mut text = doc.to_string();
     text.push('\n');
     text
 }
@@ -654,12 +655,17 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&list_json(&[b, a])).unwrap();
         assert_eq!(
             v,
-            serde_json::json!([
-                {"id": "board", "pid": 77, "alive": false, "uptime_seconds": null},
-                {"id": "demo_eu1", "pid": 4242, "alive": true, "uptime_seconds": 7509},
-            ])
+            serde_json::json!({"v": 1, "instances": [
+                {"id": "board", "pid": 77, "alive": false, "uptime_s": null},
+                {"id": "demo_eu1", "pid": 4242, "alive": true, "uptime_s": 7509},
+            ]})
         );
-        assert_eq!(list_json(&[]), "[]\n");
+        let schema = pinout_core::docschema::list_schema(true);
+        let valid =
+            |doc: &serde_json::Value| jsonschema::validator_for(&schema).unwrap().is_valid(doc);
+        assert!(valid(&v));
+        assert_eq!(list_json(&[]), "{\"v\":1,\"instances\":[]}\n");
+        assert!(!valid(&serde_json::json!([])));
         for (secs, text) in [
             (12, "12s"),
             (423, "7m 3s"),

@@ -1354,10 +1354,8 @@ writes = ["work_q"]
         for stage in doc["stages"].as_array_mut().unwrap() {
             for group in stage["groups"].as_array_mut().unwrap() {
                 for slot in group["slots"].as_array_mut().unwrap() {
-                    slot["metrics"] = Value::Null;
+                    slot["resources"] = Value::Null;
                     slot["uptime_s"] = Value::Null;
-                    slot["cpu_ms"] = Value::Null;
-                    slot["rss_kb"] = Value::Null;
                 }
             }
         }

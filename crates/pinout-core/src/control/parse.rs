@@ -9,6 +9,11 @@
 //! percent-encoded (`%20` for a space), so names and values can hold
 //! anything. Syntax characters (`*`, `#`, `=`, `@`) count only when they
 //! are written literally. [`render`] is the inverse of [`parse`].
+//!
+//! `group#index` is one word, so a shell passes it on unquoted, and it is
+//! how pinout's log and status name an instance. `group #index`, two
+//! words, means the same and is what [`render`] writes: every release
+//! reads it.
 
 use std::fmt::Write as _;
 
@@ -17,6 +22,10 @@ use crate::model::LogLevel;
 
 /// Longest accepted line, in bytes.
 pub const MAX_LINE: usize = 4096;
+
+/// `reload no-overlay` removes the overlay, so no group can have this
+/// name.
+pub(crate) const NO_OVERLAY: &str = "no-overlay";
 
 const LEVELS: &[(&str, LogLevel)] = &[
     ("debug", LogLevel::Debug),
@@ -108,8 +117,9 @@ fn number<T: std::str::FromStr>(token: &str, what: &str) -> Result<T, Rejection>
 }
 
 fn name(token: &str, what: &str) -> Result<String, Rejection> {
-    if token.contains('=') || token.starts_with(['#', '@', '*']) {
-        return reject(format!("{token:?} is not a {what} name"));
+    if token.contains(['=', '#']) || token.starts_with(['@', '*']) {
+        let a = if what == "object" { "an" } else { "a" };
+        return reject(format!("{token:?} is not {a} {what} name"));
     }
     let n = decode(token)?;
     if n.is_empty() {
@@ -151,6 +161,16 @@ fn selector(args: &[&str]) -> Result<Selector, Rejection> {
         [] => reject("missing selector"),
         ["*"] => Ok(Selector::All),
         ["*", ..] => reject("`*` takes no qualifier"),
+        [word, rest @ ..] if word.split_once('#').is_some_and(|(g, _)| !g.is_empty()) => {
+            let (g, i) = word.split_once('#').unwrap_or((word, ""));
+            if !rest.is_empty() {
+                return reject(format!("{word:?} takes no further qualifier"));
+            }
+            Ok(Selector::Group {
+                name: name(g, "group")?,
+                qualifier: Some(Qualifier::Index(number(i, "index")?)),
+            })
+        }
         [g] => Ok(Selector::Group {
             name: name(g, "group")?,
             qualifier: None,
@@ -214,7 +234,7 @@ fn command(verb: &str, args: &[&str]) -> Result<Command, Rejection> {
         },
         "reload" => match args {
             [] => Command::Reload(None),
-            ["no-overlay"] => Command::ReloadOverlay(None),
+            [o] if *o == NO_OVERLAY => Command::ReloadOverlay(None),
             [o] if o.starts_with("overlay=") => {
                 let (_, path) = pair(o)?;
                 if path.is_empty() {
@@ -226,7 +246,7 @@ fn command(verb: &str, args: &[&str]) -> Result<Command, Rejection> {
             [_, _, ..]
                 if args
                     .iter()
-                    .any(|a| *a == "no-overlay" || a.starts_with("overlay=")) =>
+                    .any(|a| *a == NO_OVERLAY || a.starts_with("overlay=")) =>
             {
                 return reject(
                     "an overlay applies to the whole application: it cannot be combined \

@@ -572,3 +572,48 @@ seq = { counter = { start = 100, step = 1 } }
     );
     run.shutdown(0);
 }
+
+/// verifies: C-1b, CLI-1b; spec: §8.4, §14.4
+///
+/// An instance is named in one word, so that a shell does not take its
+/// index for a comment: unquoted, `b#1` is the instance, and only it is
+/// restarted. The log prints the same word.
+#[test]
+fn an_instance_can_be_named_in_a_shell_without_quotes() {
+    let mut run = Run::start(
+        "shellname",
+        r#"
+[[stage]]
+name = "s"
+groups = ["b"]
+
+[process.b]
+instances = 2
+working_dir = "{dir}"
+exec = "{testproc}"
+args = "--hang"
+settle = "20ms"
+"#,
+    );
+    run.wait_running();
+    let before = slots(&json_of(&run.ctl_ok(&["status"])));
+    let out = Command::new("/bin/sh")
+        .arg("-c")
+        .arg(format!(
+            "{} ctl {} restart b#1",
+            pinout_bin().display(),
+            run.target()
+        ))
+        .output()
+        .unwrap();
+    assert_eq!(text(&out.stdout).trim(), "restart: 1 done");
+    let after = slots(&json_of(&run.ctl_ok(&["status"])));
+    assert_eq!(after[0].1["pid"], before[0].1["pid"], "b#0 was left alone");
+    assert_ne!(after[1].1["pid"], before[1].1["pid"], "b#1 was restarted");
+    let shown = Command::new(pinout_bin())
+        .args(["status", &run.id])
+        .output()
+        .unwrap();
+    assert!(text(&shown.stdout).contains("    b#1 ready pid "));
+    run.shutdown(0);
+}

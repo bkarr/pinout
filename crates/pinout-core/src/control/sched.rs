@@ -271,12 +271,7 @@ impl Core {
                 }
             }
             Command::TapOutput(selector) => {
-                // The selector as text, for the status document.
-                let text = super::parse::render(&Command::TapOutput(selector.clone()));
-                let text = text
-                    .strip_prefix("tap-output ")
-                    .map_or(text.clone(), str::to_owned);
-                if let Err(why) = self.tap_output_command(&selector, text, to, cx) {
+                if let Err(why) = self.tap_output_command(&selector, to, cx) {
                     refuse(why, cx);
                 }
             }

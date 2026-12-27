@@ -14,9 +14,9 @@ Commands:
   clean     Remove what a dead application instance left behind: its processes, its shared objects and its manifest
   status    Show the status of a running application
   describe  Describe a running application: groups, objects and wiring
-  schema    Print a JSON Schema: of the config format, or of the status or describe document
+  schema    Print a JSON Schema: of the config format, or of the status, describe or list document
   map       Read or change a shared map of a running application
-  mcp       Serve the Model Context Protocol on stdin and stdout: tools for the maps of a running application
+  mcp       Serve the Model Context Protocol on stdin and stdout: tools to read and change the maps of a running application, to watch it and to control it
   help      Print this message or the help of the given subcommand(s)
 
 Options:

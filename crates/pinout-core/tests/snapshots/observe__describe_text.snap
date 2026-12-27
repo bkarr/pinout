@@ -6,7 +6,7 @@ demo (pid 48121): running, up 10m10s
 notifications dropped: 2
 stage base: started
   reader: 1/1 ready
-    #0 ready pid 1001 up 10m10s
+    reader#0 ready pid 1001 up 10m10s
       argv: /bin/reader --out query_q_4242
       working_dir: /srv
       env PINOUT_INSTANCE=demo_4242
@@ -15,7 +15,7 @@ stage base: started
       env PINOUT_INDEX=0
 stage workers: started
   handler: 2/2 ready, min_ready 1
-    #0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (SIGSEGV, core dumped)
+    handler#0 ready pid 1005 up 9s restarts 1 last exit: signal 11 (SIGSEGV, core dumped)
       vars: port=29000
       argv: /bin/handler --port 29000 --board board_4242
       working_dir: /srv/handler
@@ -25,7 +25,7 @@ stage workers: started
       env PINOUT_APP=demo
       env PINOUT_GROUP=handler
       env PINOUT_INDEX=0
-    #1 ready pid 1003 up 10m10s status: warming up
+    handler#1 ready pid 1003 up 10m10s status: warming up
       vars: port=29001
       argv: /bin/handler --port 29001 --board board_4242
       working_dir: /srv/handler
@@ -37,7 +37,7 @@ stage workers: started
       env PINOUT_INDEX=1
 tools:
   probe: 1/1 ready
-    #0 ready pid 1004 up 10m10s
+    probe#0 ready pid 1004 up 10m10s
       argv: /bin/probe
       working_dir: /srv
       env PINOUT_INSTANCE=demo_4242

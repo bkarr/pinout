@@ -791,7 +791,7 @@ impl Core {
     fn name_of(&self, id: SlotId) -> String {
         self.label(id).map_or_else(
             || format!("slot {}", id.0),
-            |l| format!("{} #{}", l.group, l.index),
+            |l| format!("{}#{}", l.group, l.index),
         )
     }
 

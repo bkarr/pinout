@@ -2,7 +2,7 @@
 source: crates/pinout/tests/help.rs
 expression: "help(&[&name])"
 ---
-Print a JSON Schema: of the config format, or of the status or describe document
+Print a JSON Schema: of the config format, or of the status, describe or list document
 
 Usage: pinout schema [KIND]
 
@@ -14,6 +14,7 @@ Arguments:
           - config:   The config format
           - status:   The status document (`pinout status --json`)
           - describe: The describe document (`pinout describe --json`)
+          - list:     The list of instances (`pinout list --json`)
           
           [default: config]
 

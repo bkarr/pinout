@@ -25,8 +25,8 @@ use crate::objects::manifest::Manifest;
 
 /// How a tool's description explains instance selectors (spec §8.4).
 const SELECTORS: &str = "Instances are chosen by a selector: `*` (every group), a group, or a \
-     group and then, as a separate word, `#<index>`, a pid, or `name=value`: `worker #2`, \
-     `worker 48211`, `worker region=eu`.";
+     group and `#<index>` in one word (`worker#2`), or a group and, as a separate word, a \
+     pid or `name=value`: `worker 48211`, `worker region=eu`.";
 
 /// The longest `output_tail` listens.
 pub const TAIL_MAX_S: u64 = 60;
@@ -197,7 +197,7 @@ impl AppTool {
                     props(&[
                         (
                             "selector",
-                            json!({"type": "string", "description": "Which instances: `*`, `worker`, `worker #2`."}),
+                            json!({"type": "string", "description": "Which instances: `*`, `worker`, `worker#2`."}),
                         ),
                         (
                             "seconds",
@@ -228,7 +228,7 @@ impl AppTool {
                 (
                     format!(
                         "Send one control command to the application and return its outcome, \
-                         e.g. `restart worker #2`, `scale worker 4`, `stop worker`, \
+                         e.g. `restart worker#2`, `scale worker 4`, `stop worker`, \
                          `loglevel debug`. {SELECTORS} This session may send {}.{held}",
                         channel.commands()
                     ),
@@ -450,7 +450,7 @@ impl Calls<'_> {
         .unwrap_or(TAIL_LINES_DEFAULT);
         let tap = self.document(&format!("tap-output {}", selector.trim()))?;
         let (Some(id), Some(queue)) = (
-            tap.get("tap").and_then(Json::as_u64),
+            tap.get("id").and_then(Json::as_u64),
             tap.get("queue").and_then(Json::as_str),
         ) else {
             return Err(ToolError::new(format!(

@@ -5,6 +5,45 @@ here from the first usable version on.
 
 ## Unreleased
 
+The public interfaces have been reviewed before 1.0
+(docs/INTERFACES-1.0.md), and this version makes the changes that would
+break someone afterwards. **Configs, scripts and programs may need these
+changes:**
+
+- **`output` of a group must be `log`, `null`, `inherit` or a path with a
+  `/` in it.** Write `"./server.log"` for `"server.log"`. Before, a misspelt
+  word such as `"nul"` silently made a file of that name.
+- **`pinout list --json`** prints `{"v": 1, "instances": [...]}` in place of
+  the bare list, and `uptime_seconds` is now `uptime_s`. `pinout schema
+  list` prints its schema.
+- **Status and describe documents**: what pinout measures of a process has
+  moved from `metrics` to `resources`: `cpu_ms`, and `rss_bytes` (in bytes)
+  in place of `rss_kb`. `metrics` holds only what the process itself
+  reports, which pinout's values could overwrite before. The count
+  `pinout.managed_dropped` is now the member `messages_dropped`.
+- **Taps**: `phase` in the documents is `starting`, `active` or `ending`,
+  no longer a step of the protocol. The replies to `tap` and `tap-output`
+  use the names of the status document: `id` for `tap`, `of` for `object`,
+  `queue` for `copy`, and `kind`.
+- **`required` in an `on_stop` action** is an error. It never had an
+  effect.
+- **A group cannot be called `no-overlay`**: `reload no-overlay` removes
+  the overlay.
+
+Other changes:
+
+- **Added: `server#2` names one instance**, wherever a selector is allowed.
+  Use it in place of `server '#2'`: it needs no quotes, and it is what the
+  log prints. Without the quotes, `restart server #2` restarts the whole
+  group, because a shell takes `#2` for a comment. The two-word form still
+  works, and `status` now shows `server#2` too.
+- **Changed**: `pinout map ... --json` has `"v": 1` in the documents of
+  `get`, `add`, `put` and `update`.
+- **Compatibility from 1.0 on**: REQUIREMENTS §4 now says what is covered,
+  what a 1.x release may add, and what is not public. The memory layout of
+  libshr's queues and maps is covered: no 1.x release will require
+  programs to be rebuilt.
+
 ## 0.4.3 (2026-12-26)
 
 This version fixes faults in restarts and reloads that are in 0.4.2 too:

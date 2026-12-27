@@ -29,7 +29,8 @@
               "last_exit": null,
               "vars": {},
               "status": null,
-              "metrics": {}
+              "metrics": {},
+              "resources": {}
             }
           ]
         }
@@ -59,7 +60,8 @@
                 "port": 29000
               },
               "status": null,
-              "metrics": {}
+              "metrics": {},
+              "resources": {}
             },
             {
               "index": 1,
@@ -73,9 +75,10 @@
                 "port": 29001
               },
               "status": null,
-              "metrics": {
+              "metrics": {},
+              "resources": {
                 "cpu_ms": 1250,
-                "rss_kb": 51200
+                "rss_bytes": 52428800
               }
             }
           ]
@@ -96,7 +99,8 @@
               "last_exit": null,
               "vars": {},
               "status": null,
-              "metrics": {}
+              "metrics": {},
+              "resources": {}
             }
           ]
         }
@@ -173,7 +177,7 @@
       "id": 1,
       "kind": "queue",
       "of": "out_q",
-      "phase": "tapped",
+      "phase": "active",
       "queue": "pinout_rt_compat_4242_2",
       "tap_queue": "pinout_rt_compat_4242_1",
       "dropped": 0

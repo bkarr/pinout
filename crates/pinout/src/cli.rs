@@ -77,8 +77,8 @@ Exit status: 0 on success; 4 if the target was not found or is ambiguous;
         #[arg(long)]
         history: bool,
     },
-    /// Print a JSON Schema: of the config format, or of the status or
-    /// describe document.
+    /// Print a JSON Schema: of the config format, or of the status,
+    /// describe or list document.
     #[command(after_help = "\
 The document schemas accept members they do not list: a later release of
 format version 1 may add members, but never removes or changes one.")]
@@ -162,8 +162,9 @@ a usage error."
         #[arg(long)]
         fence: Option<String>,
     },
-    /// Serve the Model Context Protocol on stdin and stdout: tools for the
-    /// maps of a running application.
+    /// Serve the Model Context Protocol on stdin and stdout: tools to read
+    /// and change the maps of a running application, to watch it and to
+    /// control it.
     Mcp {
         /// `<app_id>` or `<app_id>:<pid>`.
         target: String,
@@ -179,6 +180,8 @@ pub enum SchemaOf {
     Status,
     /// The describe document (`pinout describe --json`).
     Describe,
+    /// The list of instances (`pinout list --json`).
+    List,
 }
 
 impl Command {
@@ -207,7 +210,7 @@ impl Command {
 Exit status: 0 after a clean shutdown; 1 if the config is not valid (nothing
 was started); 2 after a runtime failure (startup aborted, a critical group
 failed, or a shutdown forced by a second signal); 3 if an object to be
-created already exists.
+created already exists, or another instance holds the lock of [app.lock].
 
 SIGTERM or SIGINT shuts the application down in order; a second one kills
 what is left.")]
@@ -259,7 +262,7 @@ pub struct CheckArgs {
 #[command(after_help = "\
 Examples:
   pinout ctl demo restart server
-  pinout ctl demo restart server '#2'
+  pinout ctl demo restart server#2
   pinout ctl demo:4242 shutdown --no-wait
 
 Commands:
@@ -272,17 +275,21 @@ Commands:
   scale <group> <n>                     set the number of instances
   reload [<group>]                      read the config again and apply it
   reload overlay=<file> | no-overlay    apply or remove an overlay
-  status | describe [history]           print the status or describe document
+  status | describe [history]           print the document as JSON (as text:
+                                        `pinout status`, `pinout describe`)
   loglevel <level> [<group>]            change the log level
-  set <selector> name=value...          change settings of managed instances
+  set <instances> name=value...         change settings of managed instances
   tap <object> [unordered]              observe a queue through a copy queue
   untap <object> [unordered]            end a queue tap
   tap-output <selector>                 copy output lines to a queue
   untap-output <tap id>                 end an output tap
   snapshot <object> [path]              write a snapshot of a map
+  approve <id> | deny <id>              run or drop a command held for approval
 
 A selector is `*` (every group but the tool groups), `<group>`,
-`<group> '#<index>'`, `<group> <pid>` or `<group> <name>=<value>`.
+`<group>#<index>`, `<group> <pid>` or `<group> <name>=<value>`; quote `*`
+in a shell. For `set`, every name=value is a setting, so its instances are
+`*`, `<group>`, `<group>#<index>` or `<group> <pid>`.
 
 Exit status: 0 if the command was carried out (with --no-wait: delivered);
 4 if the target was not found or is ambiguous; 5 if the command was delivered

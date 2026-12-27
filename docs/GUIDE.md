@@ -164,21 +164,21 @@ $bin/pinout status quotes
 quotes (pid 48121): running, up 3s
 stage store: started
   writer: 1/1 ready, critical
-    #0 ready pid 48129 up 3s
+    writer#0 ready pid 48129 up 3s
   auditor: 1/1 ready
-    #0 ready pid 48130 up 3s
+    auditor#0 ready pid 48130 up 3s
 stage serve: started
   server: 2/2 ready, min_ready 1
-    #0 ready pid 48131 up 2s
+    server#0 ready pid 48131 up 2s
       vars: port=29100
-    #1 ready pid 48132 up 2s
+    server#1 ready pid 48132 up 2s
       vars: port=29101
 stage feed: started
   reader: 1/1 ready
-    #0 ready pid 48133 up 2s
+    reader#0 ready pid 48133 up 2s
   ticker: 2/2 ready
-    #0 ready pid 48134 up 2s status: ticking
-    #1 ready pid 48135 up 2s status: ticking
+    ticker#0 ready pid 48134 up 2s status: ticking
+    ticker#1 ready pid 48135 up 2s status: ticking
 objects:
   requests_q (queue requests_q_48121, owned) count=0 idle_ms=2000
   replies_q (queue replies_q_48121, owned) count=0 idle_ms=2000
@@ -698,16 +698,18 @@ A slot's state is one of `idle`, `starting`, `ready`, `backoff`,
 | `reload [<group>]` | Apply the config file again (§9). |
 | `reload overlay=<file>` / `reload no-overlay` | Apply or remove an overlay (§9). |
 | `loglevel <level> [<group>]` | Change the log level of pinout, or of one group's output. |
-| `set <selector> name=value…` | Change settings of managed processes (§10). |
+| `set <instances> name=value…` | Change settings of managed processes (§10). The instances are `*`, a group, `group#index` or a group and a pid; every `name=value` is a setting. |
 | `tap <queue>`, `untap <queue>` | Tap a queue (§10). |
 | `tap-output <selector>`, `untap-output <id>` | Copy a slot's output to a queue. |
 | `snapshot <map> [path]` | Write a map snapshot now. |
 
-A **selector** picks slots: `server` (the whole group), `server '#2'`
-(slot 2), `server 48131` (by pid), `server port=29101` (by a pinned
-variable), or `*` (every group). For example,
-`pinout ctl quotes stop server '#2'`. The qualifier is a separate word,
-and `#` needs quoting in the shell.
+A **selector** picks slots: `server` (the whole group), `server#1` (slot
+1, as the log and `status` write it), `server 48131` (by pid), `server
+port=29101` (by a pinned variable), or `*` (every group; quote it in a
+shell). For example, `pinout ctl quotes stop server#1`.
+
+Write `server#1` as **one word**. With a space, `server #1`, the shell
+takes `#1` for a comment, and the command acts on the whole group.
 
 `ctl` exits 0 on success, 5 if the command was refused or failed, 4 if
 the target was not found, and 2 if no answer came in time (`--timeout`;
@@ -779,7 +781,7 @@ Commands still waiting at shutdown are refused.
 | 0 | Clean shutdown. |
 | 1 | The config is invalid; nothing was started. |
 | 2 | Runtime failure: an aborted startup, a failed critical group, `abort`, a failed snapshot. |
-| 3 | An object to be created already exists. |
+| 3 | An object to be created already exists, or another instance holds the lock of `[app.lock]`. |
 | 4 | Target not found, or more than one matches. |
 | 5 | A control command was refused or failed. |
 | 64 | Usage error. |
@@ -980,7 +982,7 @@ pinout status counter
 counter (pid 48200): running, up 5s
 stage main: started
   counter: 1/1 ready
-    #0 ready pid 48208 up 5s status: 10 so far
+    counter#0 ready pid 48208 up 5s status: 10 so far
 ```
 
 Settings are templates, so write their values as strings
@@ -1008,9 +1010,10 @@ pinout ctl quotes tap ticks_q
 
 ```json
 {
-  "tap": 1,
-  "object": "ticks_q",
-  "copy": "pinout_rt_quotes_48121_2",
+  "id": 1,
+  "kind": "queue",
+  "of": "ticks_q",
+  "queue": "pinout_rt_quotes_48121_2",
   "tap_queue": "pinout_rt_quotes_48121_1",
   "unordered": false
 }
@@ -1019,7 +1022,7 @@ pinout ctl quotes tap ticks_q
 pinout creates a tap queue and a copy queue, starts a small forwarder (the
 **tee**) from the tap queue to `ticks_q`, and switches the writers to the
 tap queue. The auditor still gets every item, in order. Read the copies
-from the queue named in `copy`, using any libshr reader. If the reader
+from the queue named in `queue`, using any libshr reader. If the reader
 falls behind, copies are dropped and counted; the data path never waits
 for it.
 
@@ -1039,7 +1042,7 @@ stderr onto a new queue, as `[stage, group, index, pid, out|err, line]`.
 It works for any process, managed or not:
 
 ```sh
-pinout ctl quotes tap-output server '#0'   # reply names the queue
+pinout ctl quotes tap-output server#0   # reply names the queue
 pinout ctl quotes untap-output 1
 ```
 
@@ -1168,7 +1171,7 @@ tools for the application's maps: `map_get`, `map_scan`, `map_add`,
 `map_put`, `map_update` and `map_delete`. It also has tools for the
 application itself: `status`, `describe`, `object_metrics`,
 `output_tail`, which listens to some instances' output for a few seconds,
-and `control`, which sends a command such as `restart worker #2`. An agent that can use MCP
+and `control`, which sends a command such as `restart worker#2`. An agent that can use MCP
 servers starts it as one, for example in an `.mcp.json`:
 
 ```json
@@ -1241,7 +1244,8 @@ format = "text"         # or json
 
 Process output goes to pinout's log, stdout at `info` and stderr at
 `error`, tagged with stage, group, index and pid. Per group,
-`output = "null" | "inherit" | "<path>"` sends it elsewhere.
+`output = "null" | "inherit" | "<path>"` sends it elsewhere. A path has a
+`/` in it: `"./server.log"`.
 `ctl <app> loglevel debug` changes the level while running.
 
 ### Health endpoint
@@ -1265,6 +1269,9 @@ notify = "events_q"            # pinout puts an item on this queue for each even
 events  = ["failed", "degraded"]
 command = "page-oncall '${event.group}#${event.index}: ${event.detail}'"
 ```
+
+In the command, `event` is always the event, so a variable of your own
+called `event` cannot be read there.
 
 Events: `started`, `ready`, `exited`, `backoff`, `failed`, `stopped`,
 `stage-started`, `stage-stopped`, `app-state`, `degraded`, `recovered`.

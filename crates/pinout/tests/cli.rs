@@ -428,7 +428,7 @@ fn every_subcommand_of_the_synopsis_is_declared() {
 /// verifies: CFG-8, CLI-1f, O-5, X-4; spec: §14.1, §12.5
 ///
 /// `pinout schema` prints a JSON Schema of the config format, and
-/// `pinout schema status|describe` those of the documents.
+/// `pinout schema status|describe|list` those of the documents.
 #[cfg(feature = "p2")]
 #[test]
 fn schema_prints_a_json_schema() {
@@ -451,6 +451,9 @@ fn schema_prints_a_json_schema() {
         );
     }
     assert_eq!(schema, json_of(&pinout(dir.path(), &["schema", "config"])));
+    let list = json_of(&pinout(dir.path(), &["schema", "list"]));
+    assert_eq!(list["title"], "pinout list document");
+    assert_eq!(list["required"], serde_json::json!(["v", "instances"]));
     // The schemas of the documents (spec §12.5): open to later members.
     for (kind, title, extra) in [
         ("status", "pinout status document", None),
