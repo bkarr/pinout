@@ -1666,20 +1666,37 @@ poll = "20ms"
             header = header("")
         )
     };
-    let mut run = Run::start_with("it30", &config("one"), &[]);
-    run.wait_running();
-    let a = run.pid_of(0, "a", 0);
-    let mark = run.mark();
-    // Written in two steps, as an editor or a deploy would.
-    let path = run.path("app.toml");
-    let new = fill(&config("two"), &run.id, run.dir.path());
-    std::fs::write(&path, &new[..new.len() / 2]).unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    // Taken before the write: the watch sees the change after it, and its
-    // timer does not fire early, so the reload is at least the settle time
-    // after this, however long this thread waits for the CPU in between.
-    let written = Instant::now();
-    std::fs::write(&path, &new).unwrap();
+    // A machine that stalls for the settle time between the writes leaves
+    // the file still for that long, and pinout is right to load what is
+    // there. Nothing is learnt from that, so it is tried again.
+    let mut attempts = 0;
+    let (mut run, a, mark, written) = loop {
+        let mut run = Run::start_with("it30", &config("one"), &[]);
+        run.wait_running();
+        let a = run.pid_of(0, "a", 0);
+        let mark = run.mark();
+        // Written in two steps, as an editor or a deploy would.
+        let path = run.path("app.toml");
+        let new = fill(&config("two"), &run.id, run.dir.path());
+        let first = Instant::now();
+        std::fs::write(&path, &new[..new.len() / 2]).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        // Taken before the write: the watch sees the change after it, and
+        // its timer does not fire early, so the reload is at least the
+        // settle time after this, however long this thread waits for the
+        // CPU in between.
+        let written = Instant::now();
+        std::fs::write(&path, &new).unwrap();
+        // No change was seen before `first`, so no reload came before the
+        // file was whole.
+        let took = first.elapsed();
+        if took < Duration::from_millis(280) {
+            break (run, a, mark, written);
+        }
+        attempts += 1;
+        assert!(attempts < 10, "the writes took {took:?}, ten times over");
+        run.shutdown(0);
+    };
     let (at, _) = run.wait_after(mark, "the watch's reload", |r| {
         msg(r).starts_with("command from watch") && msg(r).ends_with("reload")
     });
