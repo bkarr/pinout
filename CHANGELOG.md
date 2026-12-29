@@ -5,6 +5,16 @@ here from the first usable version on.
 
 ## Unreleased
 
+- **libshr 0.21.4 is built in.** The memory layout is still that of 0.21.0,
+  so programs built with 0.21.0 or later still work with an application's
+  queues and maps.
+- **Fixed** (in libshr): with very unlucky timing, a queue could stop working,
+  after which adds or removes never return. Neither of the two causes has been
+  seen outside a test. One is gone from queues that this version creates, so
+  stop and start running applications. The other is in the programs that use a
+  queue, on aarch64 before ARMv8.4 (Graviton2, for example): rebuild them with
+  libshr 0.21.4.
+
 ## 0.5.0 (2026-12-27)
 
 The public interfaces have been reviewed before 1.0
