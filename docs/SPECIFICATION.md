@@ -176,7 +176,7 @@ the shared library instead), and links `rt` and `pthread`. A libshr that
 leaves its 16-byte compare-and-swap to libatomic (before 0.21.2, on aarch64)
 is refused. It reads the libshr version from the tree's `VERSION` file and
 passes it on; `shr::LIBSHR_VERSION` holds it. pinout is built and tested
-against libshr 0.21.3, the release named in `libshr.rev`.
+against libshr 0.21.4, the release named in `libshr.rev`.
 
 `shr` wraps it safely. Every kind implements one trait, which is the whole
 of what a new kind must provide (SO-1b):
@@ -2713,7 +2713,7 @@ pinout mcp      <target>                                         (P3)
 `[vars...]` are variable files and `name=value` pairs, in any order; later
 wins (§4.2). `pinout --version` prints pinout's version and the version
 of libshr the binary was built against and links (NF-2a): `pinout 0.5.0
-(libshr 0.21.3)`. `tee` is hidden
+(libshr 0.21.4)`. `tee` is hidden
 from the command list of `--help`. A pinout built without the `p2` cargo
 feature keeps the P2 subcommands in its `--help` and refuses them with a
 message.
@@ -2911,7 +2911,7 @@ names no requirement fails it.
 
 | # | Content | Exit criterion | Status |
 |---|---|---|---|
-| M1 | `libshr-sys`, `shr` (queue, map), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI | Built against libshr 0.21.3; tested in CI on x86_64 and aarch64. No `bindgen` feature; skiplist not bound. |
+| M1 | `libshr-sys`, `shr` (queue, map), `ObjectKind` | Queue round-trip on x86_64 and aarch64 CI | Built against libshr 0.21.4; tested in CI on x86_64 and aarch64. No `bindgen` feature; skiplist not bound. |
 | M2 | Config model, variables, templates, expressions, `check` | Example config (§3.8) validates, with complete error reports | Built. |
 | M3 | Objects, stages, instance lifecycle, checks, stop, restart policy, backoff, criticality, logging, child output | Integration scenarios for stages, restart and stop pass | Built. |
 | M4 | Control queue, selectors, scheduler, `ctl`, `list`, `clean`, signals, `/health`, jobs, hooks, daemon | **All P1 requirements met** — first usable version | Built; every P1 requirement has a tagged test. |
