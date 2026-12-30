@@ -5,15 +5,20 @@ here from the first usable version on.
 
 ## Unreleased
 
-- **libshr 0.21.4 is built in.** The memory layout is still that of 0.21.0,
+- **libshr 0.21.6 is built in.** The memory layout is still that of 0.21.0,
   so programs built with 0.21.0 or later still work with an application's
-  queues and maps.
+  queues and maps. Rebuild programs that use a queue with libshr 0.21.6: they
+  get its fixes only then.
 - **Fixed** (in libshr): with very unlucky timing, a queue could stop working,
   after which adds or removes never return. Neither of the two causes has been
   seen outside a test. One is gone from queues that this version creates, so
   stop and start running applications. The other is in the programs that use a
-  queue, on aarch64 before ARMv8.4 (Graviton2, for example): rebuild them with
-  libshr 0.21.4.
+  queue, on aarch64 before ARMv8.4 (Graviton2, for example).
+- **Fixed** (in libshr): after one `shr_q_prod` on a queue, by any program,
+  nothing waited on that queue any more. On its control queue that made pinout
+  use a whole processor from then on.
+- **Fixed** (in libshr): a queue could for a moment report itself empty while
+  it held an item. No item was lost.
 
 ## 0.5.0 (2026-12-27)
 
