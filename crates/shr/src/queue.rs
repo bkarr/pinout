@@ -484,9 +484,9 @@ impl Queue {
         self.check(Op::Set, status)
     }
 
-    /// True if no item has been added for at least `limit`. Whole seconds
-    /// are compared exactly; libshr's comparison of the sub-second part is
-    /// only reliable when the seconds are equal, so pass whole seconds.
+    /// True if no item has been added for at least `limit`. Before libshr
+    /// 0.21.6 the answer could come up to a second too early if `limit` had
+    /// a sub-second part: pass whole seconds to a libshr that old.
     #[must_use]
     pub fn exceeds_idle_time(&self, limit: Duration) -> bool {
         let ts = buf::timespec(limit);
