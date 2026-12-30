@@ -5,6 +5,13 @@ here from the first usable version on.
 
 ## Unreleased
 
+## 0.5.1 (2026-12-29)
+
+This version is built on libshr 0.21.6, which fixes faults in queues. With
+one of them, a single call by another program could make pinout use a whole
+processor until it was stopped. pinout's own interfaces are those of 0.5.0,
+and programs built for 0.4.0 or later still work.
+
 - **libshr 0.21.6 is built in.** The memory layout is still that of 0.21.0,
   so programs built with 0.21.0 or later still work with an application's
   queues and maps. Rebuild programs that use a queue with libshr 0.21.6: they
